@@ -1,0 +1,700 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
+)
+
+type uploadRequest struct {
+	RootID string `json:"root_id"`
+	Path   string `json:"path"`
+	Size   int64  `json:"size_bytes"`
+}
+type uploadAccess struct {
+	upload store.Upload
+	root   *files.Root
+	auth   requestAuth
+}
+type uploadView struct {
+	store.Upload
+	ReceivedBytes int64  `json:"received_bytes"`
+	Integrity     string `json:"integrity"`
+}
+
+func (s *Server) rootSlot(ctx context.Context, rootID string) (func(), error) {
+	select {
+	case s.rootSlots[rootID] <- struct{}{}:
+		return func() { <-s.rootSlots[rootID] }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Server) persistUpload(u *store.Upload) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	u.UpdatedMS = time.Now().UnixMilli()
+	return s.store.SaveUpload(ctx, *u)
+}
+
+func (s *Server) uploadState(u store.Upload, root *files.Root) uploadView {
+	view := uploadView{Upload: u, Integrity: "length_identity_and_fsync"}
+	if u.State == "completed" {
+		view.ReceivedBytes = u.ExpectedSize
+		return view
+	}
+	if u.State == "cancelled" || u.State == "failed" {
+		return view
+	}
+	info, err := root.Stat(u.TempPath)
+	if err != nil || u.Identity == "" || info.Identity != u.Identity || info.Directory {
+		view.State = "needs_verification"
+		view.ErrorCode = "upload_result_uncertain"
+		return view
+	}
+	view.ReceivedBytes = info.Size
+	return view
+}
+
+func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request) (uploadAccess, bool) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return uploadAccess{}, false
+	}
+	if auth.principal.Kind == "worker" {
+		fail(w, r, "permission_denied")
+		return uploadAccess{}, false
+	}
+	u, err := s.store.GetUpload(r.Context(), r.PathValue("id"), auth.principal.ID)
+	if err != nil {
+		fail(w, r, "not_found")
+		return uploadAccess{}, false
+	}
+	root := s.roots[u.RootID]
+	if root == nil || !permitted(auth.principal, u.RootID, "upload") {
+		fail(w, r, "permission_denied")
+		return uploadAccess{}, false
+	}
+	if root.Revision != u.RootRevision {
+		fail(w, r, "upload_result_uncertain")
+		return uploadAccess{}, false
+	}
+	return uploadAccess{u, root, auth}, true
+}
+
+func (s *Server) lockedUpload(w http.ResponseWriter, r *http.Request) (uploadAccess, func(), bool) {
+	access, ok := s.loadUpload(w, r)
+	if !ok {
+		return uploadAccess{}, nil, false
+	}
+	if access.root.Config.ReadOnly {
+		fail(w, r, "permission_denied")
+		return uploadAccess{}, nil, false
+	}
+	release, err := s.uploadLocks.acquire(r.Context(), access.upload.ID)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return uploadAccess{}, nil, false
+	}
+	u, err := s.store.GetUpload(r.Context(), access.upload.ID, access.auth.principal.ID)
+	if err != nil {
+		release()
+		fail(w, r, "storage_failure")
+		return uploadAccess{}, nil, false
+	}
+	access.upload = u
+	if !s.active(access.auth, u.RootID, "upload") {
+		release()
+		fail(w, r, "permission_denied")
+		return uploadAccess{}, nil, false
+	}
+	return access, release, true
+}
+
+func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var request uploadRequest
+	if !decode(w, r, &request) {
+		return
+	}
+	root := s.roots[request.RootID]
+	if auth.principal.Kind == "worker" || root == nil || root.Config.ReadOnly || !permitted(auth.principal, request.RootID, "upload") {
+		fail(w, r, "permission_denied")
+		return
+	}
+	if _, err := files.Path(request.Path, false); err != nil {
+		fail(w, r, "invalid_path")
+		return
+	}
+	if request.Size < 0 || request.Size > s.config.MaxUploadBytes {
+		fail(w, r, "too_large")
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) < 8 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	release, err := s.rootSlot(ctx, request.RootID)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer release()
+	if !s.active(auth, request.RootID, "upload") {
+		fail(w, r, "permission_denied")
+		return
+	}
+	parent, err := root.Stat(path.Dir(request.Path))
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	if !parent.Directory {
+		fail(w, r, "invalid_path")
+		return
+	}
+	id := store.ID()
+	temporary := path.Join(path.Dir(request.Path), files.UploadPrefix+id+".uploading")
+	body, _ := json.Marshal(request)
+	fingerprint := sha256.Sum256(append([]byte(root.Revision), body...))
+	u, created, err := s.store.RegisterUpload(ctx, store.Upload{ID: id, Owner: auth.principal.ID, RootID: request.RootID, RootRevision: root.Revision, ParentIdentity: parent.Identity, Path: request.Path, TempPath: temporary, ExpectedSize: request.Size}, key, hex.EncodeToString(fingerprint[:]), s.config.MaxActiveUploads)
+	if err != nil {
+		code := "storage_failure"
+		if errors.Is(err, store.ErrConflict) {
+			code = "idempotency_conflict"
+		}
+		if errors.Is(err, store.ErrQueueFull) {
+			code = "queue_full"
+		}
+		fail(w, r, code)
+		return
+	}
+	if !created {
+		send(w, http.StatusOK, s.uploadState(u, root))
+		return
+	}
+	f, err := root.FS.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0666)
+	if err != nil {
+		u.State = "needs_verification"
+		u.ErrorCode = files.Code(err)
+		if _, check := root.FS.Lstat(temporary); errors.Is(check, os.ErrNotExist) {
+			u.State = "failed"
+		}
+		s.persistUpload(&u)
+		fail(w, r, files.Code(err))
+		return
+	}
+	info, err := f.Stat()
+	if err == nil {
+		u.Identity = files.Describe(info).Identity
+		err = f.Sync()
+	}
+	f.Close()
+	if err == nil {
+		err = root.SyncDirectory(path.Dir(temporary))
+	}
+	if err != nil {
+		u.State = "needs_verification"
+		u.ErrorCode = files.Code(err)
+		s.persistUpload(&u)
+		fail(w, r, u.ErrorCode)
+		return
+	}
+	u.State = "registered"
+	if request.Size == 0 {
+		u.State = "ready"
+	}
+	if err = s.persistUpload(&u); err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	send(w, http.StatusCreated, s.uploadState(u, root))
+}
+
+func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
+	access, ok := s.loadUpload(w, r)
+	if !ok {
+		return
+	}
+	send(w, http.StatusOK, s.uploadState(access.upload, access.root))
+}
+
+func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
+	access, release, ok := s.lockedUpload(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	u, root := access.upload, access.root
+	if u.State != "registered" && u.State != "receiving" && u.State != "ready" {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || offset < 0 || r.ContentLength < 0 || r.ContentLength > 8<<20 || r.ContentLength > u.ExpectedSize-offset {
+		fail(w, r, "invalid_request")
+		return
+	}
+	info, err := root.Stat(u.TempPath)
+	if err != nil || info.Identity != u.Identity || info.Directory {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	if info.Size != offset {
+		fail(w, r, "offset_mismatch")
+		return
+	}
+	f, err := root.FS.OpenFile(u.TempPath, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	if files.Describe(opened).Identity != u.Identity || opened.Size() != offset {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	controller := http.NewResponseController(w)
+	controller.SetReadDeadline(deadline)
+	defer controller.SetReadDeadline(time.Time{})
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	buffer := make([]byte, 64<<10)
+	var written int64
+	var transferErr error
+	bodyInterrupted := false
+	for {
+		if ctx.Err() != nil {
+			transferErr = ctx.Err()
+			break
+		}
+		if !s.active(access.auth, u.RootID, "upload") {
+			transferErr = os.ErrPermission
+			break
+		}
+		n, readErr := r.Body.Read(buffer)
+		if n > 0 {
+			if !s.active(access.auth, u.RootID, "upload") {
+				transferErr = os.ErrPermission
+				break
+			}
+			if written+int64(n) > r.ContentLength {
+				transferErr = io.ErrUnexpectedEOF
+				break
+			}
+			count, writeErr := f.Write(buffer[:n])
+			written += int64(count)
+			if writeErr != nil {
+				transferErr = writeErr
+				break
+			}
+			if count != n {
+				transferErr = io.ErrShortWrite
+				break
+			}
+		}
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				transferErr = readErr
+				bodyInterrupted = true
+			}
+			break
+		}
+	}
+	if syncErr := f.Sync(); syncErr != nil {
+		transferErr = syncErr
+	}
+	u.State = "receiving"
+	u.ErrorCode = ""
+	if transferErr != nil {
+		u.ErrorCode = files.Code(transferErr)
+		if bodyInterrupted && u.ErrorCode == "storage_failure" {
+			u.ErrorCode = "request_interrupted"
+		}
+	} else if written != r.ContentLength {
+		u.ErrorCode = "upload_incomplete"
+	}
+	current, checkErr := root.Stat(u.TempPath)
+	if checkErr != nil || current.Identity != u.Identity || current.Size != offset+written {
+		u.State = "needs_verification"
+		u.ErrorCode = "upload_result_uncertain"
+		s.persistUpload(&u)
+		fail(w, r, u.ErrorCode)
+		return
+	}
+	if offset+written == u.ExpectedSize && transferErr == nil {
+		u.State = "ready"
+	}
+	if err = s.persistUpload(&u); err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	if transferErr != nil {
+		fail(w, r, u.ErrorCode)
+		return
+	}
+	if written != r.ContentLength {
+		fail(w, r, "upload_incomplete")
+		return
+	}
+	send(w, http.StatusOK, s.uploadState(u, root))
+}
+
+func (s *Server) stageUpload(u store.Upload, root *files.Root, before files.Info) (store.Upload, error) {
+	if strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+		return u, nil
+	}
+	original := u.TempPath
+	directory, err := root.PrepareInternal("commits", store.ID())
+	if err != nil {
+		return u, err
+	}
+	u.TempPath = path.Join(directory, "content")
+	u.State = "committing"
+	if err = s.persistUpload(&u); err != nil {
+		root.FS.Remove(directory)
+		return u, err
+	}
+	if err = root.RenameExclusive(original, u.TempPath); err != nil {
+		u.TempPath = original
+		u.State = "needs_verification"
+		u.ErrorCode = files.Code(err)
+		s.persistUpload(&u)
+		root.FS.Remove(directory)
+		return u, err
+	}
+	staged, err := root.Stat(u.TempPath)
+	if err != nil || staged.Identity != u.Identity || staged.Version != before.Version {
+		if restoreErr := root.RenameExclusive(u.TempPath, original); restoreErr == nil {
+			u.TempPath = original
+			root.FS.Remove(directory)
+		}
+		u.State = "needs_verification"
+		u.ErrorCode = "upload_result_uncertain"
+		s.persistUpload(&u)
+		return u, files.ErrChanged
+	}
+	if err = root.SyncDirectory(path.Dir(original)); err != nil {
+		return u, err
+	}
+	if err = root.SyncDirectory(directory); err != nil {
+		return u, err
+	}
+	return u, nil
+}
+
+func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
+	access, release, ok := s.lockedUpload(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	u, root := access.upload, access.root
+	if u.State == "completed" {
+		send(w, http.StatusOK, s.uploadState(u, root))
+		return
+	}
+	if u.State == "cancelled" || u.State == "failed" || u.State == "cancelling" {
+		fail(w, r, "conflict")
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	unlock, err := s.rootSlot(ctx, u.RootID)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer unlock()
+	parent, err := root.Stat(path.Dir(u.Path))
+	if err != nil || u.ParentIdentity == "" || parent.Identity != u.ParentIdentity {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	if u.State == "committing" && u.FinalPath != "" {
+		if info, err := root.Stat(u.FinalPath); err == nil && info.Identity == u.Identity && info.Size == u.ExpectedSize {
+			if err := root.SyncDirectory(path.Dir(u.FinalPath)); err != nil {
+				fail(w, r, files.Code(err))
+				return
+			}
+			u.State = "completed"
+			u.ErrorCode = ""
+			if err := s.persistUpload(&u); err != nil {
+				fail(w, r, "storage_failure")
+				return
+			}
+			if strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+				root.FS.Remove(path.Dir(u.TempPath))
+			}
+			send(w, http.StatusOK, s.uploadState(u, root))
+			return
+		}
+	}
+	// The durable staging intent may precede the first rename after a crash.
+	if u.State == "committing" && u.FinalPath == "" && strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+		if _, err := root.FS.Lstat(u.TempPath); errors.Is(err, os.ErrNotExist) {
+			original := path.Join(path.Dir(u.Path), files.UploadPrefix+u.ID+".uploading")
+			if info, check := root.Stat(original); check == nil && info.Identity == u.Identity && info.Size == u.ExpectedSize {
+				if err := root.RenameExclusive(original, u.TempPath); err != nil {
+					fail(w, r, files.Code(err))
+					return
+				}
+				if err := root.SyncDirectory(path.Dir(original)); err != nil {
+					fail(w, r, files.Code(err))
+					return
+				}
+				if err := root.SyncDirectory(path.Dir(u.TempPath)); err != nil {
+					fail(w, r, files.Code(err))
+					return
+				}
+			}
+		}
+	}
+	file, info, err := root.OpenRegular(u.TempPath)
+	if err != nil {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	defer file.Close()
+	if u.Identity == "" || info.Identity != u.Identity {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	if info.Size != u.ExpectedSize {
+		fail(w, r, "upload_incomplete")
+		return
+	}
+	if err = file.Sync(); err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	if err = files.Changed(info, file); err != nil {
+		fail(w, r, "upload_result_uncertain")
+		return
+	}
+	u, err = s.stageUpload(u, root, info)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	for number := 0; number < 10000; number++ {
+		if ctx.Err() != nil {
+			fail(w, r, files.Code(ctx.Err()))
+			return
+		}
+		candidate := path.Join(path.Dir(u.Path), numberedName(path.Base(u.Path), number, false))
+		if _, err := root.FS.Lstat(candidate); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			fail(w, r, files.Code(err))
+			return
+		}
+		u.FinalPath = candidate
+		u.State = "committing"
+		if err = s.persistUpload(&u); err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		err = root.RenameExclusiveWithParent(u.TempPath, u.FinalPath, u.ParentIdentity)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			u.ErrorCode = files.Code(err)
+			s.persistUpload(&u)
+			fail(w, r, u.ErrorCode)
+			return
+		}
+		final, err := root.Stat(u.FinalPath)
+		if err != nil || final.Identity != u.Identity || final.Size != u.ExpectedSize {
+			u.State = "needs_verification"
+			u.ErrorCode = "upload_result_uncertain"
+			s.persistUpload(&u)
+			fail(w, r, u.ErrorCode)
+			return
+		}
+		if err = root.SyncDirectory(path.Dir(u.FinalPath)); err != nil {
+			u.ErrorCode = files.Code(err)
+			s.persistUpload(&u)
+			fail(w, r, u.ErrorCode)
+			return
+		}
+		u.State = "completed"
+		u.ErrorCode = ""
+		if err = s.persistUpload(&u); err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		root.FS.Remove(path.Dir(u.TempPath))
+		send(w, http.StatusOK, s.uploadState(u, root))
+		return
+	}
+	fail(w, r, "conflict")
+}
+
+func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
+	access, release, ok := s.lockedUpload(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	u, root := access.upload, access.root
+	if u.State == "completed" || u.State == "cancelled" {
+		send(w, http.StatusOK, s.uploadState(u, root))
+		return
+	}
+	if u.State == "committing" {
+		if u.FinalPath != "" {
+			if final, err := root.Stat(u.FinalPath); err == nil && final.Identity == u.Identity && final.Size == u.ExpectedSize {
+				if err := root.SyncDirectory(path.Dir(u.FinalPath)); err != nil {
+					fail(w, r, files.Code(err))
+					return
+				}
+				u.State = "completed"
+				u.ErrorCode = ""
+				if err := s.persistUpload(&u); err != nil {
+					fail(w, r, "storage_failure")
+					return
+				}
+				send(w, http.StatusOK, s.uploadState(u, root))
+				return
+			}
+		}
+		current, err := root.Stat(u.TempPath)
+		if errors.Is(err, os.ErrNotExist) && u.FinalPath == "" {
+			original := path.Join(path.Dir(u.Path), files.UploadPrefix+u.ID+".uploading")
+			if info, check := root.Stat(original); check == nil && info.Identity == u.Identity {
+				u.TempPath = original
+				current = info
+				err = nil
+			}
+		}
+		if err != nil || current.Identity != u.Identity || current.Directory {
+			fail(w, r, "upload_result_uncertain")
+			return
+		}
+		u.State = "ready"
+		u.FinalPath = ""
+	}
+	stagedDirectory := path.Join(files.InternalDirectory, "cleanup", u.ID)
+	staged := path.Join(stagedDirectory, "content")
+	if u.State != "cancelling" {
+		original, err := root.Stat(u.TempPath)
+		if errors.Is(err, os.ErrNotExist) {
+			u.State = "cancelled"
+			u.ErrorCode = "cleanup_result_unknown"
+			if err := s.persistUpload(&u); err != nil {
+				fail(w, r, "storage_failure")
+				return
+			}
+			send(w, http.StatusOK, s.uploadState(u, root))
+			return
+		}
+		if err != nil || u.Identity == "" || original.Identity != u.Identity || original.Directory {
+			u.State = "needs_verification"
+			u.ErrorCode = "upload_result_uncertain"
+			s.persistUpload(&u)
+			fail(w, r, u.ErrorCode)
+			return
+		}
+		u.State = "cancelling"
+		u.ErrorCode = ""
+		if err := s.persistUpload(&u); err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+	}
+	if _, err := root.PrepareInternal("cleanup", u.ID); err != nil {
+		info, check := root.FS.Lstat(stagedDirectory)
+		if !errors.Is(err, os.ErrExist) || check != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+			fail(w, r, files.Code(err))
+			return
+		}
+	}
+	claimed, err := root.Stat(staged)
+	if errors.Is(err, os.ErrNotExist) {
+		if original, check := root.Stat(u.TempPath); check == nil && original.Identity == u.Identity && !original.Directory {
+			err = root.RenameExclusive(u.TempPath, staged)
+			if err == nil {
+				claimed, err = root.Stat(staged)
+			}
+		} else {
+			u.State = "cancelled"
+			u.ErrorCode = "cleanup_result_unknown"
+			if err := s.persistUpload(&u); err != nil {
+				fail(w, r, "storage_failure")
+				return
+			}
+			root.FS.Remove(stagedDirectory)
+			send(w, http.StatusOK, s.uploadState(u, root))
+			return
+		}
+	}
+	if err != nil || claimed.Identity != u.Identity || claimed.Directory {
+		if err == nil {
+			root.RenameExclusive(staged, u.TempPath)
+		}
+		u.State = "needs_verification"
+		u.ErrorCode = "upload_result_uncertain"
+		s.persistUpload(&u)
+		fail(w, r, u.ErrorCode)
+		return
+	}
+	if err = root.SyncDirectory(path.Dir(u.TempPath)); err == nil {
+		err = root.SyncDirectory(stagedDirectory)
+	}
+	if err == nil {
+		err = root.FS.Remove(staged)
+	}
+	if err == nil {
+		err = root.SyncDirectory(stagedDirectory)
+	}
+	if err != nil {
+		u.ErrorCode = files.Code(err)
+		s.persistUpload(&u)
+		fail(w, r, u.ErrorCode)
+		return
+	}
+	u.State = "cancelled"
+	u.ErrorCode = ""
+	if err = s.persistUpload(&u); err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	root.FS.Remove(stagedDirectory)
+	if strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+		root.FS.Remove(path.Dir(u.TempPath))
+	}
+	send(w, http.StatusOK, s.uploadState(u, root))
+}

@@ -8,7 +8,7 @@ import (
 
 func testConfig(directory string) Config {
 	return Config{ListenAddress: "127.0.0.1:8787", DataDirectory: filepath.Join(directory, "db"), ConcurrentJobs: 1,
-		MaxQueuedJobs: 100, MaxUploadBytes: 1 << 30, Roots: []Root{{ID: "test", Path: filepath.Join(directory, "files"), Backend: "delegated_local"}},
+		MaxQueuedJobs: 100, MaxUploadBytes: 1 << 30, MaxActiveUploads: 128, Roots: []Root{{ID: "test", Path: filepath.Join(directory, "files"), Backend: "delegated_local"}},
 		Principals: []Principal{{ID: "oa", Kind: "application", Enabled: true, KeySHA256: KeyHash("nfm.oa.test"), Grants: []Grant{{RootID: "test", Permissions: []string{"list", "read"}}}}}}
 }
 

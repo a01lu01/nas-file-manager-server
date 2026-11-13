@@ -38,7 +38,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, directory: directory, root: root, configPath: filepath.Join(directory, "config.json"),
 		key: "nfm.oa." + strings.Repeat("a", 43), adminKey: "nfm.admin." + strings.Repeat("b", 43), workerKey: "nfm.worker." + strings.Repeat("c", 43)}
 	f.cfg = config.Config{ListenAddress: "127.0.0.1:8787", DataDirectory: filepath.Join(directory, "db"), ConcurrentJobs: 1,
-		MaxQueuedJobs: 100, MaxUploadBytes: 1 << 30, Roots: []config.Root{{ID: "test", Backend: "delegated_local", Path: root}},
+		MaxQueuedJobs: 100, MaxUploadBytes: 1 << 30, MaxActiveUploads: 128, Roots: []config.Root{{ID: "test", Backend: "delegated_local", Path: root}},
 		Principals: []config.Principal{
 			{ID: "oa", Kind: "application", Enabled: true, KeySHA256: config.KeyHash(f.key), Grants: []config.Grant{{RootID: "test", Permissions: []string{"list", "read", "upload", "delete", "copy", "jobs"}}}},
 			{ID: "admin", Kind: "administrator", Enabled: true, KeySHA256: config.KeyHash(f.adminKey)},

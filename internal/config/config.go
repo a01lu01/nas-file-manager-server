@@ -15,13 +15,14 @@ import (
 )
 
 type Config struct {
-	ListenAddress  string      `json:"listen_address"`
-	DataDirectory  string      `json:"data_directory"`
-	ConcurrentJobs int         `json:"concurrent_jobs"`
-	MaxQueuedJobs  int         `json:"max_queued_jobs"`
-	MaxUploadBytes int64       `json:"max_upload_bytes"`
-	Roots          []Root      `json:"roots"`
-	Principals     []Principal `json:"principals"`
+	ListenAddress    string      `json:"listen_address"`
+	DataDirectory    string      `json:"data_directory"`
+	ConcurrentJobs   int         `json:"concurrent_jobs"`
+	MaxQueuedJobs    int         `json:"max_queued_jobs"`
+	MaxUploadBytes   int64       `json:"max_upload_bytes"`
+	MaxActiveUploads int         `json:"max_active_uploads"`
+	Roots            []Root      `json:"roots"`
+	Principals       []Principal `json:"principals"`
 }
 
 type Root struct {
@@ -83,7 +84,7 @@ func Load(path string) (Config, error) {
 
 func Decode(r io.Reader) (Config, error) {
 	c := Config{ListenAddress: "127.0.0.1:8787", ConcurrentJobs: 1,
-		MaxQueuedJobs: 1000, MaxUploadBytes: 64 << 30}
+		MaxQueuedJobs: 1000, MaxUploadBytes: 64 << 30, MaxActiveUploads: 128}
 	d := json.NewDecoder(io.LimitReader(r, 1<<20))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
@@ -100,7 +101,7 @@ func (c Config) Validate() error {
 		return errors.New("config_invalid_listen_address")
 	}
 	if !filepath.IsAbs(c.DataDirectory) || c.ConcurrentJobs < 1 || c.ConcurrentJobs > 4 ||
-		c.MaxQueuedJobs < 1 || c.MaxQueuedJobs > 10000 || c.MaxUploadBytes < 1 {
+		c.MaxQueuedJobs < 1 || c.MaxQueuedJobs > 10000 || c.MaxUploadBytes < 1 || c.MaxActiveUploads < 1 || c.MaxActiveUploads > 1000 {
 		return errors.New("config_invalid_limits")
 	}
 	rootIDs := map[string]bool{}

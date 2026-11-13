@@ -9,7 +9,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	_ "modernc.org/sqlite"
 )
@@ -21,6 +25,9 @@ var ErrNotFound = errors.New("not_found")
 type Store struct {
 	db         *sql.DB
 	InstanceID string
+	lock       *os.File
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 type Job struct {
@@ -51,14 +58,23 @@ func Open(directory string) (*Store, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(directory, "nfm.db"))
+	lock, err := os.OpenFile(filepath.Join(directory, "nfm.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
 	}
+	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, errors.New("database_in_use")
+	}
+	db, err := sql.Open("sqlite", filepath.Join(directory, "nfm.db"))
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, lock: lock}
 	if err = s.initialize(); err != nil {
-		db.Close()
+		s.Close()
 		return nil, err
 	}
 	return s, nil
@@ -69,10 +85,11 @@ func (s *Store) initialize() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
 		return err
 	}
-	if schema > 1 {
+	if schema > 2 {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+	PRAGMA temp_store=MEMORY; PRAGMA cache_size=-8192;
 	PRAGMA journal_size_limit=67108864; PRAGMA max_page_count=131072;
 	CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS jobs (
@@ -89,9 +106,27 @@ func (s *Store) initialize() error {
 	 path TEXT NOT NULL,temp_path TEXT NOT NULL,identity TEXT NOT NULL,expected_size INTEGER NOT NULL,
 	 state TEXT NOT NULL,final_path TEXT NOT NULL DEFAULT '',error_code TEXT NOT NULL DEFAULT '',
 	 created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL);
-	PRAGMA user_version=1;`)
+	`)
 	if err != nil {
 		return err
+	}
+	if schema < 2 {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		_, err = tx.Exec(`ALTER TABLE uploads ADD COLUMN idempotency_key TEXT;
+		ALTER TABLE uploads ADD COLUMN fingerprint TEXT;
+		ALTER TABLE uploads ADD COLUMN parent_identity TEXT NOT NULL DEFAULT '';
+		CREATE UNIQUE INDEX uploads_idempotency ON uploads(owner,idempotency_key) WHERE idempotency_key IS NOT NULL;
+		PRAGMA user_version=2;`)
+		if err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
 	}
 	if _, err = s.db.Exec("INSERT OR IGNORE INTO metadata VALUES('instance_id',?)", ID()); err != nil {
 		return err
@@ -104,7 +139,12 @@ func (s *Store) initialize() error {
 	return err
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.closeOnce.Do(func() { s.closeErr = s.db.Close(); s.lock.Close() })
+	return s.closeErr
+}
+
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 const jobColumns = `id,owner,kind,state,request_json,root_revision,result_json,error_code,
 created_ms,updated_ms,cancel_requested,confirmed_items,confirmed_bytes`

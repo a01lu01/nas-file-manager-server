@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -27,7 +28,23 @@ func main() {
 
 func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println(server.Version)
+		fmt.Println(server.Version, server.BuildRevision)
+		return nil
+	}
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		endpoint := "http://127.0.0.1:8787/readyz"
+		if len(os.Args) == 3 {
+			endpoint = os.Args[2]
+		}
+		client := &http.Client{Timeout: 5 * time.Second}
+		response, err := client.Get(endpoint)
+		if err != nil {
+			return fmt.Errorf("healthcheck_failed")
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("healthcheck_failed")
+		}
 		return nil
 	}
 	if len(os.Args) > 1 && os.Args[1] == "keygen" {
@@ -45,6 +62,9 @@ func run() error {
 	path := flags.String("config", "/etc/nfm/config.json", "configuration file")
 	check := flags.Bool("check-config", false, "validate configuration and exit")
 	if err := flags.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return fmt.Errorf("invalid_arguments")
 	}
 	c, err := config.Load(*path)
@@ -63,7 +83,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	httpServer := &http.Server{Addr: c.ListenAddress, Handler: app, ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, BaseContext: nil}
+		ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, BaseContext: nil}
 	done := make(chan error, 1)
 	go func() { done <- httpServer.ListenAndServe() }()
 	slog.Info("server_started", "version", server.Version)

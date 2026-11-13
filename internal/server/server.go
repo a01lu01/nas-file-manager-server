@@ -25,6 +25,8 @@ import (
 
 const Version = "0.1.0-dev"
 
+var BuildRevision = "development"
+
 type credentials struct{ principals map[string]config.Principal }
 type requestAuth struct {
 	principal config.Principal
@@ -45,6 +47,7 @@ type Server struct {
 	activeMutex sync.Mutex
 	activeJobs  map[string]context.CancelFunc
 	rootSlots   map[string]chan struct{}
+	uploadLocks lockSet
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -69,7 +72,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.store = db
 	s.setCredentials(c.Principals)
 	s.mux.HandleFunc("GET /healthz", s.health)
+	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /api/v1/capabilities", s.capabilities)
+	s.mux.HandleFunc("GET /api/v1/openapi.json", s.specification)
 	s.mux.HandleFunc("GET /api/v1/roots", s.listRoots)
 	s.mux.HandleFunc("GET /api/v1/files", s.listFiles)
 	s.mux.HandleFunc("GET /api/v1/files/stat", s.statFile)
@@ -80,6 +85,11 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/jobs", s.listJobs)
 	s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
 	s.mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
+	s.mux.HandleFunc("POST /api/v1/uploads", s.registerUpload)
+	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
+	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
+	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
+	s.mux.HandleFunc("POST /api/v1/uploads/{id}/cancel", s.cancelUpload)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
 	s.startJobs()
 	return s, nil
@@ -109,15 +119,46 @@ func (s *Server) Close() error {
 
 type requestIDKey struct{}
 
+type responseState struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (w *responseState) WriteHeader(status int) {
+	w.started = true
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *responseState) Write(body []byte) (int, error) {
+	if !w.started {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(body)
+}
+func (w *responseState) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	state := &responseState{ResponseWriter: w}
+	w = state
 	id := store.ID()
 	w.Header().Set("X-Request-ID", id)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
+		ctx, cancel := files.Deadline(r.Context())
+		defer cancel()
+		r = r.WithContext(ctx)
+		deadline, _ := ctx.Deadline()
+		controller := http.NewResponseController(w)
+		controller.SetReadDeadline(deadline)
+		defer controller.SetReadDeadline(time.Time{})
+	}
 	defer func() {
 		if recover() != nil {
+			if state.started {
+				panic(http.ErrAbortHandler)
+			}
 			fail(w, r, "internal_error")
 		}
 	}()
@@ -139,9 +180,9 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusForbidden
 	case "not_found", "job_record_unavailable":
 		status = http.StatusNotFound
-	case "invalid_request", "invalid_path":
+	case "invalid_request", "invalid_path", "request_interrupted":
 		status = http.StatusBadRequest
-	case "conflict", "source_changed", "idempotency_conflict", "restart_required":
+	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain":
 		status = http.StatusConflict
 	case "unsupported_file_type", "capability_unavailable":
 		status = http.StatusUnprocessableEntity
@@ -251,7 +292,17 @@ func requestPath(w http.ResponseWriter, r *http.Request, allowRoot bool) (string
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	send(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "api_version": 1})
+	send(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "api_version": 1, "revision": BuildRevision})
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Ping(ctx); err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	s.health(w, r)
 }
 
 func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +325,9 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 			}
 			if root.Config.ReadOnly {
 				continue
+			}
+			if permitted(auth.principal, grant.RootID, "upload") {
+				capabilities = append(capabilities, "uploads.http")
 			}
 			if permitted(auth.principal, grant.RootID, "jobs") {
 				if permitted(auth.principal, grant.RootID, "delete") {

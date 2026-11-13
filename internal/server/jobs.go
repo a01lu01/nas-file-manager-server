@@ -26,6 +26,8 @@ type jobRequest struct {
 	TargetName    string `json:"target_name,omitempty"`
 }
 
+var errRootMappingChanged = errors.New("root_mapping_changed")
+
 type jobResult struct {
 	Phase             string `json:"phase"`
 	TargetPath        string `json:"target_path,omitempty"`
@@ -219,10 +221,17 @@ func (s *Server) executeJob(job store.Job) {
 	s.activeMutex.Unlock()
 	defer func() { s.activeMutex.Lock(); delete(s.activeJobs, job.ID); s.activeMutex.Unlock() }()
 	x := &execution{server: s, ctx: ctx, job: job}
+	defer func() {
+		if recover() != nil {
+			x.job.State = "needs_verification"
+			x.job.ErrorCode = "internal_error"
+			x.save(true)
+		}
+	}()
 	err := json.Unmarshal(job.Request, &x.request)
 	x.root = s.roots[x.request.RootID]
 	if err != nil || x.root == nil || x.root.Revision != job.RootRevision {
-		x.finish(errors.New("root_mapping_changed"))
+		x.finish(errRootMappingChanged)
 		return
 	}
 	slot := s.rootSlots[x.request.RootID]
@@ -234,6 +243,14 @@ func (s *Server) executeJob(job store.Job) {
 		return
 	}
 	if err = x.check(); err == nil {
+		active, checkErr := s.store.HasActiveUpload(ctx, x.request.RootID, x.request.Source)
+		if checkErr != nil {
+			err = checkErr
+		} else if active {
+			err = files.ErrBusy
+		}
+	}
+	if err == nil {
 		switch job.Kind {
 		case "delete":
 			err = x.delete()
@@ -305,7 +322,7 @@ func (x *execution) finish(err error) {
 		if x.result.Phase == "publish_pending" {
 			x.job.State = "needs_verification"
 		}
-		if err.Error() == "root_mapping_changed" {
+		if errors.Is(err, errRootMappingChanged) {
 			x.job.State = "needs_verification"
 			x.job.ErrorCode = "root_mapping_changed"
 		}
@@ -383,6 +400,9 @@ func (x *execution) delete() (err error) {
 }
 
 func (x *execution) deleteTree(name string, depth int) error {
+	if strings.HasPrefix(path.Base(name), files.UploadPrefix) {
+		return files.ErrBusy
+	}
 	if depth > 128 {
 		return files.ErrUnsupported
 	}
@@ -572,6 +592,9 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 		for _, entry := range entries {
 			if err := x.check(); err != nil {
 				return err
+			}
+			if strings.HasPrefix(entry.Name(), files.UploadPrefix) {
+				return files.ErrBusy
 			}
 			from, to := path.Join(source, entry.Name()), path.Join(target, entry.Name())
 			info, err := x.root.Stat(from)

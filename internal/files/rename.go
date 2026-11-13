@@ -7,6 +7,10 @@ import (
 )
 
 func (r *Root) RenameExclusive(source, target string) error {
+	return r.RenameExclusiveWithParent(source, target, "")
+}
+
+func (r *Root) RenameExclusiveWithParent(source, target, parentIdentity string) error {
 	if r.Config.ReadOnly {
 		return os.ErrPermission
 	}
@@ -26,6 +30,15 @@ func (r *Root) RenameExclusive(source, target string) error {
 		return err
 	}
 	defer to.Close()
+	if parentIdentity != "" {
+		info, err := to.Stat()
+		if err != nil {
+			return err
+		}
+		if Describe(info).Identity != parentIdentity {
+			return ErrChanged
+		}
+	}
 	return renameExclusive(int(from.Fd()), path.Base(source), int(to.Fd()), path.Base(target))
 }
 

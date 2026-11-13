@@ -33,5 +33,6 @@
         }
       ]
     }
-  ]
+  ],
+  "max_active_uploads": 128
 }

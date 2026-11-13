@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"sort"
@@ -20,10 +21,12 @@ import (
 )
 
 const InternalDirectory = ".nfm-internal"
+const UploadPrefix = ".nfm-upload-"
 
 var ErrInvalidPath = errors.New("invalid_path")
 var ErrUnsupported = errors.New("unsupported_file_type")
 var ErrChanged = errors.New("source_changed")
+var ErrBusy = errors.New("active_transfer")
 
 type Root struct {
 	Config   config.Root
@@ -71,7 +74,7 @@ func Path(input string, allowRoot bool) (string, error) {
 		return "", ErrInvalidPath
 	}
 	for index, part := range strings.Split(input, "/") {
-		if part == "" || part == "." || part == ".." || (index == 0 && part == InternalDirectory) {
+		if part == "" || part == "." || part == ".." || strings.HasPrefix(part, UploadPrefix) || (index == 0 && part == InternalDirectory) {
 			return "", ErrInvalidPath
 		}
 	}
@@ -167,7 +170,7 @@ func (r *Root) List(ctx context.Context, name, after string, limit int) ([]Info,
 		}
 		entries, readErr := dir.ReadDir(128)
 		for _, entry := range entries {
-			if entry.Name() <= after || (name == "." && entry.Name() == InternalDirectory) {
+			if entry.Name() <= after || strings.HasPrefix(entry.Name(), UploadPrefix) || (name == "." && entry.Name() == InternalDirectory) {
 				continue
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
@@ -230,6 +233,10 @@ func (r *Root) PrepareInternal(kind, id string) (string, error) {
 func (r *Root) Close() error { return r.FS.Close() }
 
 func Code(err error) string {
+	var networkError net.Error
+	if errors.As(err, &networkError) && networkError.Timeout() {
+		return "timeout"
+	}
 	switch {
 	case errors.Is(err, ErrInvalidPath):
 		return "invalid_path"
@@ -237,6 +244,8 @@ func Code(err error) string {
 		return "unsupported_file_type"
 	case errors.Is(err, ErrChanged):
 		return "source_changed"
+	case errors.Is(err, ErrBusy):
+		return "active_transfer"
 	case errors.Is(err, fs.ErrPermission):
 		return "permission_denied"
 	case errors.Is(err, fs.ErrNotExist):

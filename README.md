@@ -23,6 +23,7 @@ Optional NAS companion service for NAS File Manager with server-side file operat
 ## 使用目标
 
 - 管理员统一配置受信入口、NAS 认证后端、目录映射及按账号／组的授权规则。
+- 局域网 OA 后端与媒体节点各配置一把长期固定 API Key，支持停用／重置，NAS 内存校验，普通心跳／进展批量保存，实际资源预算按 DS920+ 部署验证。[API 鉴权计划](docs/api-center.md#2-固定-api-key-与文件授权)
 - 同事沿用原 NAS 登录，验证条件成立后取得本人增强能力，无需逐人配置 Docker 或手工配对。
 - 对外分享地址自动预填候选，管理员确认完整 HTTPS 地址一次，NAS 持久保存，所有同事统一使用。
 - App 直接访问自己的 NAS，服务不依赖 NFM 公共账号、云端文件中转或公网发现服务。

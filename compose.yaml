@@ -1,0 +1,22 @@
+services:
+  nfm-server:
+    image: ${NFM_IMAGE:-nfm-server:0.1.0-dev-amd64}
+    pull_policy: never
+    restart: unless-stopped
+    user: "${NFM_UID:?Set NFM_UID}:${NFM_GID:?Set NFM_GID}"
+    ports:
+      - "${NFM_BIND_IP:-127.0.0.1}:${NFM_PORT:-8787}:8787"
+    volumes:
+      - "${NFM_CONFIG_DIR:-./config}:/etc/nfm:ro"
+      - "${NFM_STATE_DIR:-./state}:/var/lib/nfm"
+      - "${NFM_FILES_DIR:?Set NFM_FILES_DIR}:/srv/nfm-files"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${NFM_MEMORY_LIMIT:-256m}
+    cpus: ${NFM_CPU_LIMIT:-1.0}
+    environment:
+      GOMEMLIMIT: ${NFM_GO_MEMORY_LIMIT:-192MiB}
+    stop_grace_period: 20s

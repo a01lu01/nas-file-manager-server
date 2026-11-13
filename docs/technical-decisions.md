@@ -18,6 +18,8 @@ Go 文件访问使用绑定目录句柄的 `os.Root`，文件读取额外拒绝�
 
 普通 App 的 NAS 身份核验与按用户 SMB／WebDAV 执行后端继续按 D01 验证。接口明确返回 `identity_model=explicit_service_delegation` 和 `nas_user_authentication=false`，部署记录单独登记真实 NAS 权限结果。
 
+D01 已通过独立 SMB 样例核验受限 NAS 主体及四组 ACL。该模块的依赖及构建保持独立，进入主服务前继续补齐会话、原子不覆盖、对象版本和取消语义。样例固定的默认 Rename 具有覆盖语义，正式写路径须采用原子不覆盖实现。
+
 Worker 普通文件接口保持任务范围隔离，节点文件数据通过后续专用任务契约接入。媒体 Worker 由另一个对话实施，服务端维护版本化契约及模拟夹具。
 
 ## 3. 任务恢复

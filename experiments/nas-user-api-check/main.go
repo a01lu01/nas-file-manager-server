@@ -127,6 +127,33 @@ func run(input inputRequest) map[string]any {
 	if !check("cancel_owned_upload", status, 200, body) {
 		return checks
 	}
+
+	_, sourceFile := call("GET", "/api/v1/files/stat?root=test&path=read-write/"+name+"/text.txt", nil)
+	sourceVersion := sourceFile["version"]
+	status, body = call("POST", "/api/v1/file-copies", map[string]any{"root_id": "test", "source_path": "read-write/" + name + "/text.txt", "source_version": sourceVersion, "target_parent": "read-write/" + name, "target_name": "text.txt"})
+	if !check("copy_existing_target_submit", status, 202, body) {
+		return checks
+	}
+	copyID := body["id"].(string)
+	for range 100 {
+		time.Sleep(50 * time.Millisecond)
+		_, body = call("GET", "/api/v1/jobs/"+copyID, nil)
+		if body["state"] != "running" && body["state"] != "queued" {
+			break
+		}
+	}
+	result, _ := body["result"].(map[string]any)
+	if body["state"] != "succeeded" || result["target_path"] != "read-write/"+name+"/text (1).txt" {
+		checks["copy_existing_target"] = "failed"
+		return checks
+	}
+	checks["copy_existing_target"] = "passed"
+	_, sourceFile = call("GET", "/api/v1/files/stat?root=test&path=read-write/"+name+"/text.txt", nil)
+	if sourceFile["version"] != sourceVersion {
+		checks["existing_target_preserved"] = "failed"
+		return checks
+	}
+	checks["existing_target_preserved"] = "passed"
 	status, body = call("GET", "/api/v1/files/stat?root=test&path=read-write/"+name, nil)
 	if !check("stat_for_copy", status, 200, body) {
 		return checks

@@ -997,7 +997,7 @@
     "/api/v1/session": {
       "post": {
         "summary": "Authenticate a configured NAS local user",
-        "description": "HTTPS, same-origin JSON request. The NAS password is held only in process memory for the original session lifetime. Guests and domain principals are not supported by this adapter.",
+        "description": "HTTPS, same-origin JSON request. The NAS password is held only in process memory until the current authenticated credential expires. Guests and domain principals are not supported by this adapter.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -1145,7 +1145,7 @@
     "/api/v1/session/logout": {
       "post": {
         "summary": "Revoke this browser token",
-        "description": "Requires X-NFM-Request: 1 and same origin. Already accepted durable tasks can use credentials until their original expiry.",
+        "description": "Requires X-NFM-Request: 1 and same origin. Already accepted durable tasks can use credentials until the user’s current authenticated credential expires.",
         "responses": {
           "200": {
             "description": "Success",

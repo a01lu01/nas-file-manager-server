@@ -241,12 +241,16 @@ func (d *smbFS) Remove(name string) error {
 }
 
 func (d *smbFS) RemoveExpected(name string, expected os.FileInfo) error {
-	return d.run(func() error {
+	return d.run(func() (err error) {
 		file, err := d.transport.Share.OpenMetadata(d.remotePath(name), true)
 		if err != nil {
 			return err
 		}
-		defer file.Close()
+		defer func() {
+			if closeErr := file.Close(); err == nil && closeErr != nil {
+				err = mutationOutcome(closeErr)
+			}
+		}()
 		actual, err := d.verify(file)
 		if err != nil {
 			return err

@@ -112,6 +112,7 @@ func (m *Manager) Login(ctx context.Context, name, password string) (string, Ses
 		m.actors[principal.ID] = a
 	}
 	a.password, a.expires = password, expires
+	a.principal = principal
 	if a.connections < 2 {
 		a.idle = append(a.idle, conn)
 		a.connections++
@@ -161,6 +162,9 @@ func (m *Manager) Lookup(token string) (Session, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	value, ok := m.sessions[tokenHash(token)]
+	if value.actor != nil {
+		value.Principal = value.actor.principal
+	}
 	return value, ok && !m.closed && time.Now().Before(value.Expires)
 }
 
@@ -168,8 +172,8 @@ func (m *Manager) Logout(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.sessions, tokenHash(token))
-	// Already accepted durable jobs retain their credential until its original
-	// expiry. Logout revokes the browser token immediately.
+	// Accepted durable jobs can use the user's currently authenticated credential
+	// until it expires. Logout revokes this browser token immediately.
 	m.notifyLocked()
 }
 

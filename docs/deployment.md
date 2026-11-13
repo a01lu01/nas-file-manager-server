@@ -11,6 +11,8 @@ docker compose -f compose.nas-web.yaml config
 docker compose -f compose.nas-web.yaml up -d
 ```
 
+群晖继承 ACL 时，新建配置需要在设置服务 UID／GID 后通过文件描述符 `fchmod(0600)` 并读回核验，私有状态目录同样核验 `0700`。创建模式参数的实际效果已在临时容器中单独验证。
+
 启用 HTTPS 路由前需确认新增配置及平滑重载。普通 NAS HTTP 上传按本人权限执行，受限上传的管理员代办、App 发现与接入在各自阶段继续开发。
 
 

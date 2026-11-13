@@ -1,0 +1,691 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
+)
+
+type jobRequest struct {
+	RootID        string `json:"root_id"`
+	Source        string `json:"source_path"`
+	SourceVersion string `json:"source_version"`
+	TargetParent  string `json:"target_parent,omitempty"`
+	TargetName    string `json:"target_name,omitempty"`
+}
+
+type jobResult struct {
+	Phase             string `json:"phase"`
+	TargetPath        string `json:"target_path,omitempty"`
+	TargetIdentity    string `json:"target_identity,omitempty"`
+	StagedPath        string `json:"staged_path,omitempty"`
+	SourceIdentity    string `json:"source_identity,omitempty"`
+	RemainingRestored bool   `json:"remaining_restored,omitempty"`
+	Integrity         string `json:"integrity,omitempty"`
+	ActiveBytes       int64  `json:"active_bytes"`
+	ActiveSize        int64  `json:"active_size"`
+}
+
+func (s *Server) submitDeletion(w http.ResponseWriter, r *http.Request) { s.submitJob(w, r, "delete") }
+func (s *Server) submitCopy(w http.ResponseWriter, r *http.Request)     { s.submitJob(w, r, "copy") }
+
+func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var request jobRequest
+	if !decode(w, r, &request) {
+		return
+	}
+	root := s.roots[request.RootID]
+	if auth.principal.Kind == "worker" || root == nil || root.Config.ReadOnly || !permitted(auth.principal, request.RootID, kind) || !permitted(auth.principal, request.RootID, "jobs") {
+		fail(w, r, "permission_denied")
+		return
+	}
+	if _, err := files.Path(request.Source, false); err != nil {
+		fail(w, r, "invalid_path")
+		return
+	}
+	version, err := hex.DecodeString(request.SourceVersion)
+	if err != nil || len(version) != 32 {
+		fail(w, r, "invalid_request")
+		return
+	}
+	if kind == "copy" {
+		parent, err := files.Path(request.TargetParent, true)
+		if err != nil {
+			fail(w, r, "invalid_path")
+			return
+		}
+		request.TargetParent = parent
+		if parent == request.Source || strings.HasPrefix(parent, request.Source+"/") {
+			fail(w, r, "invalid_path")
+			return
+		}
+		if request.TargetName == "" {
+			request.TargetName = path.Base(request.Source)
+		}
+		if _, err := files.Path(request.TargetName, false); err != nil || strings.Contains(request.TargetName, "/") {
+			fail(w, r, "invalid_path")
+			return
+		}
+	} else if request.TargetParent != "" || request.TargetName != "" {
+		fail(w, r, "invalid_request")
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) < 8 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
+		fail(w, r, "invalid_request")
+		return
+	}
+	body, _ := json.Marshal(request)
+	fingerprint := sha256.Sum256([]byte(kind + root.Revision + string(body)))
+	job, created, err := s.store.Submit(r.Context(), store.Job{Owner: auth.principal.ID, Kind: kind, Request: body, RootRevision: root.Revision}, key, hex.EncodeToString(fingerprint[:]), s.config.MaxQueuedJobs)
+	if err != nil {
+		code := "storage_failure"
+		if errors.Is(err, store.ErrConflict) {
+			code = "idempotency_conflict"
+		}
+		if errors.Is(err, store.ErrQueueFull) {
+			code = "queue_full"
+		}
+		fail(w, r, code)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusAccepted
+		s.wakeJobs()
+	}
+	send(w, status, job)
+}
+
+func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	jobs, err := s.store.ListJobs(r.Context(), auth.principal.ID)
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	send(w, http.StatusOK, map[string]any{"jobs": jobs})
+}
+
+func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.store.GetJob(r.Context(), r.PathValue("id"), auth.principal.ID)
+	if err != nil {
+		fail(w, r, "job_record_unavailable")
+		return
+	}
+	send(w, http.StatusOK, job)
+}
+
+func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.store.Cancel(r.Context(), r.PathValue("id"), auth.principal.ID)
+	if err != nil {
+		fail(w, r, "job_record_unavailable")
+		return
+	}
+	s.activeMutex.Lock()
+	cancel := s.activeJobs[job.ID]
+	s.activeMutex.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.wakeJobs()
+	send(w, http.StatusOK, job)
+}
+
+func (s *Server) startJobs() {
+	s.jobContext, s.stopJobs = context.WithCancel(context.Background())
+	s.jobWake = make(chan struct{}, s.config.ConcurrentJobs)
+	s.activeJobs = map[string]context.CancelFunc{}
+	s.rootSlots = map[string]chan struct{}{}
+	for id := range s.roots {
+		s.rootSlots[id] = make(chan struct{}, 1)
+	}
+	for range s.config.ConcurrentJobs {
+		s.jobWorkers.Go(s.jobLoop)
+	}
+}
+
+func (s *Server) wakeJobs() {
+	select {
+	case s.jobWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) jobLoop() {
+	timer := time.NewTicker(2 * time.Second)
+	defer timer.Stop()
+	for {
+		if s.jobContext.Err() != nil {
+			return
+		}
+		job, err := s.store.Claim(s.jobContext)
+		if err == nil {
+			s.executeJob(job)
+			continue
+		}
+		select {
+		case <-s.jobContext.Done():
+			return
+		case <-s.jobWake:
+		case <-timer.C:
+		}
+	}
+}
+
+type execution struct {
+	server   *Server
+	ctx      context.Context
+	job      store.Job
+	request  jobRequest
+	root     *files.Root
+	result   jobResult
+	lastPoll time.Time
+	lastSave time.Time
+}
+
+func (s *Server) executeJob(job store.Job) {
+	ctx, cancel := context.WithCancel(s.jobContext)
+	defer cancel()
+	s.activeMutex.Lock()
+	s.activeJobs[job.ID] = cancel
+	s.activeMutex.Unlock()
+	defer func() { s.activeMutex.Lock(); delete(s.activeJobs, job.ID); s.activeMutex.Unlock() }()
+	x := &execution{server: s, ctx: ctx, job: job}
+	err := json.Unmarshal(job.Request, &x.request)
+	x.root = s.roots[x.request.RootID]
+	if err != nil || x.root == nil || x.root.Revision != job.RootRevision {
+		x.finish(errors.New("root_mapping_changed"))
+		return
+	}
+	slot := s.rootSlots[x.request.RootID]
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-ctx.Done():
+		x.finish(ctx.Err())
+		return
+	}
+	if err = x.check(); err == nil {
+		switch job.Kind {
+		case "delete":
+			err = x.delete()
+		case "copy":
+			err = x.copy()
+		default:
+			err = files.ErrUnsupported
+		}
+	}
+	x.finish(err)
+}
+
+func (x *execution) check() error {
+	if err := x.ctx.Err(); err != nil {
+		return err
+	}
+	principal, ok := x.server.auth.Load().principals[x.job.Owner]
+	if !ok || principal.Kind == "worker" || !permitted(principal, x.request.RootID, x.job.Kind) || x.root.Config.ReadOnly {
+		return os.ErrPermission
+	}
+	if time.Since(x.lastPoll) >= time.Second {
+		cancelled, err := x.server.store.IsCancelled(x.ctx, x.job.ID)
+		if err != nil {
+			return err
+		}
+		x.lastPoll = time.Now()
+		if cancelled {
+			return context.Canceled
+		}
+	}
+	return nil
+}
+
+func (x *execution) save(force bool) error {
+	if !force && time.Since(x.lastSave) < time.Second {
+		return nil
+	}
+	body, err := json.Marshal(x.result)
+	if err != nil {
+		return err
+	}
+	x.job.Result = body
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err = x.server.store.SaveJob(ctx, x.job); err != nil {
+		return err
+	}
+	x.lastSave = time.Now()
+	return nil
+}
+
+func (x *execution) finish(err error) {
+	x.job.State = "succeeded"
+	if err != nil {
+		x.job.ErrorCode = files.Code(err)
+		x.job.State = "failed"
+		if errors.Is(err, context.Canceled) {
+			x.job.State = "stopped"
+		}
+		if x.job.ConfirmedItems > 0 {
+			x.job.State = "partial"
+		}
+		if x.job.Kind == "copy" && x.result.TargetIdentity != "" {
+			x.job.State = "partial"
+		}
+		if x.result.StagedPath != "" && !x.result.RemainingRestored {
+			x.job.State = "needs_verification"
+		}
+		if x.result.Phase == "publish_pending" {
+			x.job.State = "needs_verification"
+		}
+		if err.Error() == "root_mapping_changed" {
+			x.job.State = "needs_verification"
+			x.job.ErrorCode = "root_mapping_changed"
+		}
+	}
+	if err = x.save(true); err != nil {
+		// Preserve the last durable running state. Startup recovery will require verification.
+		return
+	}
+}
+
+func (x *execution) delete() (err error) {
+	before, err := x.root.Stat(x.request.Source)
+	if err != nil {
+		return err
+	}
+	if before.Version != x.request.SourceVersion {
+		return files.ErrChanged
+	}
+	directory, err := x.root.PrepareInternal("jobs", x.job.ID)
+	if err != nil {
+		return err
+	}
+	staged := path.Join(directory, "source")
+	x.result = jobResult{Phase: "quarantine_pending", StagedPath: staged, SourceIdentity: before.Identity}
+	if err = x.save(true); err != nil {
+		return err
+	}
+	if err = x.check(); err != nil {
+		x.result.StagedPath = ""
+		x.root.FS.Remove(directory)
+		return err
+	}
+	if err = x.root.RenameExclusive(x.request.Source, staged); err != nil {
+		x.result.StagedPath = ""
+		x.root.FS.Remove(directory)
+		return err
+	}
+	defer func() {
+		if err != nil {
+			// Restore only with an atomic no-replace rename. A reused source name is retained.
+			if restoreErr := x.root.RenameExclusive(staged, x.request.Source); restoreErr == nil {
+				x.result.RemainingRestored = true
+				x.result.StagedPath = ""
+				x.result.Phase = "remaining_restored"
+			}
+		}
+		x.root.FS.Remove(directory)
+	}()
+	actual, err := x.root.Stat(staged)
+	if err != nil {
+		return err
+	}
+	if actual.Identity != before.Identity || actual.Version != before.Version {
+		return files.ErrChanged
+	}
+	if err = x.root.SyncDirectory(path.Dir(x.request.Source)); err != nil {
+		return err
+	}
+	if err = x.root.SyncDirectory(directory); err != nil {
+		return err
+	}
+	x.result.Phase = "deleting"
+	if err = x.save(true); err != nil {
+		return err
+	}
+	if err = x.deleteTree(staged, 0); err != nil {
+		return err
+	}
+	if err = x.root.SyncDirectory(directory); err != nil {
+		return err
+	}
+	x.result.StagedPath = ""
+	x.result.Phase = "deleted"
+	return nil
+}
+
+func (x *execution) deleteTree(name string, depth int) error {
+	if depth > 128 {
+		return files.ErrUnsupported
+	}
+	if err := x.check(); err != nil {
+		return err
+	}
+	info, err := x.root.FS.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		if err := x.root.Check(name); err != nil {
+			return err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return files.ErrUnsupported
+		}
+	}
+	if info.IsDir() {
+		dir, err := x.root.FS.Open(name)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		for {
+			entries, readErr := dir.ReadDir(128)
+			for _, entry := range entries {
+				if err := x.deleteTree(path.Join(name, entry.Name()), depth+1); err != nil {
+					return err
+				}
+			}
+			if readErr != nil {
+				if errors.Is(readErr, io.EOF) {
+					break
+				}
+				return readErr
+			}
+		}
+	}
+	if err := x.check(); err != nil {
+		return err
+	}
+	if err := x.root.FS.Remove(name); err != nil {
+		return err
+	}
+	x.job.ConfirmedItems++
+	if info.Mode().IsRegular() {
+		x.job.ConfirmedBytes += info.Size()
+	}
+	return x.save(false)
+}
+
+func numberedName(name string, n int, directory bool) string {
+	if n == 0 {
+		return name
+	}
+	stem, extension := name, ""
+	if !directory {
+		extension = path.Ext(name)
+		if extension == name {
+			extension = ""
+		}
+		stem = strings.TrimSuffix(name, extension)
+	}
+	return fmt.Sprintf("%s (%d)%s", stem, n, extension)
+}
+
+func (x *execution) copy() error {
+	before, err := x.root.Stat(x.request.Source)
+	if err != nil {
+		return err
+	}
+	if before.Version != x.request.SourceVersion {
+		return files.ErrChanged
+	}
+	parent, err := x.root.Stat(x.request.TargetParent)
+	if err != nil {
+		return err
+	}
+	if !parent.Directory {
+		return files.ErrUnsupported
+	}
+	directory, err := x.root.PrepareInternal("jobs", x.job.ID)
+	if err != nil {
+		return err
+	}
+	defer x.root.FS.Remove(directory)
+	x.result = jobResult{Phase: "copying", SourceIdentity: before.Identity, Integrity: "stream_length_source_version_and_fsync"}
+	if before.Directory {
+		for n := 0; n < 10000; n++ {
+			if err := x.check(); err != nil {
+				return err
+			}
+			target := path.Join(x.request.TargetParent, numberedName(x.request.TargetName, n, true))
+			x.result.TargetPath = target
+			x.result.Phase = "target_claim_pending"
+			if err := x.save(true); err != nil {
+				return err
+			}
+			err = x.root.FS.Mkdir(target, 0755)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			info, err := x.root.Stat(target)
+			if err != nil {
+				return err
+			}
+			x.result.TargetIdentity = info.Identity
+			x.result.Phase = "copying"
+			if err := x.save(true); err != nil {
+				return err
+			}
+			if err := x.copyDirectory(x.request.Source, target, directory, 0); err != nil {
+				return err
+			}
+			if err := x.root.SyncDirectory(x.request.TargetParent); err != nil {
+				return err
+			}
+			x.result.Phase = "copied"
+			return nil
+		}
+		return os.ErrExist
+	}
+	temporary := path.Join(directory, "content")
+	if err := x.copyFile(x.request.Source, temporary, before.Version); err != nil {
+		return err
+	}
+	defer x.root.FS.Remove(temporary)
+	for n := 0; n < 10000; n++ {
+		if err := x.check(); err != nil {
+			return err
+		}
+		target := path.Join(x.request.TargetParent, numberedName(x.request.TargetName, n, false))
+		x.result.TargetPath = target
+		x.result.Phase = "publish_pending"
+		if err := x.save(true); err != nil {
+			return err
+		}
+		err := x.root.RenameExclusive(temporary, target)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		info, err := x.root.Stat(target)
+		if err != nil {
+			return err
+		}
+		x.result.TargetIdentity = info.Identity
+		if err := x.root.SyncDirectory(x.request.TargetParent); err != nil {
+			return err
+		}
+		x.job.ConfirmedItems++
+		x.job.ConfirmedBytes += info.Size
+		x.result.TargetIdentity = info.Identity
+		x.result.Phase = "copied"
+		return nil
+	}
+	return os.ErrExist
+}
+
+func (x *execution) copyDirectory(source, target, temporaryDirectory string, depth int) error {
+	if depth > 128 {
+		return files.ErrUnsupported
+	}
+	if err := x.check(); err != nil {
+		return err
+	}
+	before, err := x.root.Stat(source)
+	if err != nil {
+		return err
+	}
+	if !before.Directory {
+		return files.ErrChanged
+	}
+	dir, err := x.root.FS.Open(source)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		entries, readErr := dir.ReadDir(128)
+		for _, entry := range entries {
+			if err := x.check(); err != nil {
+				return err
+			}
+			from, to := path.Join(source, entry.Name()), path.Join(target, entry.Name())
+			info, err := x.root.Stat(from)
+			if err != nil {
+				return err
+			}
+			if info.Directory {
+				if err := x.root.FS.Mkdir(to, 0755); err != nil {
+					return err
+				}
+				if err := x.copyDirectory(from, to, temporaryDirectory, depth+1); err != nil {
+					return err
+				}
+			} else {
+				temporary := path.Join(temporaryDirectory, store.ID())
+				if err := x.copyFile(from, temporary, info.Version); err != nil {
+					return err
+				}
+				err := x.root.RenameExclusive(temporary, to)
+				if err != nil {
+					x.root.FS.Remove(temporary)
+					return err
+				}
+				x.job.ConfirmedItems++
+				x.job.ConfirmedBytes += info.Size
+				if err := x.save(false); err != nil {
+					return err
+				}
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return readErr
+		}
+	}
+	after, err := x.root.Stat(source)
+	if err != nil {
+		return err
+	}
+	if after.Version != before.Version {
+		return files.ErrChanged
+	}
+	if err := x.root.SyncDirectory(target); err != nil {
+		return err
+	}
+	x.job.ConfirmedItems++
+	return x.save(false)
+}
+
+func (x *execution) copyFile(source, target, expectedVersion string) (err error) {
+	input, before, err := x.root.OpenRegular(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	if before.Version != expectedVersion {
+		return files.ErrChanged
+	}
+	x.result.ActiveBytes = 0
+	x.result.ActiveSize = before.Size
+	output, err := x.root.FS.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		output.Close()
+		if err != nil {
+			x.root.FS.Remove(target)
+		}
+	}()
+	buffer := make([]byte, 256<<10)
+	var copied int64
+	for {
+		if err = x.check(); err != nil {
+			return err
+		}
+		n, readErr := input.Read(buffer)
+		if n > 0 {
+			if copied+int64(n) > before.Size {
+				return files.ErrChanged
+			}
+			written, writeErr := output.Write(buffer[:n])
+			copied += int64(written)
+			if writeErr != nil {
+				return writeErr
+			}
+			if written != n {
+				return io.ErrShortWrite
+			}
+			x.result.ActiveBytes = copied
+			if err = x.save(false); err != nil {
+				return err
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return readErr
+		}
+	}
+	if copied != before.Size {
+		return files.ErrChanged
+	}
+	if err = files.Changed(before, input); err != nil {
+		return err
+	}
+	if err = output.Sync(); err != nil {
+		return err
+	}
+	if err = output.Close(); err != nil {
+		return err
+	}
+	return nil
+}

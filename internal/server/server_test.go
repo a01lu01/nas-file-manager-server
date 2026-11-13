@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -165,5 +166,18 @@ func TestCredentialReloadRevokesOldKey(t *testing.T) {
 	status, body, _ = f.request("POST", "/api/v1/admin/reload", f.adminKey, "", nil)
 	if status != 409 || !strings.Contains(string(body), "restart_required") {
 		t.Fatal(status, string(body))
+	}
+}
+
+func TestActiveReadStopsWhenRootGrantIsRevoked(t *testing.T) {
+	f := newFixture(t)
+	auth := requestAuth{principal: f.cfg.Principals[0], hash: sha256.Sum256([]byte(f.key))}
+	if !f.app.active(auth, "test", "read") {
+		t.Fatal("valid read rejected")
+	}
+	f.cfg.Principals[0].Grants = nil
+	f.app.setCredentials(f.cfg.Principals)
+	if f.app.active(auth, "test", "read") {
+		t.Fatal("revoked read remained active")
 	}
 }

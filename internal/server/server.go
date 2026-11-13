@@ -11,8 +11,10 @@ import (
 	"mime"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,12 +32,19 @@ type requestAuth struct {
 }
 
 type Server struct {
-	config     config.Config
-	configPath string
-	roots      map[string]*files.Root
-	store      *store.Store
-	auth       atomic.Pointer[credentials]
-	mux        *http.ServeMux
+	config      config.Config
+	configPath  string
+	roots       map[string]*files.Root
+	store       *store.Store
+	auth        atomic.Pointer[credentials]
+	mux         *http.ServeMux
+	jobContext  context.Context
+	stopJobs    context.CancelFunc
+	jobWorkers  sync.WaitGroup
+	jobWake     chan struct{}
+	activeMutex sync.Mutex
+	activeJobs  map[string]context.CancelFunc
+	rootSlots   map[string]chan struct{}
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -66,7 +75,13 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/files/stat", s.statFile)
 	s.mux.HandleFunc("GET /api/v1/files/content", s.readFile)
 	s.mux.HandleFunc("POST /api/v1/admin/reload", s.reload)
+	s.mux.HandleFunc("POST /api/v1/file-deletions", s.submitDeletion)
+	s.mux.HandleFunc("POST /api/v1/file-copies", s.submitCopy)
+	s.mux.HandleFunc("GET /api/v1/jobs", s.listJobs)
+	s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
+	s.mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
+	s.startJobs()
 	return s, nil
 }
 
@@ -79,6 +94,10 @@ func (s *Server) setCredentials(principals []config.Principal) {
 }
 
 func (s *Server) Close() error {
+	if s.stopJobs != nil {
+		s.stopJobs()
+		s.jobWorkers.Wait()
+	}
 	for _, root := range s.roots {
 		root.Close()
 	}
@@ -183,9 +202,9 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 	return requestAuth{principal: principal, hash: actual}, true
 }
 
-func (s *Server) active(auth requestAuth) bool {
+func (s *Server) active(auth requestAuth, rootID, permission string) bool {
 	principal, ok := s.auth.Load().principals[auth.principal.ID]
-	if !ok || !principal.Enabled {
+	if !ok || !principal.Enabled || principal.Kind == "worker" || !permitted(principal, rootID, permission) {
 		return false
 	}
 	expected, _ := hex.DecodeString(principal.KeySHA256)
@@ -242,11 +261,35 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	capabilities := []string{}
 	if auth.principal.Kind != "worker" {
-		capabilities = append(capabilities, "files.list", "files.stat", "files.range")
+		for _, grant := range auth.principal.Grants {
+			root := s.roots[grant.RootID]
+			if root == nil {
+				continue
+			}
+			if permitted(auth.principal, grant.RootID, "list") {
+				capabilities = append(capabilities, "files.list")
+			}
+			if permitted(auth.principal, grant.RootID, "read") {
+				capabilities = append(capabilities, "files.stat", "files.range")
+			}
+			if root.Config.ReadOnly {
+				continue
+			}
+			if permitted(auth.principal, grant.RootID, "jobs") {
+				if permitted(auth.principal, grant.RootID, "delete") {
+					capabilities = append(capabilities, "jobs.delete")
+				}
+				if permitted(auth.principal, grant.RootID, "copy") {
+					capabilities = append(capabilities, "jobs.copy")
+				}
+			}
+		}
 	}
 	if auth.principal.Kind == "administrator" {
 		capabilities = append(capabilities, "credentials.reload")
 	}
+	slices.Sort(capabilities)
+	capabilities = slices.Compact(capabilities)
 	send(w, http.StatusOK, map[string]any{"api_version": 1, "version": Version, "instance_id": s.store.InstanceID,
 		"identity_model": "explicit_service_delegation", "nas_user_authentication": false,
 		"capabilities": capabilities})
@@ -351,7 +394,7 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", `"`+info.Version+`"`)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name}))
-	http.ServeContent(w, r, info.Name, time.UnixMilli(info.ModifiedMS), authorizedFile{f, func() bool { return r.Context().Err() == nil && s.active(auth) }})
+	http.ServeContent(w, r, info.Name, time.UnixMilli(info.ModifiedMS), authorizedFile{f, func() bool { return r.Context().Err() == nil && s.active(auth, root.Config.ID, "read") }})
 }
 
 func (s *Server) reload(w http.ResponseWriter, r *http.Request) {

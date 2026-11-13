@@ -70,8 +70,8 @@ func Path(input string, allowRoot bool) (string, error) {
 		}
 		return "", ErrInvalidPath
 	}
-	for _, part := range strings.Split(input, "/") {
-		if part == "" || part == "." || part == ".." || part == InternalDirectory {
+	for index, part := range strings.Split(input, "/") {
+		if part == "" || part == "." || part == ".." || (index == 0 && part == InternalDirectory) {
 			return "", ErrInvalidPath
 		}
 	}
@@ -167,7 +167,7 @@ func (r *Root) List(ctx context.Context, name, after string, limit int) ([]Info,
 		}
 		entries, readErr := dir.ReadDir(128)
 		for _, entry := range entries {
-			if entry.Name() <= after || entry.Name() == InternalDirectory {
+			if entry.Name() <= after || (name == "." && entry.Name() == InternalDirectory) {
 				continue
 			}
 			if entry.Type()&os.ModeSymlink != 0 {

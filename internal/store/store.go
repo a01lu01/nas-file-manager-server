@@ -73,6 +73,7 @@ func (s *Store) initialize() error {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+	PRAGMA journal_size_limit=67108864; PRAGMA max_page_count=131072;
 	CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS jobs (
 	 id TEXT PRIMARY KEY, owner TEXT NOT NULL, idempotency_key TEXT NOT NULL,
@@ -196,8 +197,8 @@ func (s *Store) Cancel(ctx context.Context, id, owner string) (Job, error) {
 }
 
 func (s *Store) SaveJob(ctx context.Context, j Job) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET state=?,result_json=?,error_code=?,
-	 confirmed_items=?,confirmed_bytes=?,updated_ms=? WHERE id=?`, j.State, string(j.Result), j.ErrorCode,
+	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET state=CASE WHEN cancel_requested=1 AND ?='running' THEN 'stopping' ELSE ? END,result_json=?,error_code=?,
+	 confirmed_items=?,confirmed_bytes=?,updated_ms=? WHERE id=?`, j.State, j.State, string(j.Result), j.ErrorCode,
 		j.ConfirmedItems, j.ConfirmedBytes, time.Now().UnixMilli(), j.ID)
 	return err
 }

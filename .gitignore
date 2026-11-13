@@ -15,3 +15,11 @@
 /logs/
 /artifacts/
 /tmp/
+
+# Go server build and local development
+/output/
+/local/
+/config.json
+*.db
+*.db-shm
+*.db-wal

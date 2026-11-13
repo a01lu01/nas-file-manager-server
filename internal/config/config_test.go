@@ -1,0 +1,51 @@
+package config
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testConfig(directory string) Config {
+	return Config{ListenAddress: "127.0.0.1:8787", DataDirectory: filepath.Join(directory, "db"), ConcurrentJobs: 1,
+		MaxQueuedJobs: 100, MaxUploadBytes: 1 << 30, Roots: []Root{{ID: "test", Path: filepath.Join(directory, "files"), Backend: "delegated_local"}},
+		Principals: []Principal{{ID: "oa", Kind: "application", Enabled: true, KeySHA256: KeyHash("nfm.oa.test"), Grants: []Grant{{RootID: "test", Permissions: []string{"list", "read"}}}}}}
+}
+
+func TestValidation(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*Config)
+	}{
+		{"unknown backend", func(c *Config) { c.Roots[0].Backend = "nas_acl" }},
+		{"host root", func(c *Config) { c.Roots[0].Path = "/" }},
+		{"data inside root", func(c *Config) { c.DataDirectory = filepath.Join(c.Roots[0].Path, "db") }},
+		{"short overlap", func(c *Config) { c.DataDirectory = filepath.Join(c.Roots[0].Path, "a") }},
+		{"nested roots", func(c *Config) {
+			c.Roots = append(c.Roots, Root{ID: "other", Path: filepath.Join(c.Roots[0].Path, "a"), Backend: "delegated_local"})
+		}},
+		{"unknown permission", func(c *Config) { c.Principals[0].Grants[0].Permissions = []string{"root"} }},
+		{"bad key", func(c *Config) { c.Principals[0].KeySHA256 = "secret" }},
+		{"duplicate principal", func(c *Config) { c.Principals = append(c.Principals, c.Principals[0]) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := testConfig(t.TempDir())
+			tt.edit(&c)
+			if c.Validate() == nil {
+				t.Fatal("accepted invalid configuration")
+			}
+		})
+	}
+	if err := testConfig(t.TempDir()).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStrictJSON(t *testing.T) {
+	for _, input := range []string{`{"typo":true}`, `{} {}`, `{"roots":[]`} {
+		if _, err := Decode(strings.NewReader(input)); err == nil {
+			t.Fatal("accepted", input)
+		}
+	}
+}

@@ -1,0 +1,73 @@
+package files
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
+)
+
+func TestPathsAndSymlinks(t *testing.T) {
+	for _, name := range []string{"../secret", "/absolute", "x/../y", "x//y", "x\\y", "x\x00y", ".nfm-internal/x", "."} {
+		if _, err := Path(name, false); !errors.Is(err, ErrInvalidPath) {
+			t.Fatal(name, err)
+		}
+	}
+	for _, name := range []string{"目录/图 1.jpg", ".nfm-personal.txt", "100%.txt"} {
+		if _, err := Path(name, false); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	directory := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(directory, "link")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(config.Root{ID: "test", Backend: "delegated_local", Path: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, _, err := r.OpenRegular("link/secret"); err == nil {
+		t.Fatal("escaped root")
+	}
+}
+
+func TestBoundedListingAndResourceVersions(t *testing.T) {
+	directory := t.TempDir()
+	for _, name := range []string{"c", "b", "a", ".nfm-internal"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := Open(config.Root{ID: "test", Backend: "delegated_local", Path: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	items, more, err := r.List(context.Background(), ".", "", 2)
+	if err != nil || !more || len(items) != 2 || items[0].Name != "a" || items[1].Name != "b" {
+		t.Fatal(items, more, err)
+	}
+	items, more, err = r.List(context.Background(), ".", "b", 2)
+	if err != nil || more || len(items) != 1 || items[0].Name != "c" {
+		t.Fatal(items, more, err)
+	}
+	f, before, err := r.OpenRegular("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := r.FS.WriteFile("a", []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(Changed(before, f), ErrChanged) {
+		t.Fatal("missed mutation")
+	}
+}

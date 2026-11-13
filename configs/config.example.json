@@ -1,0 +1,37 @@
+{
+  "listen_address": "0.0.0.0:8787",
+  "data_directory": "/var/lib/nfm",
+  "concurrent_jobs": 1,
+  "max_queued_jobs": 1000,
+  "max_upload_bytes": 68719476736,
+  "roots": [
+    {
+      "id": "shared",
+      "label": "NAS 文件",
+      "path": "/srv/nfm-files",
+      "backend": "delegated_local",
+      "read_only": false
+    }
+  ],
+  "principals": [
+    {
+      "id": "oa",
+      "kind": "application",
+      "key_sha256": "REPLACE_WITH_GENERATED_SHA256",
+      "enabled": true,
+      "grants": [
+        {
+          "root_id": "shared",
+          "permissions": [
+            "list",
+            "read",
+            "upload",
+            "delete",
+            "copy",
+            "jobs"
+          ]
+        }
+      ]
+    }
+  ]
+}

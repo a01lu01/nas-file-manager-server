@@ -16,7 +16,8 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: ${NFM_MEMORY_LIMIT:-256m}
-    cpus: ${NFM_CPU_LIMIT:-1.0}
+    cpu_shares: ${NFM_CPU_SHARES:-256}
     environment:
       GOMEMLIMIT: ${NFM_GO_MEMORY_LIMIT:-192MiB}
+      GOMAXPROCS: ${NFM_GO_MAX_PROCS:-1}
     stop_grace_period: 20s

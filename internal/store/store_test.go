@@ -4,9 +4,66 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 )
+
+func TestPrivateDatabaseFiles(t *testing.T) {
+	directory := t.TempDir()
+	s, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"nfm.db", "nfm.db-wal", "nfm.db-shm", "nfm.lock"} {
+		info, err := os.Stat(filepath.Join(directory, name))
+		if err != nil || info.Mode().Perm() != 0600 {
+			s.Close()
+			t.Fatal(name, info, err)
+		}
+	}
+	instance := s.InstanceID
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(directory, "nfm.db"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	info, err := os.Stat(filepath.Join(directory, "nfm.db"))
+	if err != nil || info.Mode().Perm() != 0600 || s.InstanceID != instance {
+		t.Fatal(info, err)
+	}
+}
+
+func TestDatabaseSymlinkIsRejected(t *testing.T) {
+	directory := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "existing")
+	contents := []byte("existing file")
+	if err := os.WriteFile(outside, contents, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(directory, "nfm.db")); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(directory); err == nil {
+		s.Close()
+		t.Fatal("followed a database symlink")
+	}
+	actual, err := os.ReadFile(outside)
+	if err != nil || string(actual) != string(contents) {
+		t.Fatal(string(actual), err)
+	}
+	info, err := os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0644 {
+		t.Fatal(info, err)
+	}
+}
 
 func TestConcurrentIdempotencyAndRecovery(t *testing.T) {
 	directory := t.TempDir()

@@ -71,3 +71,41 @@ func TestBoundedListingAndResourceVersions(t *testing.T) {
 		t.Fatal("missed mutation")
 	}
 }
+
+func TestPrivateTaskDirectories(t *testing.T) {
+	r, err := Open(config.Root{ID: "test", Backend: "delegated_local", Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, id := range []string{"first", "second"} {
+		name, err := r.PrepareInternal("jobs", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, directory := range []string{InternalDirectory, InternalDirectory + "/jobs", name} {
+			info, err := r.FS.Lstat(directory)
+			if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+				t.Fatal(directory, info, err)
+			}
+		}
+	}
+}
+
+func TestExistingUnsafePrivateDirectoryIsUnchanged(t *testing.T) {
+	r, err := Open(config.Root{ID: "test", Backend: "delegated_local", Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.FS.Mkdir(InternalDirectory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PrepareInternal("jobs", "test"); !errors.Is(err, ErrPrivatePermissions) {
+		t.Fatal(err)
+	}
+	info, err := r.FS.Lstat(InternalDirectory)
+	if err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal(info, err)
+	}
+}

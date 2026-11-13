@@ -41,7 +41,7 @@ docker run --rm nfm-server:0.1.0-dev-amd64 keygen oa
 - 将 `config/config.example.json` 复制为 `config/config.json`，填写摘要与实际授权。
 - 将 `.env.example` 复制为 `.env`，填写 NAS 上的配置目录、状态目录、测试根、UID 和 GID。
 - 配置目录整体只读挂载到容器，支持宿主编辑器原子替换配置文件后的重新载入。
-- 首次使用一个并行作业、256 MiB 容器内存候选上限、192 MiB Go 软内存候选值及一个 CPU 配额，按 NAS 实测调整。
+- 首次使用一个并行作业、256 MiB 容器内存候选上限、192 MiB Go 软内存候选值、Go 并行度 1 及 CPU 权重 256，按 NAS 实测调整。
 - 默认端口绑定 NAS 本机地址。局域网直连时填写 NAS 的实际 LAN 地址，HTTPS 可复用已有反向代理。
 
 ```sh
@@ -52,6 +52,12 @@ docker compose logs --tail 50 nfm-server
 ```
 
 容器以只读根文件系统和显式数据挂载运行。服务工作数据写入状态卷、授权文件根及其任务临时区。
+
+DS920+ 的本次 DSM 7.2.1／Docker 24.0.2 宿主支持内存限制、CPU shares 和 cpuset，CFS period／quota 未启用。默认 Compose 使用相对 CPU 权重及 Go 执行并行度，Go 并行度表示同时执行 Go 代码的预算，实际容器 CPU 消耗按运行结果计量。
+
+本次 NAS 新建目录会继承群晖 ACL，`mkdir` 的初始模式会显示为 `777`。部署前为新服务配置／状态目录确认私有权限，调整已有目录权限时先核对目标与授权。
+
+服务刚创建的私有任务目录会通过目录句柄设置 `0700` 后核验，再写入任务数据。已有私有区的权限不符合要求时返回 `private_directory_permissions`，由管理员核对来源、任务及目录内容后处理。
 
 ## 5. 首轮验收顺序
 

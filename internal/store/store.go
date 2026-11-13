@@ -66,7 +66,12 @@ func Open(directory string) (*Store, error) {
 		lock.Close()
 		return nil, errors.New("database_in_use")
 	}
-	db, err := sql.Open("sqlite", filepath.Join(directory, "nfm.db"))
+	databasePath := filepath.Join(directory, "nfm.db")
+	if err = prepareDatabaseFile(databasePath); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", databasePath)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -78,6 +83,22 @@ func Open(directory string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+func prepareDatabaseFile(name string) error {
+	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("database_file_unsupported")
+	}
+	return file.Chmod(0600)
 }
 
 func (s *Store) initialize() error {

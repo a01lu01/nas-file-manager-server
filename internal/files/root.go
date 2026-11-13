@@ -27,6 +27,7 @@ var ErrInvalidPath = errors.New("invalid_path")
 var ErrUnsupported = errors.New("unsupported_file_type")
 var ErrChanged = errors.New("source_changed")
 var ErrBusy = errors.New("active_transfer")
+var ErrPrivatePermissions = errors.New("private_directory_permissions")
 
 type Root struct {
 	Config   config.Root
@@ -212,15 +213,35 @@ func (r *Root) PrepareInternal(kind, id string) (string, error) {
 		return "", fs.ErrPermission
 	}
 	for _, name := range []string{InternalDirectory, path.Join(InternalDirectory, kind)} {
-		if err := r.FS.Mkdir(name, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return "", err
+		createErr := r.FS.Mkdir(name, 0700)
+		if createErr != nil && !errors.Is(createErr, fs.ErrExist) {
+			return "", createErr
+		}
+		if createErr == nil {
+			// A NAS may apply inherited ACLs after mkdir. Tighten only directories
+			// created by this call, before writing any private task data into them.
+			directory, err := r.FS.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+			if err != nil {
+				return "", err
+			}
+			chmodErr := directory.Chmod(0700)
+			closeErr := directory.Close()
+			if chmodErr != nil {
+				return "", chmodErr
+			}
+			if closeErr != nil {
+				return "", closeErr
+			}
 		}
 		info, err := r.FS.Lstat(name)
 		if err != nil {
 			return "", err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return "", ErrUnsupported
+		}
+		if info.Mode().Perm()&0077 != 0 {
+			return "", ErrPrivatePermissions
 		}
 	}
 	name := path.Join(InternalDirectory, kind, id)
@@ -246,6 +267,8 @@ func Code(err error) string {
 		return "source_changed"
 	case errors.Is(err, ErrBusy):
 		return "active_transfer"
+	case errors.Is(err, ErrPrivatePermissions):
+		return "private_directory_permissions"
 	case errors.Is(err, fs.ErrPermission):
 		return "permission_denied"
 	case errors.Is(err, fs.ErrNotExist):

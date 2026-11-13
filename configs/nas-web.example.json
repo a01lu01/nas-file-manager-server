@@ -1,0 +1,35 @@
+{
+  "listen_address": "0.0.0.0:8787",
+  "public_url": "https://nas.example.com/nfm-dev/",
+  "data_directory": "/var/lib/nfm",
+  "concurrent_jobs": 1,
+  "max_queued_jobs": 1000,
+  "max_upload_bytes": 68719476736,
+  "max_active_uploads": 128,
+  "roots": [
+    {
+      "id": "shared",
+      "label": "NAS 文件",
+      "path": "",
+      "backend": "nas_smb",
+      "smb": { "share": "Shared", "prefix": "NFM-Test" },
+      "read_only": false
+    }
+  ],
+  "nas": {
+    "server": "192.0.2.10:445",
+    "identity_directory": "/run/nas-identity",
+    "session_minutes": 120,
+    "max_sessions": 32,
+    "max_connections": 8,
+    "rules": [
+      {
+        "groups": ["users"],
+        "grants": [
+          { "root_id": "shared", "permissions": ["list", "read", "upload", "copy", "delete", "jobs"] }
+        ]
+      }
+    ]
+  },
+  "principals": []
+}

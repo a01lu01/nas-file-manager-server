@@ -75,6 +75,23 @@ func (s *Store) GetUpload(ctx context.Context, id, owner string) (Upload, error)
 	return scanUpload(s.db.QueryRowContext(ctx, "SELECT "+uploadColumns+" FROM uploads WHERE id=? AND owner=?", id, owner))
 }
 
+func (s *Store) ListUploads(ctx context.Context, owner string) ([]Upload, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+uploadColumns+" FROM uploads WHERE owner=? ORDER BY created_ms DESC,id DESC LIMIT 100", owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []Upload{}
+	for rows.Next() {
+		upload, err := scanUpload(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, upload)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) SaveUpload(ctx context.Context, u Upload) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE uploads SET temp_path=?,identity=?,state=?,final_path=?,error_code=?,updated_ms=? WHERE id=?", u.TempPath, u.Identity, u.State, u.FinalPath, u.ErrorCode, time.Now().UnixMilli(), u.ID)
 	return err

@@ -25,14 +25,28 @@ type uploadRequest struct {
 	Size   int64  `json:"size_bytes"`
 }
 type uploadAccess struct {
-	upload store.Upload
-	root   *files.Root
-	auth   requestAuth
+	upload  store.Upload
+	root    *files.Root
+	auth    requestAuth
+	release func()
 }
 type uploadView struct {
 	store.Upload
 	ReceivedBytes int64  `json:"received_bytes"`
 	Integrity     string `json:"integrity"`
+}
+
+func (s *Server) listUploads(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	uploads, err := s.store.ListUploads(r.Context(), auth.principal.ID)
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	send(w, http.StatusOK, map[string]any{"uploads": uploads})
 }
 
 func (s *Server) rootSlot(ctx context.Context, rootID string) (func(), error) {
@@ -53,6 +67,9 @@ func (s *Server) persistUpload(u *store.Upload) error {
 
 func (s *Server) uploadState(u store.Upload, root *files.Root) uploadView {
 	view := uploadView{Upload: u, Integrity: "length_identity_and_fsync"}
+	if root.Remote {
+		view.Integrity = "length_identity_and_smb_flush"
+	}
 	if u.State == "completed" {
 		view.ReceivedBytes = u.ExpectedSize
 		return view
@@ -70,7 +87,7 @@ func (s *Server) uploadState(u store.Upload, root *files.Root) uploadView {
 	return view
 }
 
-func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request) (uploadAccess, bool) {
+func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request, write ...bool) (uploadAccess, bool) {
 	auth, ok := s.authenticate(w, r)
 	if !ok {
 		return uploadAccess{}, false
@@ -84,45 +101,59 @@ func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request) (uploadAcces
 		fail(w, r, "not_found")
 		return uploadAccess{}, false
 	}
-	root := s.roots[u.RootID]
-	if root == nil || !permitted(auth.principal, u.RootID, "upload") {
+	definition, exists := s.definition(u.RootID)
+	if !exists || !permitted(auth.principal, u.RootID, "upload") {
 		fail(w, r, "permission_denied")
 		return uploadAccess{}, false
 	}
+	unlock := func() {}
+	if len(write) > 0 && write[0] {
+		if definition.ReadOnly {
+			fail(w, r, "permission_denied")
+			return uploadAccess{}, false
+		}
+		uploadUnlock, err := s.uploadLocks.acquire(r.Context(), u.ID)
+		if err != nil {
+			fail(w, r, files.Code(err))
+			return uploadAccess{}, false
+		}
+		rootUnlock, err := s.rootSlot(r.Context(), u.RootID)
+		if err != nil {
+			uploadUnlock()
+			fail(w, r, files.Code(err))
+			return uploadAccess{}, false
+		}
+		unlock = func() { rootUnlock(); uploadUnlock() }
+		u, err = s.store.GetUpload(r.Context(), u.ID, auth.principal.ID)
+		if err != nil {
+			unlock()
+			fail(w, r, "storage_failure")
+			return uploadAccess{}, false
+		}
+	}
+	root, release, err := s.openRoot(r.Context(), auth.principal, u.RootID)
+	if err != nil {
+		unlock()
+		fail(w, r, files.Code(err))
+		return uploadAccess{}, false
+	}
+	cleanup := func() { release(); unlock() }
 	if root.Revision != u.RootRevision {
+		cleanup()
 		fail(w, r, "upload_result_uncertain")
 		return uploadAccess{}, false
 	}
-	return uploadAccess{u, root, auth}, true
+	if !s.active(auth, u.RootID, "upload") {
+		cleanup()
+		fail(w, r, "permission_denied")
+		return uploadAccess{}, false
+	}
+	return uploadAccess{upload: u, root: root, auth: auth, release: cleanup}, true
 }
 
 func (s *Server) lockedUpload(w http.ResponseWriter, r *http.Request) (uploadAccess, func(), bool) {
-	access, ok := s.loadUpload(w, r)
-	if !ok {
-		return uploadAccess{}, nil, false
-	}
-	if access.root.Config.ReadOnly {
-		fail(w, r, "permission_denied")
-		return uploadAccess{}, nil, false
-	}
-	release, err := s.uploadLocks.acquire(r.Context(), access.upload.ID)
-	if err != nil {
-		fail(w, r, files.Code(err))
-		return uploadAccess{}, nil, false
-	}
-	u, err := s.store.GetUpload(r.Context(), access.upload.ID, access.auth.principal.ID)
-	if err != nil {
-		release()
-		fail(w, r, "storage_failure")
-		return uploadAccess{}, nil, false
-	}
-	access.upload = u
-	if !s.active(access.auth, u.RootID, "upload") {
-		release()
-		fail(w, r, "permission_denied")
-		return uploadAccess{}, nil, false
-	}
-	return access, release, true
+	access, ok := s.loadUpload(w, r, true)
+	return access, access.release, ok
 }
 
 func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
@@ -134,8 +165,8 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &request) {
 		return
 	}
-	root := s.roots[request.RootID]
-	if auth.principal.Kind == "worker" || root == nil || root.Config.ReadOnly || !permitted(auth.principal, request.RootID, "upload") {
+	definition, exists := s.definition(request.RootID)
+	if auth.principal.Kind == "worker" || !exists || definition.ReadOnly || !permitted(auth.principal, request.RootID, "upload") {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -164,6 +195,12 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "permission_denied")
 		return
 	}
+	root, releaseRoot, err := s.openRoot(ctx, auth.principal, request.RootID)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer releaseRoot()
 	parent, err := root.Stat(path.Dir(request.Path))
 	if err != nil {
 		fail(w, r, files.Code(err))
@@ -232,10 +269,14 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
 	access, ok := s.loadUpload(w, r)
 	if !ok {
 		return
 	}
+	defer access.release()
 	send(w, http.StatusOK, s.uploadState(access.upload, access.root))
 }
 
@@ -372,11 +413,11 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stageUpload(u store.Upload, root *files.Root, before files.Info) (store.Upload, error) {
-	if strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+	if files.IsCommitPath(u.TempPath) {
 		return u, nil
 	}
 	original := u.TempPath
-	directory, err := root.PrepareInternal("commits", store.ID())
+	directory, err := root.PrepareInternal("commits", store.ID(), path.Dir(u.Path))
 	if err != nil {
 		return u, err
 	}
@@ -386,7 +427,12 @@ func (s *Server) stageUpload(u store.Upload, root *files.Root, before files.Info
 		root.FS.Remove(directory)
 		return u, err
 	}
-	if err = root.RenameExclusive(original, u.TempPath); err != nil {
+	if err = root.RenameExpected(original, u.TempPath, "", u.Identity); err != nil {
+		if errors.Is(err, files.ErrOutcomeUncertain) {
+			u.ErrorCode = files.Code(err)
+			s.persistUpload(&u)
+			return u, err
+		}
 		u.TempPath = original
 		u.State = "needs_verification"
 		u.ErrorCode = files.Code(err)
@@ -431,12 +477,6 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	unlock, err := s.rootSlot(ctx, u.RootID)
-	if err != nil {
-		fail(w, r, files.Code(err))
-		return
-	}
-	defer unlock()
 	parent, err := root.Stat(path.Dir(u.Path))
 	if err != nil || u.ParentIdentity == "" || parent.Identity != u.ParentIdentity {
 		fail(w, r, "upload_result_uncertain")
@@ -454,7 +494,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 				fail(w, r, "storage_failure")
 				return
 			}
-			if strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+			if files.IsCommitPath(u.TempPath) {
 				root.FS.Remove(path.Dir(u.TempPath))
 			}
 			send(w, http.StatusOK, s.uploadState(u, root))
@@ -462,7 +502,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The durable staging intent may precede the first rename after a crash.
-	if u.State == "committing" && u.FinalPath == "" && strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+	if u.State == "committing" && u.FinalPath == "" && files.IsCommitPath(u.TempPath) {
 		if _, err := root.FS.Lstat(u.TempPath); errors.Is(err, os.ErrNotExist) {
 			original := path.Join(path.Dir(u.Path), files.UploadPrefix+u.ID+".uploading")
 			if info, check := root.Stat(original); check == nil && info.Identity == u.Identity && info.Size == u.ExpectedSize {
@@ -481,7 +521,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	file, info, err := root.OpenRegular(u.TempPath)
+	file, info, err := root.OpenRegularWithFlags(u.TempPath, os.O_RDWR)
 	if err != nil {
 		fail(w, r, "upload_result_uncertain")
 		return
@@ -526,7 +566,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, "storage_failure")
 			return
 		}
-		err = root.RenameExclusiveWithParent(u.TempPath, u.FinalPath, u.ParentIdentity)
+		err = root.RenameExpected(u.TempPath, u.FinalPath, u.ParentIdentity, u.Identity)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -607,7 +647,7 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 		u.State = "ready"
 		u.FinalPath = ""
 	}
-	stagedDirectory := path.Join(files.InternalDirectory, "cleanup", u.ID)
+	stagedDirectory := root.InternalPath("cleanup", u.ID, path.Dir(u.Path))
 	staged := path.Join(stagedDirectory, "content")
 	if u.State != "cancelling" {
 		original, err := root.Stat(u.TempPath)
@@ -635,9 +675,9 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := root.PrepareInternal("cleanup", u.ID); err != nil {
+	if _, err := root.PrepareInternal("cleanup", u.ID, path.Dir(u.Path)); err != nil {
 		info, check := root.FS.Lstat(stagedDirectory)
-		if !errors.Is(err, os.ErrExist) || check != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+		if !errors.Is(err, os.ErrExist) || check != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !root.PrivateDirectory(stagedDirectory, info) {
 			fail(w, r, files.Code(err))
 			return
 		}
@@ -645,7 +685,7 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 	claimed, err := root.Stat(staged)
 	if errors.Is(err, os.ErrNotExist) {
 		if original, check := root.Stat(u.TempPath); check == nil && original.Identity == u.Identity && !original.Directory {
-			err = root.RenameExclusive(u.TempPath, staged)
+			err = root.RenameExpected(u.TempPath, staged, "", u.Identity)
 			if err == nil {
 				claimed, err = root.Stat(staged)
 			}
@@ -693,7 +733,7 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	root.FS.Remove(stagedDirectory)
-	if strings.HasPrefix(u.TempPath, files.InternalDirectory+"/commits/") {
+	if files.IsCommitPath(u.TempPath) {
 		root.FS.Remove(path.Dir(u.TempPath))
 	}
 	send(w, http.StatusOK, s.uploadState(u, root))

@@ -1,0 +1,24 @@
+# Install only after confirming the deployment host, scope and public URL.
+# DSM includes dsm.*.conf inside its HTTP/HTTPS server blocks.
+location = /nfm-dev {
+    return 308 /nfm-dev/;
+}
+
+location ^~ /nfm-dev/ {
+    if ($https != on) { return 404; }
+    allow 127.0.0.1;
+    allow 192.168.2.0/24;
+    deny all;
+
+    client_max_body_size 9m;
+    proxy_pass http://127.0.0.1:18788;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 35s;
+    proxy_read_timeout 35s;
+}

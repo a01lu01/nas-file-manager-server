@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -245,6 +246,22 @@ func (s *Store) Claim(ctx context.Context) (Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated_ms=? WHERE id=(
 	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 ORDER BY created_ms,id LIMIT 1)
 	 RETURNING `+jobColumns, time.Now().UnixMilli()))
+}
+
+// ClaimWithNASOwners leaves NAS intents queued until the user has authenticated
+// again after restart. Credentials are deliberately absent from durable state.
+func (s *Store) ClaimWithNASOwners(ctx context.Context, owners []string) (Job, error) {
+	arguments := []any{time.Now().UnixMilli()}
+	for _, owner := range owners {
+		arguments = append(arguments, owner)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(owners)), ",")
+	if placeholders == "" {
+		placeholders = "NULL"
+	}
+	return scanJob(s.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated_ms=? WHERE id=(
+	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND (owner NOT LIKE 'nas-%' OR owner IN (`+placeholders+`)) ORDER BY created_ms,id LIMIT 1)
+	 RETURNING `+jobColumns, arguments...))
 }
 
 func (s *Store) Cancel(ctx context.Context, id, owner string) (Job, error) {

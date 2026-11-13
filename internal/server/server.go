@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -20,7 +21,9 @@ import (
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/nas"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
+	"github.com/a01lu01/nas-file-manager-server/internal/webui"
 )
 
 const Version = "0.1.0-dev"
@@ -31,6 +34,8 @@ type credentials struct{ principals map[string]config.Principal }
 type requestAuth struct {
 	principal config.Principal
 	hash      [32]byte
+	token     string
+	name      string
 }
 
 type Server struct {
@@ -38,8 +43,10 @@ type Server struct {
 	configPath  string
 	roots       map[string]*files.Root
 	store       *store.Store
+	nas         *nas.Manager
 	auth        atomic.Pointer[credentials]
 	mux         *http.ServeMux
+	handler     http.Handler
 	jobContext  context.Context
 	stopJobs    context.CancelFunc
 	jobWorkers  sync.WaitGroup
@@ -57,6 +64,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	c = c.Snapshot()
 	s := &Server{config: c, configPath: configPath, roots: map[string]*files.Root{}, mux: http.NewServeMux()}
 	for _, root := range c.Roots {
+		if root.Backend == "nas_smb" {
+			continue
+		}
 		r, err := files.Open(root)
 		if err != nil {
 			s.Close()
@@ -71,6 +81,13 @@ func New(c config.Config, configPath string) (*Server, error) {
 	}
 	s.store = db
 	s.setCredentials(c.Principals)
+	if c.NAS != nil {
+		s.nas = nas.New(*c.NAS)
+	}
+	s.mux.HandleFunc("POST /api/v1/session", s.login)
+	s.mux.HandleFunc("GET /api/v1/session", s.session)
+	s.mux.HandleFunc("POST /api/v1/session/logout", s.logout)
+	s.mux.HandleFunc("POST /api/v1/directories", s.createDirectory)
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
 	s.mux.HandleFunc("GET /api/v1/capabilities", s.capabilities)
@@ -86,11 +103,25 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
 	s.mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
 	s.mux.HandleFunc("POST /api/v1/uploads", s.registerUpload)
+	s.mux.HandleFunc("GET /api/v1/uploads", s.listUploads)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/cancel", s.cancelUpload)
-	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
+	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
+	s.mux.Handle("/", webui.Handler())
+	s.handler = s.mux
+	if c.PublicURL != "" {
+		public, _ := url.Parse(c.PublicURL)
+		base := strings.TrimSuffix(public.Path, "/")
+		if base != "" {
+			prefixed := http.NewServeMux()
+			prefixed.Handle(base+"/", http.StripPrefix(base, s.mux))
+			prefixed.HandleFunc("GET /healthz", s.health)
+			prefixed.HandleFunc("GET /readyz", s.ready)
+			s.handler = prefixed
+		}
+	}
 	s.startJobs()
 	return s, nil
 }
@@ -107,6 +138,9 @@ func (s *Server) Close() error {
 	if s.stopJobs != nil {
 		s.stopJobs()
 		s.jobWorkers.Wait()
+	}
+	if s.nas != nil {
+		s.nas.Close()
 	}
 	for _, root := range s.roots {
 		root.Close()
@@ -162,7 +196,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, "internal_error")
 		}
 	}()
-	s.mux.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
 func send(w http.ResponseWriter, status int, value any) {
@@ -219,6 +253,19 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAuth, bool) {
 	value := r.Header.Get("Authorization")
+	if value == "" && s.nas != nil {
+		cookie, err := r.Cookie(sessionCookie)
+		if err == nil {
+			session, ok := s.nas.Lookup(cookie.Value)
+			if ok {
+				if !s.sameOrigin(r) || r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-NFM-Request") != "1" {
+					fail(w, r, "permission_denied")
+					return requestAuth{}, false
+				}
+				return requestAuth{principal: session.Principal, token: cookie.Value, name: session.Name}, true
+			}
+		}
+	}
 	if !strings.HasPrefix(value, "Bearer ") || len(value) > 256 {
 		fail(w, r, "unauthorized")
 		return requestAuth{}, false
@@ -240,10 +287,14 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 		fail(w, r, "unauthorized")
 		return requestAuth{}, false
 	}
-	return requestAuth{principal: principal, hash: actual}, true
+	return requestAuth{principal: principal, hash: actual, name: principal.ID}, true
 }
 
 func (s *Server) active(auth requestAuth, rootID, permission string) bool {
+	if auth.token != "" {
+		session, ok := s.nas.Lookup(auth.token)
+		return ok && permitted(session.Principal, rootID, permission)
+	}
 	principal, ok := s.auth.Load().principals[auth.principal.ID]
 	if !ok || !principal.Enabled || principal.Kind == "worker" || !permitted(principal, rootID, permission) {
 		return false
@@ -268,18 +319,22 @@ func permitted(principal config.Principal, rootID, permission string) bool {
 	return false
 }
 
-func (s *Server) authorizedRoot(w http.ResponseWriter, r *http.Request, permission string) (*files.Root, requestAuth, bool) {
+func (s *Server) authorizedRoot(w http.ResponseWriter, r *http.Request, permission string) (*files.Root, requestAuth, func(), bool) {
 	auth, ok := s.authenticate(w, r)
 	if !ok {
-		return nil, requestAuth{}, false
+		return nil, requestAuth{}, nil, false
 	}
 	id := r.URL.Query().Get("root")
-	root := s.roots[id]
-	if auth.principal.Kind == "worker" || root == nil || !permitted(auth.principal, id, permission) {
+	if auth.principal.Kind == "worker" || !permitted(auth.principal, id, permission) {
 		fail(w, r, "permission_denied")
-		return nil, requestAuth{}, false
+		return nil, requestAuth{}, nil, false
 	}
-	return root, auth, true
+	root, release, err := s.openRoot(r.Context(), auth.principal, id)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return nil, requestAuth{}, nil, false
+	}
+	return root, auth, release, true
 }
 
 func requestPath(w http.ResponseWriter, r *http.Request, allowRoot bool) (string, bool) {
@@ -313,8 +368,8 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	capabilities := []string{}
 	if auth.principal.Kind != "worker" {
 		for _, grant := range auth.principal.Grants {
-			root := s.roots[grant.RootID]
-			if root == nil {
+			root, exists := s.definition(grant.RootID)
+			if !exists {
 				continue
 			}
 			if permitted(auth.principal, grant.RootID, "list") {
@@ -323,7 +378,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 			if permitted(auth.principal, grant.RootID, "read") {
 				capabilities = append(capabilities, "files.stat", "files.range")
 			}
-			if root.Config.ReadOnly {
+			if root.ReadOnly {
 				continue
 			}
 			if permitted(auth.principal, grant.RootID, "upload") {
@@ -345,7 +400,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(capabilities)
 	capabilities = slices.Compact(capabilities)
 	send(w, http.StatusOK, map[string]any{"api_version": 1, "version": Version, "instance_id": s.store.InstanceID,
-		"identity_model": "explicit_service_delegation", "nas_user_authentication": false,
+		"identity_model": map[bool]string{true: "nas_user_smb", false: "explicit_service_delegation"}[auth.token != ""], "nas_user_authentication": s.nas != nil,
 		"capabilities": capabilities})
 }
 
@@ -359,7 +414,7 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 		for _, grant := range auth.principal.Grants {
 			if grant.RootID == root.ID {
 				roots = append(roots, map[string]any{"id": root.ID, "label": root.Label, "backend": root.Backend,
-					"read_only": root.ReadOnly, "permissions": grant.Permissions, "revision": s.roots[root.ID].Revision})
+					"read_only": root.ReadOnly, "permissions": grant.Permissions, "revision": rootRevision(s.roots[root.ID])})
 			}
 		}
 	}
@@ -367,10 +422,14 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
-	root, _, ok := s.authorizedRoot(w, r, "list")
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
+	root, _, release, ok := s.authorizedRoot(w, r, "list")
 	if !ok {
 		return
 	}
+	defer release()
 	name, ok := requestPath(w, r, true)
 	if !ok {
 		return
@@ -384,8 +443,6 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := files.Deadline(r.Context())
-	defer cancel()
 	items, more, err := root.List(ctx, name, r.URL.Query().Get("after"), limit)
 	if err != nil {
 		fail(w, r, files.Code(err))
@@ -399,10 +456,14 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) statFile(w http.ResponseWriter, r *http.Request) {
-	root, _, ok := s.authorizedRoot(w, r, "read")
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
+	root, _, release, ok := s.authorizedRoot(w, r, "read")
 	if !ok {
 		return
 	}
+	defer release()
 	name, ok := requestPath(w, r, true)
 	if !ok {
 		return
@@ -428,10 +489,11 @@ func (f authorizedFile) Read(p []byte) (int, error) {
 }
 
 func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
-	root, auth, ok := s.authorizedRoot(w, r, "read")
+	root, auth, release, ok := s.authorizedRoot(w, r, "read")
 	if !ok {
 		return
 	}
+	defer release()
 	name, ok := requestPath(w, r, false)
 	if !ok {
 		return
@@ -475,4 +537,11 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setCredentials(c.Principals)
 	send(w, http.StatusOK, map[string]any{"reloaded": true})
+}
+
+func rootRevision(root *files.Root) string {
+	if root == nil {
+		return ""
+	}
+	return root.Revision
 }

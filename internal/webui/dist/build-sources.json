@@ -1,0 +1,19 @@
+{
+  "inputs": {
+    "src/App.tsx": "d86e9b887a6a7549c5f4c7035da8076937df8254e8abfbf16b6726c4520f4fbc",
+    "src/FileBrowser.tsx": "ef82144f7e85a983977918f4323279826337bd70ca28dce03ee83ff19043f37d",
+    "src/FolderPicker.tsx": "e6bd3c0d6f8228ae70988ae0826dbe23388dbdb8be6fc3b13066fc899b68d649",
+    "src/Tasks.tsx": "87786d8c702d8ed3705708eef657d6ae552e1d216e55974e5a919e5d41029c33",
+    "src/api.ts": "9dcc3291e73ec3d2d501a0250c70f45e9711d1653e7ad4d1ec154dd1e7fae840",
+    "src/components.tsx": "6764ab9186f8b0bb7818bd67815b7692dcd96966dba86a8c6351a0878e85887f",
+    "src/i18n.ts": "51417495fc8e9aae642be4f0006e4b51363fe838b76fa46154a935b4aeea4a1f",
+    "src/main.tsx": "40bd8ffd705d808794b368adbc065c541ef5e76fb648cd7298ea6289acd5578a",
+    "src/styles.css": "fccbd90d2e66dfd9b48f40749dfaf40e40ba8dbcb576ebb51d1bd052c2ecd9f1",
+    "scripts/record-build.mjs": "bd51653986dc5c1f06c4a27fdd484a537ce0d5ee8bfa07f851afd2ee0d415c4e",
+    "package.json": "948de8d15432d724dd12e98e10a2a236fd5bdfc0a24071d196ede17f5815bf84",
+    "package-lock.json": "7785adf69b0229c3c41321365122c8bc4f99ae1e5dd79d4b48dd309ef3e9f2fc",
+    "index.html": "f64ab42680a96669bf4547679e9d342991faa3ca29d25b8f5a254f02085ba184",
+    "tsconfig.json": "5dd004416d46626a76862843d324ba9f5fa83fa7b094f52d117a6dbd0d7e3ce8",
+    "vite.config.ts": "990bd8408a6d1e6c8dae31f246a57c0eda793335ffb46d340fed98f306290ade"
+  }
+}

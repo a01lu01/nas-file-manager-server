@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,14 +25,37 @@ type Config struct {
 	MaxActiveUploads int         `json:"max_active_uploads"`
 	Roots            []Root      `json:"roots"`
 	Principals       []Principal `json:"principals"`
+	NAS              *NAS        `json:"nas,omitempty"`
+	PublicURL        string      `json:"public_url,omitempty"`
+}
+
+type NAS struct {
+	Server            string    `json:"server"`
+	IdentityDirectory string    `json:"identity_directory"`
+	SessionMinutes    int       `json:"session_minutes"`
+	MaxSessions       int       `json:"max_sessions"`
+	MaxConnections    int       `json:"max_connections"`
+	Rules             []NASRule `json:"rules"`
+}
+
+type NASRule struct {
+	Users  []string `json:"users,omitempty"`
+	Groups []string `json:"groups,omitempty"`
+	Grants []Grant  `json:"grants"`
+}
+
+type SMBRoot struct {
+	Share  string `json:"share"`
+	Prefix string `json:"prefix,omitempty"`
 }
 
 type Root struct {
-	ID       string `json:"id"`
-	Label    string `json:"label,omitempty"`
-	Path     string `json:"path"`
-	Backend  string `json:"backend"`
-	ReadOnly bool   `json:"read_only"`
+	ID       string   `json:"id"`
+	Label    string   `json:"label,omitempty"`
+	Path     string   `json:"path"`
+	Backend  string   `json:"backend"`
+	ReadOnly bool     `json:"read_only"`
+	SMB      *SMBRoot `json:"smb,omitempty"`
 }
 
 type Grant struct {
@@ -49,6 +74,12 @@ type Principal struct {
 func (c Config) Snapshot() Config {
 	copy := c
 	copy.Roots = slices.Clone(c.Roots)
+	for i := range copy.Roots {
+		if c.Roots[i].SMB != nil {
+			root := *c.Roots[i].SMB
+			copy.Roots[i].SMB = &root
+		}
+	}
 	copy.Principals = slices.Clone(c.Principals)
 	for i := range copy.Principals {
 		copy.Principals[i].Grants = slices.Clone(c.Principals[i].Grants)
@@ -56,8 +87,23 @@ func (c Config) Snapshot() Config {
 			copy.Principals[i].Grants[j].Permissions = slices.Clone(c.Principals[i].Grants[j].Permissions)
 		}
 	}
+	if c.NAS != nil {
+		nas := *c.NAS
+		nas.Rules = slices.Clone(c.NAS.Rules)
+		for i := range nas.Rules {
+			nas.Rules[i].Users = slices.Clone(nas.Rules[i].Users)
+			nas.Rules[i].Groups = slices.Clone(nas.Rules[i].Groups)
+			nas.Rules[i].Grants = slices.Clone(nas.Rules[i].Grants)
+			for j := range nas.Rules[i].Grants {
+				nas.Rules[i].Grants[j].Permissions = slices.Clone(nas.Rules[i].Grants[j].Permissions)
+			}
+		}
+		copy.NAS = &nas
+	}
 	return copy
 }
+
+var validBasePath = regexp.MustCompile(`^/([a-zA-Z0-9_-]+/)*$`)
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
@@ -97,6 +143,12 @@ func Decode(r io.Reader) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || u.Path != "" && !validBasePath.MatchString(u.Path) || u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+			return errors.New("config_invalid_public_url")
+		}
+	}
 	if _, _, err := net.SplitHostPort(c.ListenAddress); err != nil {
 		return errors.New("config_invalid_listen_address")
 	}
@@ -105,11 +157,27 @@ func (c Config) Validate() error {
 		return errors.New("config_invalid_limits")
 	}
 	rootIDs := map[string]bool{}
+	nasRoots := map[string]bool{}
+	var smbRoots []SMBRoot
 	paths := map[string]bool{}
 	for _, root := range c.Roots {
+		if root.Backend == "nas_smb" {
+			if !ValidID(root.ID) || rootIDs[root.ID] || c.NAS == nil || root.SMB == nil || root.SMB.Share == "" || strings.ContainsAny(root.SMB.Share, "/\\\x00") || root.Path != "" || !validPrefix(root.SMB.Prefix) {
+				return errors.New("config_invalid_nas_root")
+			}
+			rootIDs[root.ID] = true
+			nasRoots[root.ID] = true
+			for _, previous := range smbRoots {
+				if strings.EqualFold(previous.Share, root.SMB.Share) && (withinPrefix(previous.Prefix, root.SMB.Prefix) || withinPrefix(root.SMB.Prefix, previous.Prefix)) {
+					return errors.New("config_overlapping_roots")
+				}
+			}
+			smbRoots = append(smbRoots, *root.SMB)
+			continue
+		}
 		path := filepath.Clean(root.Path)
 		if !ValidID(root.ID) || rootIDs[root.ID] || paths[path] ||
-			!filepath.IsAbs(path) || path == "/" || root.Backend != "delegated_local" {
+			!filepath.IsAbs(path) || path == "/" || root.Backend != "delegated_local" || root.SMB != nil {
 			return errors.New("config_invalid_root")
 		}
 		if within(path, c.DataDirectory) || within(c.DataDirectory, path) {
@@ -122,17 +190,42 @@ func (c Config) Validate() error {
 		}
 		rootIDs[root.ID], paths[path] = true, true
 	}
+	if c.NAS != nil {
+		if _, _, err := net.SplitHostPort(c.NAS.Server); err != nil || c.PublicURL == "" || !filepath.IsAbs(c.NAS.IdentityDirectory) || c.NAS.SessionMinutes < 5 || c.NAS.SessionMinutes > 480 || c.NAS.MaxSessions < 1 || c.NAS.MaxSessions > 128 || c.NAS.MaxConnections < 1 || c.NAS.MaxConnections > 16 {
+			return errors.New("config_invalid_nas_limits")
+		}
+		for _, rule := range c.NAS.Rules {
+			if len(rule.Users)+len(rule.Groups) == 0 || len(rule.Grants) == 0 {
+				return errors.New("config_invalid_nas_rule")
+			}
+			for _, subject := range append(slices.Clone(rule.Users), rule.Groups...) {
+				if strings.TrimSpace(subject) == "" || strings.ContainsAny(subject, "\x00\r\n") {
+					return errors.New("config_invalid_nas_rule")
+				}
+			}
+			for _, grant := range rule.Grants {
+				if !nasRoots[grant.RootID] || len(grant.Permissions) == 0 {
+					return errors.New("config_invalid_nas_rule")
+				}
+				for _, permission := range grant.Permissions {
+					if !permissions[permission] {
+						return errors.New("config_invalid_nas_rule")
+					}
+				}
+			}
+		}
+	}
 	principalIDs := map[string]bool{}
 	for _, principal := range c.Principals {
 		key, err := hex.DecodeString(principal.KeySHA256)
-		if !ValidID(principal.ID) || principalIDs[principal.ID] || err != nil || len(key) != 32 ||
+		if !ValidID(principal.ID) || c.NAS != nil && strings.HasPrefix(principal.ID, "nas-") || principalIDs[principal.ID] || err != nil || len(key) != 32 ||
 			(principal.Kind != "administrator" && principal.Kind != "application" && principal.Kind != "worker") {
 			return errors.New("config_invalid_principal")
 		}
 		principalIDs[principal.ID] = true
 		granted := map[string]bool{}
 		for _, grant := range principal.Grants {
-			if !rootIDs[grant.RootID] || granted[grant.RootID] || len(grant.Permissions) == 0 {
+			if !rootIDs[grant.RootID] || nasRoots[grant.RootID] || granted[grant.RootID] || len(grant.Permissions) == 0 {
 				return errors.New("config_invalid_grant")
 			}
 			granted[grant.RootID] = true
@@ -146,6 +239,15 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func withinPrefix(parent, child string) bool {
+	parent, child = strings.ToLower(parent), strings.ToLower(child)
+	return parent == "" || child == parent || strings.HasPrefix(child, parent+"/")
+}
+
+func validPrefix(value string) bool {
+	return value == "" || fs.ValidPath(value) && value != "." && len(value) <= 4096 && !strings.ContainsAny(value, "\\\x00")
 }
 
 func within(parent, child string) bool {

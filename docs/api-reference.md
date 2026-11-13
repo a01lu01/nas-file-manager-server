@@ -1,5 +1,16 @@
 # NFM Server 当前 API 参考
 
+## NAS 会话及网页增量
+
+2026-11-13 增加配置后的 NAS 本地用户会话。`POST /api/v1/session` 接受 JSON 账号与密码，签名 SMB 认证成功后设置限定路径的 HttpOnly／SameSite Cookie。`GET /api/v1/session` 查询本人身份，`POST /api/v1/session/logout` 撤销当前浏览器令牌。Cookie 写请求需要同源及 `X-NFM-Request: 1`。配置带路径前缀的 `public_url` 时，全部接口加相同前缀。
+
+`POST /api/v1/directories` 接收 `root_id`、`path` 并排他创建文件夹。`GET /api/v1/uploads` 返回本人最近 100 条持久上传记录，单项查询继续返回实际已确认偏移。上传内容偏移通过既有 `?offset=` 参数传递。
+
+NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local` 根。实际权限交由对应 NAS 用户会话执行。`nas_user_authentication` 在配置并接入 NAS 后端时报告为 true。写入时网络故障导致结果无法确认可返回 `operation_result_uncertain`，任务状态为待核验。
+
+认证、文件、任务和上传的详细契约随 OpenAPI 一同维护。[NAS 会话与文件语义](nas-user-web-preview.md)
+
+
 API 版本为 `v1`，服务开发版本为 `0.1.0-dev`。机器定义随 `internal/server/openapi.json` 提供，也可在认证后读取 `/api/v1/openapi.json`。
 
 ## 1. 身份和响应

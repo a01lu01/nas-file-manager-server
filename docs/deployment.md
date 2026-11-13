@@ -1,5 +1,19 @@
 # NFM Server 首轮 NAS 验收部署
 
+## NAS 账号网页预览
+
+2026-11-13 新增独立预览配置 `configs/nas-web.example.json` 与 `compose.nas-web.yaml`。该 Compose 可单独启动，镜像变体为 `nas-web-preview`，映射普通 NAS 本地用户的签名 SMB 会话。网页及 API 支持统一 HTTPS 路径前缀。具体配置、会话行为和用户验收见 [NAS 网页预览说明](nas-user-web-preview.md)。
+
+网页编译后执行 `scripts/package.py --variant nas-web-preview`，构建过程会核对网页源码、嵌入资源及 vendor 补丁摘要。预览产物保存在独立子目录，NAS 已运行基线及其摘要继续作为历史验收依据。
+
+```sh
+docker compose -f compose.nas-web.yaml config
+docker compose -f compose.nas-web.yaml up -d
+```
+
+启用 HTTPS 路由前需确认新增配置及平滑重载。普通 NAS HTTP 上传按本人权限执行，受限上传的管理员代办、App 发现与接入在各自阶段继续开发。
+
+
 当前版本为 `0.1.0-dev`，用于专用测试根验证。已实现基础 API、文件作业与 HTTP 上传，容器运行和真实 NAS 权限需在本轮部署中核对。完整范围与进度见实施记录。
 
 ## 1. 交付内容和执行身份

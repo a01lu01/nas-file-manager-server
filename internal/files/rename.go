@@ -11,6 +11,10 @@ func (r *Root) RenameExclusive(source, target string) error {
 }
 
 func (r *Root) RenameExclusiveWithParent(source, target, parentIdentity string) error {
+	return r.RenameExpected(source, target, parentIdentity, "")
+}
+
+func (r *Root) RenameExpected(source, target, parentIdentity, sourceIdentity string) error {
 	if r.Config.ReadOnly {
 		return os.ErrPermission
 	}
@@ -20,12 +24,21 @@ func (r *Root) RenameExclusiveWithParent(source, target, parentIdentity string) 
 	if err := r.Check(path.Dir(target)); err != nil {
 		return err
 	}
-	from, err := r.FS.OpenFile(path.Dir(source), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if remote, ok := r.FS.(interface {
+		RenameNoReplaceExpected(string, string, string, string) error
+	}); ok {
+		return remote.RenameNoReplaceExpected(source, target, parentIdentity, sourceIdentity)
+	}
+	return r.FS.RenameNoReplace(source, target, parentIdentity)
+}
+
+func (r *localFS) RenameNoReplace(source, target, parentIdentity string) error {
+	from, err := r.Root.OpenFile(path.Dir(source), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
 	defer from.Close()
-	to, err := r.FS.OpenFile(path.Dir(target), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	to, err := r.Root.OpenFile(path.Dir(target), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
@@ -43,7 +56,11 @@ func (r *Root) RenameExclusiveWithParent(source, target, parentIdentity string) 
 }
 
 func (r *Root) SyncDirectory(name string) error {
-	directory, err := r.FS.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	return r.FS.SyncDirectory(name)
+}
+
+func (r *localFS) SyncDirectory(name string) error {
+	directory, err := r.Root.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}

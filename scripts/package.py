@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -28,7 +29,7 @@ def digest(data):
 
 def input_files():
     paths = [ROOT / "go.mod", ROOT / "go.sum"]
-    for directory in ["cmd", "internal"]:
+    for directory in ["cmd", "internal", "third_party"]:
         paths.extend(path for path in (ROOT / directory).rglob("*")
                      if path.is_file() and not path.name.endswith("_test.go"))
     return {str(path.relative_to(ROOT)): path.read_bytes() for path in sorted(paths)}
@@ -42,7 +43,7 @@ def snapshot_digest(files):
 def source_revision(files, source_hash):
     try:
         output = subprocess.check_output(
-            ["git", "ls-tree", "-rz", "HEAD", "--", "cmd", "internal", "go.mod", "go.sum"], cwd=ROOT)
+            ["git", "ls-tree", "-rz", "HEAD", "--", "cmd", "internal", "third_party", "go.mod", "go.sum"], cwd=ROOT)
         tracked = {}
         for entry in output.split(b"\0"):
             if not entry:
@@ -121,7 +122,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--go", default=os.environ.get("GO_BIN", "go"))
+    parser.add_argument("--variant", default="")
     args = parser.parse_args()
+    if args.variant and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args.variant):
+        raise RuntimeError("Invalid artifact variant")
+    web_inputs = json.loads((ROOT / "internal/webui/dist/build-sources.json").read_text())["inputs"]
+    for name, expected in web_inputs.items():
+        if digest((ROOT / "web" / name).read_bytes()) != expected:
+            raise RuntimeError("Web assets require rebuilding for " + name)
+    vendor = ROOT / "third_party/go-smb2"
+    vendor_record = json.loads((vendor / "NFM_SOURCE.json").read_text())
+    for name, expected in {**vendor_record["source_files"], **vendor_record["patch_sha256"]}.items():
+        if digest((vendor / name).read_bytes()) != expected:
+            raise RuntimeError("Vendored SMB source differs from its audited record: " + name)
     files = input_files()
     source_hash = snapshot_digest(files)
     revision, epoch = source_revision(files, source_hash)
@@ -129,7 +142,11 @@ def main():
            "CGO_ENABLED": "0", "GOTOOLCHAIN": "local", "GOFLAGS": ""}
     go_version = command([args.go, "version"], env=env)
     platform = "linux-" + args.arch
-    destination = ROOT / "output" / "releases" / VERSION / platform
+    release_name = VERSION + ("-" + args.variant if args.variant else "")
+    destination = ROOT / "output" / "releases" / VERSION
+    if args.variant:
+        destination = destination / args.variant
+    destination = destination / platform
     destination.mkdir(parents=True, exist_ok=True)
     cache = destination / "binary-manifest.json"
     binary_path = destination / "nfm-server"
@@ -158,6 +175,7 @@ def main():
         binary = binary_path.read_bytes()
         verify_elf(binary, args.arch)
         notices = licenses(args.go, source, env)
+    notices["web-THIRD-PARTY-NOTICES.txt"] = (ROOT / "internal/webui/dist/THIRD-PARTY-NOTICES.txt").read_bytes()
     created = datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     entries = [("nfm-server", binary, 0o755, 0, 0),
                ("var/lib/nfm/", None, 0o700, 65532, 65532),
@@ -182,12 +200,12 @@ def main():
              "history": [{"created": created, "created_by": "NFM static service release"}]}
     config_bytes = json_bytes(image)
     config_name = digest(config_bytes) + ".json"
-    tag = "nfm-server:" + VERSION + "-" + args.arch
+    tag = "nfm-server:" + release_name + "-" + args.arch
     manifest = [{"Config": config_name, "RepoTags": [tag], "Layers": [diff_id + "/layer.tar"]}]
     image_bytes = tar_bytes([(config_name, config_bytes, 0o644, 0, 0),
                              ("manifest.json", json_bytes(manifest), 0o644, 0, 0),
                              (diff_id + "/layer.tar", layer, 0o644, 0, 0)], epoch)
-    image_name = "nfm-server-" + VERSION + "-" + platform + "-image.tar"
+    image_name = "nfm-server-" + release_name + "-" + platform + "-image.tar"
     record = {"version": VERSION, "platform": platform, "image_tag": tag, "revision": revision,
               "source_sha256": source_hash, "source_files": {name: digest(data) for name, data in files.items()},
               "toolchain": go_version, "binary_bytes": len(binary), "binary_sha256": digest(binary),
@@ -195,15 +213,19 @@ def main():
               "container_runtime_validation": "pending", "nas_permission_validation": "pending"}
     bundle_files = {image_name: image_bytes, "artifact.json": json.dumps(record, ensure_ascii=False, indent=2).encode() + b"\n",
                     "compose.yaml": (ROOT / "compose.yaml").read_bytes(),
+                    "compose.nas-web.yaml": (ROOT / "compose.nas-web.yaml").read_bytes(),
                     ".env.example": (ROOT / ".env.example").read_bytes(),
                     "config/config.example.json": (ROOT / "configs/config.example.json").read_bytes(),
+                    "config/nas-web.example.json": (ROOT / "configs/nas-web.example.json").read_bytes(),
+                    "nginx-dsm.nfm-server-dev.conf.example": (ROOT / "deploy/nginx-dsm.nfm-server-dev.conf.example").read_bytes(),
                     "deployment.md": (ROOT / "docs/deployment.md").read_bytes(),
                     "api.md": (ROOT / "docs/api-reference.md").read_bytes(),
+                    "nas-user-web-preview.md": (ROOT / "docs/nas-user-web-preview.md").read_bytes(),
                     "openapi.json": (ROOT / "internal/server/openapi.json").read_bytes()}
     bundle_files.update({"licenses/" + name: data for name, data in notices.items()})
     checksums = "".join(digest(data) + "  " + name + "\n" for name, data in sorted(bundle_files.items()))
     bundle_files["SHA256SUMS"] = checksums.encode()
-    distribution = destination / ("nfm-server-" + VERSION + "-" + platform + ".tar.gz")
+    distribution = destination / ("nfm-server-" + release_name + "-" + platform + ".tar.gz")
     archive = tar_bytes([(name, data, 0o644, 0, 0) for name, data in sorted(bundle_files.items())], epoch)
     temporary_output = distribution.with_suffix(".tmp")
     with temporary_output.open("wb") as output:

@@ -38,6 +38,8 @@ type jobResult struct {
 	Integrity         string `json:"integrity,omitempty"`
 	ActiveBytes       int64  `json:"active_bytes"`
 	ActiveSize        int64  `json:"active_size"`
+	TemporaryPath     string `json:"temporary_path,omitempty"`
+	TemporaryIdentity string `json:"temporary_identity,omitempty"`
 }
 
 func (s *Server) submitDeletion(w http.ResponseWriter, r *http.Request) { s.submitJob(w, r, "delete") }
@@ -52,8 +54,8 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 	if !decode(w, r, &request) {
 		return
 	}
-	root := s.roots[request.RootID]
-	if auth.principal.Kind == "worker" || root == nil || root.Config.ReadOnly || !permitted(auth.principal, request.RootID, kind) || !permitted(auth.principal, request.RootID, "jobs") {
+	definition, exists := s.definition(request.RootID)
+	if auth.principal.Kind == "worker" || !exists || definition.ReadOnly || !permitted(auth.principal, request.RootID, kind) || !permitted(auth.principal, request.RootID, "jobs") {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -93,6 +95,12 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "invalid_request")
 		return
 	}
+	root, release, err := s.openRoot(r.Context(), auth.principal, request.RootID)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer release()
 	body, _ := json.Marshal(request)
 	fingerprint := sha256.Sum256([]byte(kind + root.Revision + string(body)))
 	job, created, err := s.store.Submit(r.Context(), store.Job{Owner: auth.principal.ID, Kind: kind, Request: body, RootRevision: root.Revision}, key, hex.EncodeToString(fingerprint[:]), s.config.MaxQueuedJobs)
@@ -166,8 +174,8 @@ func (s *Server) startJobs() {
 	s.jobWake = make(chan struct{}, s.config.ConcurrentJobs)
 	s.activeJobs = map[string]context.CancelFunc{}
 	s.rootSlots = map[string]chan struct{}{}
-	for id := range s.roots {
-		s.rootSlots[id] = make(chan struct{}, 1)
+	for _, root := range s.config.Roots {
+		s.rootSlots[root.ID] = make(chan struct{}, 1)
 	}
 	for range s.config.ConcurrentJobs {
 		s.jobWorkers.Go(s.jobLoop)
@@ -188,7 +196,7 @@ func (s *Server) jobLoop() {
 		if s.jobContext.Err() != nil {
 			return
 		}
-		job, err := s.store.Claim(s.jobContext)
+		job, err := s.claimJob()
 		if err == nil {
 			s.executeJob(job)
 			continue
@@ -229,8 +237,7 @@ func (s *Server) executeJob(job store.Job) {
 		}
 	}()
 	err := json.Unmarshal(job.Request, &x.request)
-	x.root = s.roots[x.request.RootID]
-	if err != nil || x.root == nil || x.root.Revision != job.RootRevision {
+	if _, ok := s.definition(x.request.RootID); err != nil || !ok {
 		x.finish(errRootMappingChanged)
 		return
 	}
@@ -240,6 +247,22 @@ func (s *Server) executeJob(job store.Job) {
 		defer func() { <-slot }()
 	case <-ctx.Done():
 		x.finish(ctx.Err())
+		return
+	}
+	principal, ok := s.owner(job.Owner)
+	if !ok {
+		x.finish(os.ErrPermission)
+		return
+	}
+	var release func()
+	x.root, release, err = s.openRoot(ctx, principal, x.request.RootID)
+	if err != nil {
+		x.finish(err)
+		return
+	}
+	defer release()
+	if x.root.Revision != job.RootRevision {
+		x.finish(errRootMappingChanged)
 		return
 	}
 	if err = x.check(); err == nil {
@@ -267,7 +290,7 @@ func (x *execution) check() error {
 	if err := x.ctx.Err(); err != nil {
 		return err
 	}
-	principal, ok := x.server.auth.Load().principals[x.job.Owner]
+	principal, ok := x.server.owner(x.job.Owner)
 	if !ok || principal.Kind == "worker" || !permitted(principal, x.request.RootID, x.job.Kind) || x.root.Config.ReadOnly {
 		return os.ErrPermission
 	}
@@ -326,6 +349,12 @@ func (x *execution) finish(err error) {
 			x.job.State = "needs_verification"
 			x.job.ErrorCode = "root_mapping_changed"
 		}
+		if errors.Is(err, files.ErrOutcomeUncertain) {
+			x.job.State = "needs_verification"
+		}
+		if x.result.Phase == "temporary_cleanup_pending" {
+			x.job.State = "needs_verification"
+		}
 	}
 	if err = x.save(true); err != nil {
 		// Preserve the last durable running state. Startup recovery will require verification.
@@ -334,6 +363,9 @@ func (x *execution) finish(err error) {
 }
 
 func (x *execution) delete() (err error) {
+	if x.root.Remote {
+		return x.deleteRemote()
+	}
 	before, err := x.root.Stat(x.request.Source)
 	if err != nil {
 		return err
@@ -445,7 +477,7 @@ func (x *execution) deleteTree(name string, depth int) error {
 	if err := x.check(); err != nil {
 		return err
 	}
-	if err := x.root.FS.Remove(name); err != nil {
+	if err := x.root.RemoveExpected(name, info); err != nil {
 		return err
 	}
 	x.job.ConfirmedItems++
@@ -485,12 +517,18 @@ func (x *execution) copy() error {
 	if !parent.Directory {
 		return files.ErrUnsupported
 	}
-	directory, err := x.root.PrepareInternal("jobs", x.job.ID)
-	if err != nil {
-		return err
+	directory := "."
+	if !x.root.Remote {
+		directory, err = x.root.PrepareInternal("jobs", x.job.ID)
+		if err != nil {
+			return err
+		}
+		defer x.root.FS.Remove(directory)
 	}
-	defer x.root.FS.Remove(directory)
 	x.result = jobResult{Phase: "copying", SourceIdentity: before.Identity, Integrity: "stream_length_source_version_and_fsync"}
+	if x.root.Remote {
+		x.result.Integrity = "stream_length_source_version_and_smb_flush"
+	}
 	if before.Directory {
 		for n := 0; n < 10000; n++ {
 			if err := x.check(); err != nil {
@@ -529,11 +567,11 @@ func (x *execution) copy() error {
 		}
 		return os.ErrExist
 	}
-	temporary := path.Join(directory, "content")
+	temporary := x.root.TemporaryCopyPath(x.request.TargetParent, directory, "content-"+x.job.ID)
 	if err := x.copyFile(x.request.Source, temporary, before.Version); err != nil {
 		return err
 	}
-	defer x.root.FS.Remove(temporary)
+	defer x.cleanupTemporary(temporary)
 	for n := 0; n < 10000; n++ {
 		if err := x.check(); err != nil {
 			return err
@@ -544,7 +582,7 @@ func (x *execution) copy() error {
 		if err := x.save(true); err != nil {
 			return err
 		}
-		err := x.root.RenameExclusive(temporary, target)
+		err := x.root.RenameExpected(temporary, target, "", x.result.TemporaryIdentity)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -609,13 +647,13 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 					return err
 				}
 			} else {
-				temporary := path.Join(temporaryDirectory, store.ID())
+				temporary := x.root.TemporaryCopyPath(path.Dir(to), temporaryDirectory, store.ID())
 				if err := x.copyFile(from, temporary, info.Version); err != nil {
 					return err
 				}
-				err := x.root.RenameExclusive(temporary, to)
+				err := x.root.RenameExpected(temporary, to, "", x.result.TemporaryIdentity)
 				if err != nil {
-					x.root.FS.Remove(temporary)
+					x.cleanupTemporary(temporary)
 					return err
 				}
 				x.job.ConfirmedItems++
@@ -657,6 +695,8 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 	}
 	x.result.ActiveBytes = 0
 	x.result.ActiveSize = before.Size
+	x.result.TemporaryPath = target
+	x.result.TemporaryIdentity = ""
 	output, err := x.root.FS.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
 		return err
@@ -664,9 +704,18 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 	defer func() {
 		output.Close()
 		if err != nil {
-			x.root.FS.Remove(target)
+			x.cleanupTemporary(target)
 		}
 	}()
+	created, err := output.Stat()
+	if err != nil {
+		return err
+	}
+	x.result.TemporaryPath = target
+	x.result.TemporaryIdentity = files.Describe(created).Identity
+	if err = x.save(true); err != nil {
+		return err
+	}
 	buffer := make([]byte, 256<<10)
 	var copied int64
 	for {
@@ -711,4 +760,45 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 		return err
 	}
 	return nil
+}
+
+func (x *execution) cleanupTemporary(name string) {
+	if !x.root.Remote {
+		x.root.FS.Remove(name)
+		return
+	}
+	if x.result.TemporaryPath != name || x.result.TemporaryIdentity == "" {
+		return
+	}
+	info, err := x.root.FS.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err == nil && files.Describe(info).Identity == x.result.TemporaryIdentity {
+		err = x.root.RemoveExpected(name, info)
+	} else if err == nil {
+		err = files.ErrChanged
+	}
+	if err != nil {
+		x.result.Phase = "temporary_cleanup_pending"
+	}
+}
+
+func (x *execution) deleteRemote() error {
+	before, err := x.root.Stat(x.request.Source)
+	if err != nil {
+		return err
+	}
+	if before.Version != x.request.SourceVersion {
+		return files.ErrChanged
+	}
+	x.result = jobResult{Phase: "deleting_in_place", SourceIdentity: before.Identity}
+	if err = x.save(true); err != nil {
+		return err
+	}
+	if err = x.deleteTree(x.request.Source, 0); err != nil {
+		return err
+	}
+	x.result.Phase = "deleted"
+	return x.root.SyncDirectory(path.Dir(x.request.Source))
 }

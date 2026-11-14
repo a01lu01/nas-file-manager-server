@@ -335,7 +335,12 @@ func (s *Server) prepareProtocolNamespace(remote, local *files.Root, u *store.Pr
 	if syncErr != nil {
 		return syncErr
 	}
-	data, err := remote.FS.ReadFile(marker)
+	reader, _, err := remote.OpenRegular(marker)
+	if err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, 33))
+	reader.Close()
 	if err != nil {
 		return err
 	}

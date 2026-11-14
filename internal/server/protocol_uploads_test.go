@@ -23,6 +23,12 @@ type protocolSecurityFS struct {
 	protected   []bool
 }
 
+// Registration must use a bounded read even if a NAS client changes a probe.
+// The production filesystem's ReadFile reads an entire file into memory.
+func (f *protocolSecurityFS) ReadFile(string) ([]byte, error) {
+	return nil, errors.New("unbounded_probe_read")
+}
+
 func (f *protocolSecurityFS) SecuritySnapshot(string) ([]byte, error)             { return f.acl, nil }
 func (f *protocolSecurityFS) ProtectUploadNamespace(string, string, string) error { return nil }
 func (f *protocolSecurityFS) OpenSecurityControl(name string) (files.SecurityControl, error) {

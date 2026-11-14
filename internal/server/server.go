@@ -21,6 +21,7 @@ import (
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/monitor"
 	"github.com/a01lu01/nas-file-manager-server/internal/nas"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 	"github.com/a01lu01/nas-file-manager-server/internal/webui"
@@ -47,6 +48,7 @@ type Server struct {
 	delegates   map[string]*files.Root
 	store       *store.Store
 	nas         *nas.Manager
+	monitor     *monitor.Controller
 	auth        atomic.Pointer[credentials]
 	mux         *http.ServeMux
 	handler     http.Handler
@@ -99,6 +101,11 @@ func New(c config.Config, configPath string) (*Server, error) {
 	if c.NAS != nil {
 		s.nas = nas.New(*c.NAS)
 	}
+	s.monitor, err = monitor.New(c.FileMonitoring, db)
+	if err != nil {
+		s.Close()
+		return nil, errors.New("monitor_unavailable")
+	}
 	s.mux.HandleFunc("POST /api/v1/session", s.login)
 	s.mux.HandleFunc("GET /api/v1/session", s.session)
 	s.mux.HandleFunc("POST /api/v1/session/logout", s.logout)
@@ -123,6 +130,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/uploads", s.registerUpload)
 	s.mux.HandleFunc("GET /api/v1/uploads", s.listUploads)
 	s.mux.HandleFunc("GET /api/v1/upload-events", s.listUploadEvents)
+	s.mux.HandleFunc("GET /api/v1/file-monitoring", s.monitoringStatus)
+	s.mux.HandleFunc("GET /api/v1/file-monitoring/candidates", s.monitoringCandidates)
+	s.mux.HandleFunc("POST /api/v1/file-monitoring/resume", s.resumeMonitoring)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
@@ -159,6 +169,9 @@ func (s *Server) setCredentials(principals []config.Principal) {
 }
 
 func (s *Server) Close() error {
+	if s.monitor != nil {
+		s.monitor.Close()
+	}
 	if s.stopJobs != nil {
 		s.stopJobs()
 		s.jobWorkers.Wait()
@@ -417,6 +430,9 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 			}
 			if permitted(auth.principal, grant.RootID, "read") {
 				capabilities = append(capabilities, "files.stat", "files.range")
+				if _, enabled := s.monitor.Status(grant.RootID); enabled {
+					capabilities = append(capabilities, "files.monitoring")
+				}
 				if s.store.UploadEventsEnabled(grant.RootID) {
 					capabilities = append(capabilities, "events.uploads")
 				}
@@ -464,7 +480,8 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 	for _, root := range s.config.Roots {
 		for _, grant := range auth.principal.Grants {
 			if grant.RootID == root.ID {
-				roots = append(roots, map[string]any{"id": root.ID, "label": root.Label, "backend": root.Backend,
+				_, monitored := s.monitor.Status(root.ID)
+				roots = append(roots, map[string]any{"monitoring": monitored, "id": root.ID, "label": root.Label, "backend": root.Backend,
 					"read_only": root.ReadOnly, "permissions": grant.Permissions, "revision": rootRevision(s.roots[root.ID])})
 			}
 		}

@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from 'react';
+import { Activity, Play, RotateCw } from 'lucide-react';
+import { bytes, post, query, reason, request, type Root } from './api';
+import { Empty, ErrorMessage } from './components';
+import type { Language, Translate } from './i18n';
+
+interface MonitorStatus {
+  state: string;
+  watch_count: number;
+  pending_count: number;
+  reconciliation_pending: boolean;
+  scan_paused: boolean;
+  gap_code?: string;
+  error_code?: string;
+  updated_ms: number;
+}
+interface Candidate {
+  id: string;
+  path: string;
+  state: string;
+  size_bytes: number;
+  observed_ms: number;
+  reason?: string;
+}
+interface CandidatePage { candidates: Candidate[]; next_before: string; more: boolean }
+
+export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate; language: Language }) {
+  const available = roots.filter(root => root.monitoring && root.permissions.includes('read'));
+  const [root, setRoot] = useState(() => available[0]?.id ?? '');
+  const [revision, setRevision] = useState(0);
+  const [status, setStatus] = useState<MonitorStatus>();
+  const [page, setPage] = useState<CandidatePage>({ candidates: [], next_before: '', more: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const extra = useRef<AbortController>();
+  useEffect(() => {
+    extra.current?.abort();
+    if (!root) return;
+    const controller = new AbortController();
+    setBusy(true); setError(''); setStatus(undefined);
+    setPage({ candidates: [], next_before: '', more: false });
+    const suffix = query({ root });
+    Promise.all([
+      request<MonitorStatus>(`file-monitoring?${suffix}`, { signal: controller.signal }),
+      request<CandidatePage>(`file-monitoring/candidates?${suffix}`, { signal: controller.signal }),
+    ]).then(([status, page]) => {
+      if (!controller.signal.aborted) { setStatus(status); setPage(page); }
+    }).catch(error => { if (!controller.signal.aborted) setError(reason(error)); })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => { controller.abort(); extra.current?.abort(); };
+  }, [root, revision]);
+  async function loadMore() {
+    if (busy || !page.more) return;
+    const controller = new AbortController(); extra.current = controller;
+    setBusy(true); setError('');
+    try {
+      const next = await request<CandidatePage>(`file-monitoring/candidates?${query({ root, before: page.next_before })}`, { signal: controller.signal });
+      if (!controller.signal.aborted) setPage(previous => {
+        const known = new Set(previous.candidates.map(item => item.id));
+        return { ...next, candidates: [...previous.candidates, ...next.candidates.filter(item => !known.has(item.id))] };
+      });
+    } catch (error) { if (!controller.signal.aborted) setError(reason(error)); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
+  }
+  async function resume() {
+    if (busy) return;
+    const controller = new AbortController(); extra.current = controller;
+    setBusy(true); setError('');
+    try {
+      await post('file-monitoring/resume', { root_id: root }, controller.signal);
+      if (!controller.signal.aborted) setRevision(value => value + 1);
+    } catch (error) { if (!controller.signal.aborted) { setError(reason(error)); setBusy(false); } }
+  }
+  if (!available.length) return <Empty>{t('monitor_disabled')}</Empty>;
+  const date = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'medium' });
+  return <section>
+    <div className="monitor-toolbar">
+      <select className="root-select" aria-label={t('locations')} value={root} disabled={busy} onChange={event => setRoot(event.target.value)}>{available.map(root => <option key={root.id} value={root.id}>{root.label || root.id}</option>)}</select>
+      <button className="button" disabled={busy} onClick={() => setRevision(value => value + 1)}><RotateCw size={16} />{t('refresh')}</button>
+    </div>
+    <p className="muted monitor-help">{t('monitor_hint')}</p>
+    {status ? <div className="monitor-summary"><span><Activity size={17} />{t(`monitor_${status.state}`)}</span><span>{t('monitor_directories', { count: status.watch_count })}</span><span>{t('monitor_pending', { count: status.pending_count })}</span></div> : null}
+    {status?.reconciliation_pending ? <div className="monitor-warning"><p>{t(`monitor_${status.gap_code || 'gap'}`)}</p>{status.scan_paused ? <button className="button" disabled={busy} onClick={resume}><Play size={15} />{t('monitor_resume')}</button> : null}</div> : null}
+    {status?.error_code ? <ErrorMessage code={status.error_code === 'storage_failure' ? status.error_code : `monitor_${status.error_code}`} t={t} /> : null}
+    {error ? <ErrorMessage code={error} t={t} /> : null}
+    {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : null}</td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
+    {page.more ? <div className="load-more"><button className="button" disabled={busy} onClick={loadMore}>{t('loadMore')}</button></div> : null}
+  </section>;
+}

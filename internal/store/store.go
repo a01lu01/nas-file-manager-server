@@ -120,7 +120,7 @@ func (s *Store) initialize() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
 		return err
 	}
-	if schema > 4 {
+	if schema > 5 {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -214,6 +214,18 @@ func (s *Store) initialize() error {
 	}
 	if err = s.db.QueryRow("SELECT value FROM metadata WHERE key='instance_id'").Scan(&s.InstanceID); err != nil {
 		return err
+	}
+	if schema < 5 {
+		_, err = s.db.Exec(`BEGIN;
+		 CREATE TABLE IF NOT EXISTS monitor_roots(root_id TEXT PRIMARY KEY,record_json TEXT NOT NULL);
+		 CREATE TABLE IF NOT EXISTS monitor_candidates(id TEXT PRIMARY KEY,root_id TEXT NOT NULL,revision TEXT NOT NULL,path TEXT NOT NULL,updated_ms INTEGER NOT NULL,record_json TEXT NOT NULL);
+		 CREATE INDEX IF NOT EXISTS monitor_candidates_page ON monitor_candidates(root_id,revision,updated_ms DESC,id DESC);
+		 CREATE INDEX IF NOT EXISTS upload_events_object ON upload_events(root_id,root_revision,object_id,version);
+		 PRAGMA user_version=5; COMMIT;`)
+		if err != nil {
+			s.db.Exec("ROLLBACK")
+			return err
+		}
 	}
 	// Running writes need object verification after a process restart. Queued intents remain queued.
 	_, err = s.db.Exec("UPDATE jobs SET state='needs_verification',error_code='process_interrupted',updated_ms=? WHERE state IN ('running','stopping')", time.Now().UnixMilli())

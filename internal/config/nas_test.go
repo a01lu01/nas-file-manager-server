@@ -99,3 +99,30 @@ func TestUploadEventsAreExplicitAndSnapshotIndependent(t *testing.T) {
 		}
 	}
 }
+
+func TestFileMonitoringMappingAndBudgets(t *testing.T) {
+	c := nasConfig(t)
+	c.FileMonitoring = &FileMonitoring{Roots: []MonitorRoot{{RootID: "test", Path: filepath.Join(t.TempDir(), "files")}}}
+	c.FileMonitoring.Defaults()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	copy := c.Snapshot()
+	copy.FileMonitoring.Roots[0].Path = "changed"
+	if c.FileMonitoring.Roots[0].Path == "changed" {
+		t.Fatal("shared monitoring policy")
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.FileMonitoring.Roots[0].RootID = "missing" },
+		func(c *Config) { c.FileMonitoring.Roots[0].Path = c.DataDirectory },
+		func(c *Config) { c.FileMonitoring.Roots[0].Path = "/" },
+		func(c *Config) { c.FileMonitoring.MaxPending = 0 },
+		func(c *Config) { c.FileMonitoring.Roots = append(c.FileMonitoring.Roots, c.FileMonitoring.Roots[0]) },
+	} {
+		value := c.Snapshot()
+		change(&value)
+		if value.Validate() == nil {
+			t.Fatal("invalid monitor policy accepted")
+		}
+	}
+}

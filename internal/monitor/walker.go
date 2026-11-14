@@ -1,0 +1,148 @@
+package monitor
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"syscall"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
+)
+
+type directoryWalk struct {
+	queue   []string
+	queued  map[string]bool
+	current string
+	file    files.File
+	entries []fs.DirEntry
+	visited map[string]string
+}
+
+func (w *directoryWalk) add(name string, maximum int) bool {
+	if !w.active() {
+		w.visited = map[string]string{}
+	}
+	if w.queued == nil {
+		w.queued = map[string]bool{}
+	}
+	if w.queued[name] {
+		return true
+	}
+	if len(w.queued) >= maximum {
+		return false
+	}
+	w.queue = append(w.queue, name)
+	w.queued[name] = true
+	return true
+}
+
+func (w *directoryWalk) active() bool { return w.file != nil || len(w.queue) > 0 }
+func (w *directoryWalk) close() {
+	if w.file != nil {
+		w.file.Close()
+		w.file = nil
+	}
+}
+
+func openDirectory(root *files.Root, name string) (files.File, error) {
+	if err := root.Check(name); err != nil {
+		return nil, err
+	}
+	file, err := root.FS.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.IsDir() {
+		file.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, files.ErrUnsupported
+	}
+	return file, nil
+}
+
+func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
+	if w.file == nil {
+		if len(w.queue) == 0 {
+			return 0
+		}
+		w.current = w.queue[0]
+		w.queue = w.queue[1:]
+		file, err := openDirectory(m.root, w.current)
+		if err != nil {
+			delete(w.queued, w.current)
+			if !errors.Is(err, os.ErrNotExist) {
+				m.gap("directory_unavailable", false)
+			}
+			return 0
+		}
+		w.file = file
+		info, err := file.Stat()
+		if err != nil {
+			w.close()
+			delete(w.queued, w.current)
+			return 0
+		}
+		identity := files.Describe(info).Identity
+		if previous, exists := w.visited[identity]; exists {
+			w.close()
+			delete(w.queued, w.current)
+			if previous != w.current {
+				m.gap("directory_alias", false)
+			}
+			return 0
+		}
+		if len(w.visited) >= m.policy.MaxDirectories {
+			w.close()
+			delete(w.queued, w.current)
+			m.gap("watch_limit", false)
+			return 0
+		}
+		w.visited[identity] = w.current
+		if !scan {
+			m.addWatch(w.current, file)
+		}
+	}
+	if len(w.entries) == 0 {
+		entries, err := w.file.ReadDir(32)
+		w.entries = entries
+		if err != nil && !errors.Is(err, io.EOF) {
+			m.gap("directory_unavailable", false)
+		}
+		if len(entries) == 0 {
+			w.close()
+			delete(w.queued, w.current)
+			return 0
+		}
+	}
+	count := len(w.entries)
+	if count > budget {
+		count = budget
+	}
+	for _, entry := range w.entries[:count] {
+		name := path.Join(w.current, entry.Name())
+		if !observablePath(name) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if entry.IsDir() {
+			if !scan && len(m.watches)+len(w.queue) >= m.policy.MaxDirectories {
+				m.gap("watch_limit", false)
+				continue
+			}
+			if !w.add(name, m.policy.MaxDirectories) {
+				m.gap("watch_limit", false)
+			}
+		} else if scan {
+			m.enqueue(name, moveEvent, true)
+		}
+	}
+	w.entries = w.entries[count:]
+	return count
+}

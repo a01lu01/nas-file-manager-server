@@ -1,0 +1,196 @@
+package server
+
+import (
+	"encoding/hex"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
+)
+
+type monitoringView struct {
+	RootID                string `json:"root_id"`
+	State                 string `json:"state"`
+	WatchCount            int    `json:"watch_count"`
+	PendingCount          int    `json:"pending_count"`
+	GapCount              int64  `json:"gap_count"`
+	OverflowCount         int64  `json:"overflow_count"`
+	DroppedCount          int64  `json:"dropped_count"`
+	ScannedEntries        int64  `json:"scanned_entries"`
+	ReconciliationPending bool   `json:"reconciliation_pending"`
+	ScanPaused            bool   `json:"scan_paused"`
+	GapCode               string `json:"gap_code,omitempty"`
+	ErrorCode             string `json:"error_code,omitempty"`
+	UpdatedMS             int64  `json:"updated_ms"`
+}
+
+func monitoringState(state store.MonitorState) monitoringView {
+	return monitoringView{
+		RootID: state.RootID, State: state.State, WatchCount: state.WatchCount,
+		PendingCount: state.PendingCount, GapCount: state.GapCount,
+		OverflowCount: state.OverflowCount, DroppedCount: state.DroppedCount,
+		ScannedEntries: state.ScannedEntries, ReconciliationPending: state.ReconciliationPending,
+		ScanPaused: state.ScanPaused, GapCode: state.GapCode, ErrorCode: state.ErrorCode,
+		UpdatedMS: state.UpdatedMS,
+	}
+}
+
+func (s *Server) monitorAccess(w http.ResponseWriter, r *http.Request, root string) (requestAuth, store.MonitorState, bool) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return requestAuth{}, store.MonitorState{}, false
+	}
+	if auth.principal.Kind == "worker" || !permitted(auth.principal, root, "read") {
+		fail(w, r, "permission_denied")
+		return requestAuth{}, store.MonitorState{}, false
+	}
+	state, ok := s.monitor.Status(root)
+	if !ok {
+		fail(w, r, "capability_unavailable")
+		return requestAuth{}, store.MonitorState{}, false
+	}
+	return auth, state, true
+}
+
+func (s *Server) monitoringStatus(w http.ResponseWriter, r *http.Request) {
+	_, state, ok := s.monitorAccess(w, r, r.URL.Query().Get("root"))
+	if !ok {
+		return
+	}
+	send(w, http.StatusOK, monitoringState(state))
+}
+
+func (s *Server) resumeMonitoring(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Root string `json:"root_id"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	_, state, ok := s.monitorAccess(w, r, input.Root)
+	if !ok {
+		return
+	}
+	if !state.ReconciliationPending {
+		send(w, http.StatusOK, map[string]bool{"requested": false})
+		return
+	}
+	s.monitor.Resume(input.Root)
+	send(w, http.StatusAccepted, map[string]bool{"requested": true})
+}
+
+type candidateView struct {
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	State      string `json:"state"`
+	Size       int64  `json:"size_bytes"`
+	ModifiedMS int64  `json:"modified_ms"`
+	ObservedMS int64  `json:"observed_ms"`
+	Signal     string `json:"signal"`
+	Reason     string `json:"reason,omitempty"`
+	Version    string `json:"version"`
+	Uploader   string `json:"uploader"`
+}
+
+func parseMonitorCursor(value string) (int64, string, bool) {
+	if value == "" {
+		return 0, "", true
+	}
+	parts := strings.Split(value, ":")
+	if len(parts) != 2 || len(parts[1]) != 64 {
+		return 0, "", false
+	}
+	stamp, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || stamp < 1 {
+		return 0, "", false
+	}
+	if _, err = hex.DecodeString(parts[1]); err != nil {
+		return 0, "", false
+	}
+	return stamp, parts[1], true
+}
+
+func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
+	auth, state, ok := s.monitorAccess(w, r, r.URL.Query().Get("root"))
+	if !ok {
+		return
+	}
+	before, id, ok := parseMonitorCursor(r.URL.Query().Get("before"))
+	if !ok {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	items, err := s.store.ListMonitorCandidates(ctx, state.RootID, state.Revision, before, id, 100)
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	root, release, err := s.openRoot(ctx, auth.principal, state.RootID)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer release()
+	visible := []candidateView{}
+	next := ""
+	more := false
+	for index, item := range items {
+		if !s.active(auth, state.RootID, "read") {
+			fail(w, r, "permission_denied")
+			return
+		}
+		if ctx.Err() != nil {
+			fail(w, r, files.Code(ctx.Err()))
+			return
+		}
+		next = strconv.FormatInt(item.ObservedMS, 10) + ":" + item.ID
+		if _, err := files.Path(item.Path, false); err != nil {
+			continue
+		}
+		file, info, err := root.OpenRegular(item.Path)
+		if err != nil {
+			continue
+		}
+		file.Close()
+		current := item.State
+		reason := item.ErrorCode
+		if info.Size != item.SizeBytes || info.ModifiedMS != item.ModifiedMS || !s.monitor.Matches(item) {
+			current = "writing"
+			reason = "changed_since_observation"
+		}
+		if current == "missing" {
+			current = "awaiting_verification"
+			reason = "changed_since_observation"
+		}
+		uploader := "unknown"
+		owner, err := s.store.ConfirmedPublication(ctx, state.RootID, root.Revision, info.Identity, info.Version)
+		if err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		if owner != "" {
+			current = "confirmed_upload"
+			reason = ""
+			uploader = "nfm_account"
+			if owner == auth.principal.ID {
+				uploader = "current_account"
+			}
+		}
+		visible = append(visible, candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader})
+		if len(visible) == 20 {
+			more = index+1 < len(items) || len(items) == 100
+			break
+		}
+	}
+	if len(items) == 100 {
+		more = true
+	}
+	if !more {
+		next = ""
+	}
+	send(w, http.StatusOK, map[string]any{"candidates": visible, "next_before": next, "more": more})
+}

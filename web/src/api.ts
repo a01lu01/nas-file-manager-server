@@ -3,6 +3,7 @@ export interface Root {
   label: string;
   read_only: boolean;
   permissions: string[];
+  monitoring?: boolean;
 }
 export interface Entry { name: string; directory: boolean; size: number; modified_ms: number; version: string }
 export interface Listing { items: Entry[]; more: boolean; next_after: string }

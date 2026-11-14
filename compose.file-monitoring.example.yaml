@@ -1,0 +1,6 @@
+# Merge with compose.nas-web.yaml after confirming that this directory exactly
+# matches the configured NAS share/prefix. Monitoring itself only needs reads.
+services:
+  nfm-server:
+    volumes:
+      - "${NFM_MONITOR_ROOT:?Set the exact NAS root directory}:/srv/nfm-monitor/shared:ro"

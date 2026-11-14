@@ -91,4 +91,4 @@ API 版本为 `v1`，服务开发版本为 `0.1.0-dev`。机器定义随 `intern
 
 ## 可选文件监测
 
-管理员配置本地根映射后，`GET /api/v1/file-monitoring` 查询覆盖状态，`GET /api/v1/file-monitoring/candidates` 查询当前账号实际可读的变化，`POST /api/v1/file-monitoring/resume` 继续已知缺口的有界补查。外部写入保留写入中／待核验状态，精确匹配 NFM 对象及版本的记录可显示上传已确认。配置、预算、游标及测试流程见[外部文件变化监测](file-monitoring.md)。
+管理员配置本地根映射后，`GET /api/v1/file-monitoring` 查询覆盖和事件计数，`GET /api/v1/file-monitoring/candidates` 查询当前账号实际可读的观察，`GET /api/v1/file-monitoring/changes` 分页读取变更历史，`POST /api/v1/file-monitoring/resume` 继续已知缺口的有界补查。历史额外要求列表授权，并核对两侧父目录的当前 NAS 枚举权限。外部写入保留写入中／待核验状态，精确匹配正式提交事件的记录可显示服务端已确认提交。 [外部文件变化监测](file-monitoring.md)

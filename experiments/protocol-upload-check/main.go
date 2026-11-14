@@ -35,6 +35,7 @@ type input struct {
 	CleanupTask  string
 	Events       bool
 	Monitoring   bool
+	History      bool
 }
 type upload struct {
 	ID        string `json:"id"`
@@ -233,6 +234,9 @@ func main() {
 	}
 	if p.input.Monitoring {
 		p.checkMonitoring(run)
+	}
+	if p.input.History {
+		report["history_metrics"] = p.checkMonitoringHistory(run)
 	}
 	p.call("native_revoke", "POST", "client-sessions/revoke", map[string]any{}, nil, 200, nil)
 	p.call("native_revoked", "GET", "roots", nil, nil, 401, nil)

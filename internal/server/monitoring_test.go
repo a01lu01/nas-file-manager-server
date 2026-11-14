@@ -21,6 +21,7 @@ func TestMonitoringCursorAndDisabledAuthorization(t *testing.T) {
 	}{
 		{"file-monitoring?root=test", f.key, 422},
 		{"file-monitoring/candidates?root=test", f.key, 422},
+		{"file-monitoring/changes?root=test", f.key, 422},
 		{"file-monitoring?root=test", f.workerKey, 403},
 		{"file-monitoring?root=unknown", f.key, 403},
 	} {

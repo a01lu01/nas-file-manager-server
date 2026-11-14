@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"testing"
 )
 
@@ -18,7 +19,8 @@ func TestMonitorRecordsAreScopedBoundedAndPersisted(t *testing.T) {
 		{ID: "b", RootID: "root", Revision: "revision", Path: "b.mp4", ObservedMS: 2, State: "awaiting_verification"},
 		{ID: "c", RootID: "root", Revision: "revision", Path: "c.mp4", ObservedMS: 3, State: "writing"},
 	}
-	dropped, err := s.SaveMonitorBatch(ctx, state, items, 2)
+	policy := config.FileMonitoring{MaxCandidates: 2, MaxChanges: 10, ChangeRetentionDays: 7}
+	dropped, err := s.SaveMonitorBatch(ctx, state, items, nil, policy)
 	if err != nil || dropped != 1 {
 		t.Fatal(dropped, err)
 	}
@@ -42,7 +44,7 @@ func TestMonitorRecordsAreScopedBoundedAndPersisted(t *testing.T) {
 	}
 	foreign := items[0]
 	foreign.RootID = "other"
-	if _, err = s.SaveMonitorBatch(ctx, state, []MonitorCandidate{foreign}, 10); err == nil {
+	if _, err = s.SaveMonitorBatch(ctx, state, []MonitorCandidate{foreign}, nil, policy); err == nil {
 		t.Fatal("cross-root observation accepted")
 	}
 }

@@ -3,7 +3,7 @@
   "info": {
     "title": "NFM Server development API",
     "version": "0.1.0-dev",
-    "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Trusted App discovery and media-node coordination remain separate implementation steps. Configured roots can retain confirmed-upload events with owner-scoped cursors. Optional Linux directory monitoring exposes bounded observations after caller-specific NAS read checks. External writes remain verification candidates. Monitoring performs no media dispatch."
+    "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Trusted App discovery and media-node coordination remain separate implementation steps. Configured roots can retain confirmed-upload events with owner-scoped cursors. Optional Linux directory monitoring exposes bounded observations after caller-specific NAS read checks. External writes remain verification candidates. Monitoring performs no media dispatch. Monitoring includes retained filesystem changes and bounded write-notification coalescing. Change paths use current caller-specific directory listing permissions."
   },
   "servers": [
     {
@@ -2013,6 +2013,87 @@
           }
         }
       }
+    },
+    "/api/v1/file-monitoring/changes": {
+      "get": {
+        "summary": "Read retained filesystem changes with current directory permissions",
+        "description": "Requires configured root read and list grants. The current NAS account must be able to open and list both recorded parent directories. Parent identities can resolve after a directory rename. Rows are ordered by persistent sequence descending. The timestamp is the observed event time. New history starts when enabled, with explicit registration, restart or overflow gaps. A retained event-paired rename reports observed path movement and does not certify media integrity. Pagination scans at most 100 rows and returns at most 20 authorized rows. Deduplicate by sequence. Retention pruning runs during writes and history reads.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized retained changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MonitoringChange"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "next_before": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "removed_count": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "retention_days": {
+                      "type": "integer"
+                    },
+                    "max_records": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "more",
+                    "next_before",
+                    "removed_count",
+                    "retention_days",
+                    "max_records"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2382,7 +2463,8 @@
           "overflow_count": {
             "type": "integer",
             "format": "int64",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Cumulative overflow signal count, including legacy totals. Kernel overflow signals do not quantify all individual kernel events lost."
           },
           "dropped_count": {
             "type": "integer",
@@ -2423,6 +2505,32 @@
           },
           "error_code": {
             "type": "string"
+          },
+          "coalesced_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Write and attribute notifications merged within control-event barriers."
+          },
+          "queue_dropped_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kernel_overflow_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "history_dropped_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "event_queue_depth": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         },
         "required": [
@@ -2436,7 +2544,12 @@
           "root_id",
           "state",
           "reconciliation_pending",
-          "scan_paused"
+          "scan_paused",
+          "coalesced_count",
+          "queue_dropped_count",
+          "kernel_overflow_count",
+          "history_dropped_count",
+          "event_queue_depth"
         ]
       },
       "MonitoringCandidate": {
@@ -2496,6 +2609,48 @@
           "observed_ms",
           "state",
           "uploader"
+        ]
+      },
+      "MonitoringChange": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "created",
+              "renamed",
+              "moved",
+              "removed",
+              "path_changed",
+              "gap"
+            ]
+          },
+          "directory": {
+            "type": "boolean"
+          },
+          "old_path": {
+            "type": "string"
+          },
+          "new_path": {
+            "type": "string"
+          },
+          "observed_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "kind",
+          "directory",
+          "observed_ms"
         ]
       }
     }

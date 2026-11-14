@@ -18,11 +18,13 @@ type fakeSource struct {
 	stream   chan sourceEvent
 	sequence int
 	once     sync.Once
+	metrics  sourceMetrics
 }
 
 func (s *fakeSource) Add(files.File) (int, error) { s.sequence++; return s.sequence, nil }
 func (s *fakeSource) Remove(int)                  {}
 func (s *fakeSource) Events() <-chan sourceEvent  { return s.stream }
+func (s *fakeSource) Metrics() sourceMetrics      { return s.metrics }
 func (s *fakeSource) Close() error                { s.once.Do(func() { close(s.stream) }); return nil }
 
 func testPolicy(directory string) config.FileMonitoring {
@@ -41,7 +43,7 @@ func testRoot(t *testing.T) (*rootMonitor, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close(); db.Close() })
-	return &rootMonitor{root: root, source: &fakeSource{stream: make(chan sourceEvent, 64)}, policy: testPolicy(directory), store: db, watches: map[int]watchedDirectory{}, identities: map[string]int{}, pending: map[string]*pendingFile{}, removed: map[string]bool{}, changes: map[string]store.MonitorCandidate{}, resume: make(chan struct{}, 1), state: store.MonitorState{RootID: "root", Revision: root.Revision, RunID: "test"}}, directory
+	return newRootMonitor(root, &fakeSource{stream: make(chan sourceEvent, 64)}, testPolicy(directory), db), directory
 }
 
 func waitFor(t *testing.T, condition func() bool) {
@@ -63,7 +65,7 @@ func TestObservationRequiresFurtherVerificationAndKeepsPausedWrites(t *testing.T
 		m.enqueue(name, writeEvent, false)
 		entry := m.pending[name]
 		m.probe(name, entry, time.Now().Add(time.Millisecond))
-		if _, ok := m.pending[name]; ok {
+		if name == "video.mp4" && (m.pending[name] == nil || !m.pending[name].waiting) {
 			t.Fatal("a paused writer kept polling")
 		}
 		m.enqueue(name, closeEvent, false)
@@ -135,6 +137,8 @@ func TestOverflowAndPendingBudgetsRemainBounded(t *testing.T) {
 		t.Fatal(len(m.pending), m.state)
 	}
 	m.handle(sourceEvent{Kind: overflowEvent, Dropped: 5})
+	m.source.(*fakeSource).metrics.KernelOverflows = 5
+	m.updateMetrics()
 	if m.state.OverflowCount != 5 || !m.scanner.active() {
 		t.Fatal(m.state)
 	}
@@ -311,5 +315,26 @@ func TestBufferedObservationsApplyBackpressureWithoutCreatingANewGap(t *testing.
 	m.probe("next.mp4", m.pending["next.mp4"], time.Now().Add(2*time.Second))
 	if len(m.pending) != 0 || len(m.changes) != 1 {
 		t.Fatal(m.pending, m.changes)
+	}
+}
+
+func TestMetadataAfterClosePreservesVerificationAndActiveWritersStayWaiting(t *testing.T) {
+	m, directory := testRoot(t)
+	os.WriteFile(filepath.Join(directory, "video.mp4"), []byte("x"), 0600)
+	start := time.Now()
+	m.enqueue("video.mp4", writeEvent, false)
+	m.probe("video.mp4", m.pending["video.mp4"], start)
+	m.enqueue("video.mp4", metadataEvent, false)
+	m.probe("video.mp4", m.pending["video.mp4"], start.Add(2*time.Second))
+	if !m.pending["video.mp4"].waiting {
+		t.Fatal("metadata ended an active writer")
+	}
+	m.enqueue("video.mp4", closeEvent, false)
+	m.enqueue("video.mp4", metadataEvent, false)
+	m.probe("video.mp4", m.pending["video.mp4"], start.Add(3*time.Second))
+	for _, item := range m.changes {
+		if item.State != "awaiting_verification" {
+			t.Fatal("metadata erased close", item)
+		}
 	}
 }

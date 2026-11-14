@@ -24,7 +24,7 @@ func TestSpecificationAndServiceVersion(t *testing.T) {
 	if err := json.Unmarshal(body, &specification); err != nil {
 		t.Fatal(err)
 	}
-	if specification.OpenAPI != "3.1.0" || specification.Info.Version != Version || len(specification.Paths) != 33 {
+	if specification.OpenAPI != "3.1.0" || specification.Info.Version != Version || len(specification.Paths) != 34 {
 		t.Fatal(specification.Info, len(specification.Paths))
 	}
 	if _, ok := specification.Paths["/api/v1/uploads/{id}/complete"]; !ok {

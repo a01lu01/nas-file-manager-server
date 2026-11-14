@@ -25,38 +25,66 @@ type Controller struct {
 
 type watchedDirectory struct{ name, identity string }
 type pendingFile struct {
-	lastSignal  time.Time
-	nextProbe   time.Time
-	stableSince time.Time
-	version     string
-	closed      bool
-	scan        bool
-	signal      string
+	lastSignal   time.Time
+	nextProbe    time.Time
+	stableSince  time.Time
+	version      string
+	closed       bool
+	scan         bool
+	signal       string
+	activeWriter bool
+	waiting      bool
 }
 
 type rootMonitor struct {
-	root         *files.Root
-	source       eventSource
-	policy       config.FileMonitoring
-	store        *store.Store
-	watches      map[int]watchedDirectory
-	identities   map[string]int
-	registration directoryWalk
-	scanner      directoryWalk
-	pending      map[string]*pendingFile
-	removed      map[string]bool
-	changes      map[string]store.MonitorCandidate
-	state        store.MonitorState
-	resume       chan struct{}
-	snapshotMu   sync.RWMutex
-	snapshot     store.MonitorState
-	lastFlush    time.Time
-	dirty        bool
-	paused       bool
-	scanEntries  int
-	hardGap      bool
-	scanAgain    bool
-	disabled     bool
+	root                *files.Root
+	source              eventSource
+	policy              config.FileMonitoring
+	store               *store.Store
+	watches             map[int]watchedDirectory
+	identities          map[string]int
+	registration        directoryWalk
+	scanner             directoryWalk
+	pending             map[string]*pendingFile
+	removed             map[string]bool
+	changes             map[string]store.MonitorCandidate
+	state               store.MonitorState
+	resume              chan struct{}
+	snapshotMu          sync.RWMutex
+	snapshot            store.MonitorState
+	lastFlush           time.Time
+	dirty               bool
+	paused              bool
+	scanEntries         int
+	hardGap             bool
+	disabled            bool
+	history             []store.MonitorChange
+	moves               map[uint32]pendingMove
+	historyEpoch        uint64
+	historySequence     uint64
+	historySeenSequence uint64
+	historyGapPending   bool
+	rescans             map[string]bool
+	directorySnapshot   map[string]string
+	watchDirty          bool
+	metricBase          sourceMetrics
+	legacyOverflow      int64
+}
+
+func newRootMonitor(root *files.Root, source eventSource, policy config.FileMonitoring, db *store.Store) *rootMonitor {
+	policy.Defaults()
+	return &rootMonitor{
+		root: root, source: source, policy: policy, store: db,
+		watches: map[int]watchedDirectory{}, identities: map[string]int{},
+		pending: map[string]*pendingFile{}, removed: map[string]bool{},
+		changes: map[string]store.MonitorCandidate{}, resume: make(chan struct{}, 1),
+		moves: map[uint32]pendingMove{}, rescans: map[string]bool{},
+		directorySnapshot: map[string]string{}, historyEpoch: source.Metrics().Epoch,
+		state: store.MonitorState{
+			RootID: root.Config.ID, Revision: root.Revision,
+			RunID: store.ID(), State: "initializing",
+		},
+	}
 }
 
 func New(policy *config.FileMonitoring, db *store.Store) (*Controller, error) {
@@ -81,14 +109,17 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 			c.Close()
 			return nil, err
 		}
-		m := &rootMonitor{root: root, source: source, policy: *policy, store: db, watches: map[int]watchedDirectory{}, identities: map[string]int{}, pending: map[string]*pendingFile{}, removed: map[string]bool{}, changes: map[string]store.MonitorCandidate{}, resume: make(chan struct{}, 1)}
-		m.state = store.MonitorState{RootID: definition.RootID, Revision: root.Revision, RunID: store.ID(), State: "initializing"}
+		m := newRootMonitor(root, source, *policy, db)
 		previous, err := db.LoadMonitorState(ctx, definition.RootID)
 		if err == nil {
 			m.state.GapCount = previous.GapCount
 			m.state.OverflowCount = previous.OverflowCount
 			m.state.DroppedCount = previous.DroppedCount
+			m.state.HistoryDroppedCount = previous.HistoryDroppedCount
+			m.metricBase = sourceMetrics{Coalesced: previous.CoalescedCount, QueueDropped: previous.QueueDroppedCount, KernelOverflows: previous.KernelOverflowCount}
+			m.legacyOverflow = max(0, previous.OverflowCount-previous.QueueDroppedCount-previous.KernelOverflowCount)
 			m.gap("restart_gap", true)
+			m.recordHistoryGap("restart_gap", sourceEvent{})
 		} else if !errors.Is(err, store.ErrNotFound) {
 			m.gap("storage_failure", false)
 		}
@@ -158,6 +189,10 @@ func observablePath(name string) bool {
 }
 
 func (m *rootMonitor) gap(code string, reconcile bool) {
+	m.gapAt(code, ".", reconcile)
+}
+
+func (m *rootMonitor) gapAt(code, scope string, reconcile bool) {
 	if !m.state.ReconciliationPending || m.state.GapCode != code {
 		m.state.GapCount++
 	}
@@ -169,10 +204,10 @@ func (m *rootMonitor) gap(code string, reconcile bool) {
 		return
 	}
 	if m.scanner.active() {
-		m.scanAgain = true
+		m.queueRescan(scope)
 		return
 	}
-	m.scanner.add(".", m.policy.MaxDirectories)
+	m.scanner.add(scope, m.policy.MaxDirectories)
 }
 
 func (m *rootMonitor) addWatch(name string, file files.File) {
@@ -203,6 +238,7 @@ func (m *rootMonitor) addWatch(name string, file files.File) {
 	}
 	m.watches[watch] = watchedDirectory{name, identity}
 	m.identities[identity] = watch
+	m.watchDirty = true
 	m.dirty = true
 }
 
@@ -212,14 +248,33 @@ func (m *rootMonitor) removeWatches(name string) {
 			m.source.Remove(watch)
 			delete(m.identities, directory.identity)
 			delete(m.watches, watch)
+			m.watchDirty = true
 		}
 	}
 }
 
 func (m *rootMonitor) handle(event sourceEvent) {
 	if event.Kind&overflowEvent != 0 {
-		m.state.OverflowCount += event.Dropped
-		m.gap("event_overflow", true)
+		scope := "."
+		if directory, ok := m.watches[event.Watch]; ok && event.Scoped {
+			scope = directory.name
+		}
+		m.gapAt("event_overflow", scope, true)
+		if event.HistoryLost {
+			clear(m.moves)
+			m.historyEpoch = max(m.historyEpoch, event.Epoch)
+			for _, entry := range m.pending {
+				if entry.activeWriter {
+					entry.activeWriter = false
+					entry.closed = false
+					entry.scan = true
+					entry.waiting = false
+					entry.lastSignal = time.Now()
+					entry.nextProbe = entry.lastSignal.Add(200 * time.Millisecond)
+				}
+			}
+			m.recordHistoryGap("event_overflow", event)
+		}
 		return
 	}
 	directory, ok := m.watches[event.Watch]
@@ -228,10 +283,13 @@ func (m *rootMonitor) handle(event sourceEvent) {
 	}
 	if event.Kind&invalidEvent != 0 {
 		m.removeWatches(directory.name)
+		m.registration.cancelScope(directory.name)
+		m.scanner.cancelScope(directory.name)
 		if directory.name == "." {
 			m.disabled = true
 			m.state.ErrorCode = "root_changed"
 			m.gap("root_changed", false)
+			m.recordHistoryGap("root_changed", event)
 		}
 		return
 	}
@@ -239,11 +297,24 @@ func (m *rootMonitor) handle(event sourceEvent) {
 	if event.Name == "" || !observablePath(name) {
 		return
 	}
+	m.observeHistory(event, directory, name)
 	if event.Kind&removeEvent != 0 {
 		m.queueRemoval(name, event.Kind&directoryEvent != 0)
 		delete(m.pending, name)
 		if event.Kind&directoryEvent != 0 {
 			m.removeWatches(name)
+			m.registration.cancelScope(name)
+			m.scanner.cancelScope(name)
+			for scope := range m.rescans {
+				if withinScope(name, scope) {
+					delete(m.rescans, scope)
+				}
+			}
+			for queued := range m.pending {
+				if withinScope(name, queued) {
+					delete(m.pending, queued)
+				}
+			}
 		}
 		return
 	}
@@ -255,9 +326,13 @@ func (m *rootMonitor) handle(event sourceEvent) {
 			if !m.scanner.add(name, m.policy.MaxDirectories) {
 				m.gap("scan_limit", false)
 			}
+			if !m.state.ReconciliationPending || m.state.GapCode != "registration_window" {
+				m.state.GapCount++
+			}
 			m.state.ReconciliationPending = true
 			m.state.GapCode = "registration_window"
 			m.dirty = true
+			m.recordHistoryGap("registration_window", event)
 		}
 		return
 	}
@@ -288,24 +363,35 @@ func (m *rootMonitor) enqueue(name string, kind eventKind, scan bool) {
 		m.pending[name] = entry
 	}
 	now := time.Now()
+	wasWaiting := entry.waiting
+	entry.waiting = false
 	entry.lastSignal = now
 	entry.scan = entry.scan || scan
+	if kind&metadataEvent != 0 {
+		entry.scan = true
+		entry.signal = "metadata"
+	}
 	if kind&writeEvent != 0 {
 		entry.closed = false
+		entry.activeWriter = true
 		entry.signal = "changed"
 	}
 	if kind&closeEvent != 0 {
 		entry.closed = true
+		entry.activeWriter = false
 		entry.signal = "closed"
 	}
 	if kind&moveEvent != 0 {
-		entry.closed = true
+		if !scan {
+			entry.closed = true
+			entry.activeWriter = false
+		}
 		entry.signal = "moved"
 	}
 	if scan {
 		entry.signal = "reconciled"
 	}
-	if entry.nextProbe.IsZero() {
+	if entry.nextProbe.IsZero() || wasWaiting {
 		entry.nextProbe = now.Add(200 * time.Millisecond)
 	}
 	m.dirty = true
@@ -353,12 +439,12 @@ func (m *rootMonitor) probe(name string, entry *pendingFile, now time.Time) {
 	if temporaryName(name) {
 		item.ErrorCode = "temporary_name"
 		delete(m.pending, name)
-	} else if stable && (entry.closed || entry.scan) {
+	} else if stable && !entry.activeWriter && (entry.closed || entry.scan) {
 		item.State = "awaiting_verification"
 		item.ErrorCode = "completion_unknown"
 		delete(m.pending, name)
-	} else if !entry.closed && !entry.scan {
-		delete(m.pending, name)
+	} else if entry.activeWriter {
+		entry.waiting = true
 	} else {
 		entry.nextProbe = now.Add(time.Second)
 	}
@@ -413,6 +499,7 @@ func (m *rootMonitor) processRemoved() {
 }
 
 func (m *rootMonitor) publish() {
+	m.updateMetrics()
 	m.state.ScanPaused = m.paused
 	m.state.WatchCount = len(m.watches)
 	m.state.PendingCount = len(m.pending)
@@ -428,6 +515,13 @@ func (m *rootMonitor) publish() {
 	}
 	m.snapshotMu.Lock()
 	m.snapshot = m.state
+	if m.watchDirty {
+		m.directorySnapshot = make(map[string]string, len(m.watches))
+		for _, directory := range m.watches {
+			m.directorySnapshot[directory.identity] = directory.name
+		}
+		m.watchDirty = false
+	}
 	m.snapshotMu.Unlock()
 }
 
@@ -435,12 +529,13 @@ func (m *rootMonitor) flush() {
 	items := make([]store.MonitorCandidate, 0, 128)
 	for _, item := range m.changes {
 		items = append(items, item)
-		if len(items) == 128 {
+		if len(items) == 64 {
 			break
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	dropped, err := m.store.SaveMonitorBatch(ctx, m.state, items, m.policy.MaxCandidates)
+	count := min(128-len(items), len(m.history))
+	dropped, err := m.store.SaveMonitorBatch(ctx, m.state, items, m.history[:count], m.policy)
 	cancel()
 	if err != nil {
 		m.state.ErrorCode = "storage_failure"
@@ -449,6 +544,9 @@ func (m *rootMonitor) flush() {
 	for _, item := range items {
 		delete(m.changes, item.ID)
 	}
+	remaining := copy(m.history, m.history[count:])
+	clear(m.history[remaining:])
+	m.history = m.history[:remaining]
 	if dropped > 0 {
 		m.state.DroppedCount += dropped
 		m.state.ReconciliationPending = true
@@ -456,7 +554,7 @@ func (m *rootMonitor) flush() {
 		m.hardGap = true
 	}
 	m.lastFlush = time.Now()
-	m.dirty = len(m.changes) > 0
+	m.dirty = len(m.changes) > 0 || len(m.history) > 0 || m.historyGapPending
 }
 
 func (m *rootMonitor) run(ctx context.Context) {
@@ -470,12 +568,14 @@ func (m *rootMonitor) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			m.updateMetrics()
 			m.state.State = "stopped"
 			m.state.UpdatedMS = time.Now().UnixMilli()
-			for {
-				previous := len(m.changes)
+			deadline := time.Now().Add(6 * time.Second)
+			for time.Now().Before(deadline) {
+				previous := len(m.changes) + len(m.history)
 				m.flush()
-				if len(m.changes) == 0 || len(m.changes) == previous {
+				if len(m.changes)+len(m.history) == 0 || len(m.changes)+len(m.history) == previous {
 					break
 				}
 			}
@@ -486,6 +586,7 @@ func (m *rootMonitor) run(ctx context.Context) {
 				m.disabled = true
 				m.state.ErrorCode = "source_unavailable"
 				m.gap("source_unavailable", false)
+				m.recordHistoryGap("source_unavailable", sourceEvent{})
 			} else {
 				m.handle(event)
 			}
@@ -499,6 +600,11 @@ func (m *rootMonitor) run(ctx context.Context) {
 			}
 		case now := <-ticker.C:
 			if !m.disabled {
+				m.expireMoves(now)
+				if m.historyGapPending && len(m.history) < m.policy.MaxPending {
+					m.historyGapPending = false
+					m.recordHistoryGap("history_limit", sourceEvent{})
+				}
 				m.registration.step(m, false, 32)
 				if m.scanner.active() && !m.paused {
 					budget := min(32, m.policy.ScanEntryBudget-m.scanEntries, m.policy.MaxPending-len(m.pending), m.policy.MaxPending-len(m.changes))
@@ -513,21 +619,11 @@ func (m *rootMonitor) run(ctx context.Context) {
 						m.state.ReconciliationPending = true
 						m.state.GapCode = "scan_budget"
 					}
-					if !m.scanner.active() {
-						if m.scanAgain {
-							m.scanAgain = false
-							m.scanner.add(".", m.policy.MaxDirectories)
-						} else if !m.hardGap {
-							m.state.ReconciliationPending = false
-							m.state.GapCode = ""
-						}
-						m.scanEntries = 0
-						m.dirty = true
-					}
 				}
+				m.finishReconciliation()
 				count := 0
 				for name, entry := range m.pending {
-					if !now.Before(entry.nextProbe) {
+					if !entry.waiting && !now.Before(entry.nextProbe) {
 						m.probe(name, entry, now)
 						count++
 						if count == 8 {
@@ -538,7 +634,11 @@ func (m *rootMonitor) run(ctx context.Context) {
 				m.processRemoved()
 			}
 			m.publish()
-			if m.dirty && now.Sub(m.lastFlush) >= 2*time.Second {
+			interval := 2 * time.Second
+			if len(m.history)+len(m.changes) >= 128 {
+				interval = 500 * time.Millisecond
+			}
+			if m.dirty && now.Sub(m.lastFlush) >= interval {
 				m.flush()
 			}
 		}

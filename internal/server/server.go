@@ -133,6 +133,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/file-monitoring", s.monitoringStatus)
 	s.mux.HandleFunc("GET /api/v1/file-monitoring/candidates", s.monitoringCandidates)
 	s.mux.HandleFunc("POST /api/v1/file-monitoring/resume", s.resumeMonitoring)
+	s.mux.HandleFunc("GET /api/v1/file-monitoring/changes", s.monitoringChanges)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
@@ -432,6 +433,9 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 				capabilities = append(capabilities, "files.stat", "files.range")
 				if _, enabled := s.monitor.Status(grant.RootID); enabled {
 					capabilities = append(capabilities, "files.monitoring")
+					if permitted(auth.principal, grant.RootID, "list") {
+						capabilities = append(capabilities, "files.monitoring_changes")
+					}
 				}
 				if s.store.UploadEventsEnabled(grant.RootID) {
 					capabilities = append(capabilities, "events.uploads")

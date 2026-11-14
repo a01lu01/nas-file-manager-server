@@ -3,6 +3,7 @@ import { Activity, Play, RotateCw } from 'lucide-react';
 import { bytes, post, query, reason, request, type Root } from './api';
 import { Empty, ErrorMessage } from './components';
 import type { Language, Translate } from './i18n';
+import { MonitorChanges } from './MonitorChanges';
 
 interface MonitorStatus {
   state: string;
@@ -13,6 +14,13 @@ interface MonitorStatus {
   gap_code?: string;
   error_code?: string;
   updated_ms: number;
+  overflow_count: number;
+  coalesced_count: number;
+  queue_dropped_count: number;
+  kernel_overflow_count: number;
+  history_dropped_count: number;
+  dropped_count: number;
+  event_queue_depth: number;
 }
 interface Candidate {
   id: string;
@@ -27,7 +35,10 @@ interface CandidatePage { candidates: Candidate[]; next_before: string; more: bo
 export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate; language: Language }) {
   const available = roots.filter(root => root.monitoring && root.permissions.includes('read'));
   const [selectedRoot, setRoot] = useState('');
-  const root = available.find(item => item.id === selectedRoot)?.id ?? available[0]?.id ?? '';
+  const selected = available.find(item => item.id === selectedRoot) ?? available[0];
+  const root = selected?.id ?? '';
+  const [selectedView, setView] = useState<'files' | 'changes'>('files');
+  const view = selected?.permissions.includes('list') ? selectedView : 'files';
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<MonitorStatus>();
   const [page, setPage] = useState<CandidatePage>({ candidates: [], next_before: '', more: false });
@@ -43,13 +54,13 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
     const suffix = query({ root });
     Promise.all([
       request<MonitorStatus>(`file-monitoring?${suffix}`, { signal: controller.signal }),
-      request<CandidatePage>(`file-monitoring/candidates?${suffix}`, { signal: controller.signal }),
+      view === 'files' ? request<CandidatePage>(`file-monitoring/candidates?${suffix}`, { signal: controller.signal }) : Promise.resolve({ candidates: [], next_before: '', more: false }),
     ]).then(([status, page]) => {
       if (!controller.signal.aborted) { setStatus(status); setPage(page); }
     }).catch(error => { if (!controller.signal.aborted) setError(reason(error)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => { controller.abort(); extra.current?.abort(); };
-  }, [root, revision]);
+  }, [root, revision, view]);
   async function loadMore() {
     if (busy || !page.more) return;
     const controller = new AbortController(); extra.current = controller;
@@ -74,6 +85,7 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
   }
   if (!available.length) return <Empty>{t('monitor_disabled')}</Empty>;
   const date = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'medium' });
+  const numbers = new Intl.NumberFormat(language);
   return <section>
     <div className="monitor-toolbar">
       <select className="root-select" aria-label={t('locations')} value={root} disabled={busy} onChange={event => setRoot(event.target.value)}>{available.map(root => <option key={root.id} value={root.id}>{root.label || root.id}</option>)}</select>
@@ -81,10 +93,17 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
     </div>
     <p className="muted monitor-help">{t('monitor_hint')}</p>
     {status ? <div className="monitor-summary"><span><Activity size={17} />{t(`monitor_${status.state}`)}</span><span>{t('monitor_directories', { count: status.watch_count })}</span><span>{t('monitor_pending', { count: status.pending_count })}</span></div> : null}
+    {status ? <details className="monitor-metrics"><summary>{t('monitor_metrics')}</summary><dl>{(['event_queue_depth', 'coalesced_count', 'queue_dropped_count', 'kernel_overflow_count', 'overflow_count', 'dropped_count', 'history_dropped_count'] as const).map(key => <div key={key}><dt>{t(`monitor_${key}`)}</dt><dd>{numbers.format(status[key] ?? 0)}</dd></div>)}</dl></details> : null}
     {status?.reconciliation_pending ? <div className="monitor-warning"><p>{t(`monitor_${status.gap_code || 'gap'}`)}</p>{status.scan_paused ? <button className="button" disabled={busy} onClick={resume}><Play size={15} />{t('monitor_resume')}</button> : null}</div> : null}
     {status?.error_code ? <ErrorMessage code={status.error_code === 'storage_failure' ? status.error_code : `monitor_${status.error_code}`} t={t} /> : null}
     {error ? <ErrorMessage code={error} t={t} /> : null}
-    {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : null}</td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
-    {page.more ? <div className="load-more"><button className="button" disabled={busy} onClick={loadMore}>{t('loadMore')}</button></div> : null}
+    <div className="monitor-tabs" role="group" aria-label={t('monitor_views')}>
+      <button className={view === 'files' ? 'active' : ''} aria-pressed={view === 'files'} onClick={() => setView('files')}>{t('monitor_latest')}</button>
+      <button className={view === 'changes' ? 'active' : ''} aria-pressed={view === 'changes'} disabled={!selected?.permissions.includes('list')} onClick={() => setView('changes')}>{t('monitor_changes')}</button>
+    </div>
+    {view === 'changes' ? <MonitorChanges root={root} revision={revision} t={t} language={language} /> : <>
+      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}</td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
+      {page.more ? <div className="load-more"><button className="button" disabled={busy} onClick={loadMore}>{t('loadMore')}</button></div> : null}
+    </>}
   </section>;
 }

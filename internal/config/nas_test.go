@@ -117,6 +117,8 @@ func TestFileMonitoringMappingAndBudgets(t *testing.T) {
 		func(c *Config) { c.FileMonitoring.Roots[0].Path = c.DataDirectory },
 		func(c *Config) { c.FileMonitoring.Roots[0].Path = "/" },
 		func(c *Config) { c.FileMonitoring.MaxPending = 0 },
+		func(c *Config) { c.FileMonitoring.MaxChanges = -1 },
+		func(c *Config) { c.FileMonitoring.ChangeRetentionDays = 366 },
 		func(c *Config) { c.FileMonitoring.Roots = append(c.FileMonitoring.Roots, c.FileMonitoring.Roots[0]) },
 	} {
 		value := c.Snapshot()

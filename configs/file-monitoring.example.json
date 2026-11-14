@@ -58,6 +58,8 @@
     "max_pending": 512,
     "max_candidates": 10000,
     "scan_entry_budget": 5000,
-    "quiet_seconds": 5
+    "quiet_seconds": 5,
+    "max_changes": 10000,
+    "change_retention_days": 7
   }
 }

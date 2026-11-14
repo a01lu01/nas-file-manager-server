@@ -38,12 +38,14 @@ type MonitorRoot struct {
 }
 
 type FileMonitoring struct {
-	Roots           []MonitorRoot `json:"roots"`
-	MaxDirectories  int           `json:"max_directories"`
-	MaxPending      int           `json:"max_pending"`
-	MaxCandidates   int           `json:"max_candidates"`
-	ScanEntryBudget int           `json:"scan_entry_budget"`
-	QuietSeconds    int           `json:"quiet_seconds"`
+	Roots               []MonitorRoot `json:"roots"`
+	MaxDirectories      int           `json:"max_directories"`
+	MaxPending          int           `json:"max_pending"`
+	MaxCandidates       int           `json:"max_candidates"`
+	MaxChanges          int           `json:"max_changes"`
+	ChangeRetentionDays int           `json:"change_retention_days"`
+	ScanEntryBudget     int           `json:"scan_entry_budget"`
+	QuietSeconds        int           `json:"quiet_seconds"`
 }
 
 func (p *FileMonitoring) Defaults() {
@@ -55,6 +57,12 @@ func (p *FileMonitoring) Defaults() {
 	}
 	if p.MaxCandidates == 0 {
 		p.MaxCandidates = 10000
+	}
+	if p.MaxChanges == 0 {
+		p.MaxChanges = 10000
+	}
+	if p.ChangeRetentionDays == 0 {
+		p.ChangeRetentionDays = 7
 	}
 	if p.ScanEntryBudget == 0 {
 		p.ScanEntryBudget = 5000
@@ -305,7 +313,7 @@ func (c Config) Validate() error {
 	principalIDs := map[string]bool{}
 	if c.FileMonitoring != nil {
 		policy := c.FileMonitoring
-		if len(policy.Roots) == 0 || policy.MaxDirectories < 1 || policy.MaxDirectories > 10000 || policy.MaxPending < 1 || policy.MaxPending > 10000 || policy.MaxCandidates < 1 || policy.MaxCandidates > 100000 || policy.ScanEntryBudget < 1 || policy.ScanEntryBudget > 100000 || policy.QuietSeconds < 1 || policy.QuietSeconds > 300 {
+		if len(policy.Roots) == 0 || policy.MaxDirectories < 1 || policy.MaxDirectories > 10000 || policy.MaxPending < 1 || policy.MaxPending > 10000 || policy.MaxCandidates < 1 || policy.MaxCandidates > 100000 || policy.MaxChanges < 1 || policy.MaxChanges > 100000 || policy.ChangeRetentionDays < 1 || policy.ChangeRetentionDays > 365 || policy.ScanEntryBudget < 1 || policy.ScanEntryBudget > 100000 || policy.QuietSeconds < 1 || policy.QuietSeconds > 300 {
 			return errors.New("config_invalid_file_monitoring")
 		}
 		seen := map[string]bool{}

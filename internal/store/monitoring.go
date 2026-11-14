@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 )
 
 type MonitorState struct {
@@ -16,6 +19,11 @@ type MonitorState struct {
 	PendingCount          int
 	GapCount              int64
 	OverflowCount         int64
+	CoalescedCount        int64
+	QueueDroppedCount     int64
+	KernelOverflowCount   int64
+	HistoryDroppedCount   int64
+	EventQueueDepth       int
 	DroppedCount          int64
 	ScannedEntries        int64
 	ReconciliationPending bool
@@ -55,7 +63,7 @@ func (s *Store) LoadMonitorState(ctx context.Context, root string) (MonitorState
 	return state, err
 }
 
-func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items []MonitorCandidate, limit int) (int64, error) {
+func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items []MonitorCandidate, changes []MonitorChange, policy config.FileMonitoring) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -76,7 +84,7 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 		}
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM monitor_candidates WHERE root_id=? AND id IN
-	 (SELECT id FROM monitor_candidates WHERE root_id=? ORDER BY updated_ms DESC,id DESC LIMIT -1 OFFSET ?)`, state.RootID, state.RootID, limit)
+	 (SELECT id FROM monitor_candidates WHERE root_id=? ORDER BY updated_ms DESC,id DESC LIMIT -1 OFFSET ?)`, state.RootID, state.RootID, policy.MaxCandidates)
 	if err != nil {
 		return 0, err
 	}
@@ -88,6 +96,22 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 		state.DroppedCount += dropped
 		state.ReconciliationPending = true
 		state.GapCode = "candidate_limit"
+	}
+	for _, change := range changes {
+		if change.ID == "" || change.RootID != state.RootID || change.Revision != state.Revision || change.RunID == "" {
+			return 0, errors.New("invalid_monitor_change")
+		}
+		body, err := json.Marshal(change)
+		if err != nil {
+			return 0, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO monitor_changes(id,root_id,revision,observed_ms,record_json) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, change.ID, change.RootID, change.Revision, change.ObservedMS, string(body))
+		if err != nil {
+			return 0, err
+		}
+	}
+	if err := pruneMonitorChanges(ctx, tx, state.RootID, policy, time.Now()); err != nil {
+		return 0, err
 	}
 	body, err := json.Marshal(state)
 	if err != nil {

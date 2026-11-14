@@ -17,6 +17,11 @@ type monitoringView struct {
 	PendingCount          int    `json:"pending_count"`
 	GapCount              int64  `json:"gap_count"`
 	OverflowCount         int64  `json:"overflow_count"`
+	CoalescedCount        int64  `json:"coalesced_count"`
+	QueueDroppedCount     int64  `json:"queue_dropped_count"`
+	KernelOverflowCount   int64  `json:"kernel_overflow_count"`
+	HistoryDroppedCount   int64  `json:"history_dropped_count"`
+	EventQueueDepth       int    `json:"event_queue_depth"`
 	DroppedCount          int64  `json:"dropped_count"`
 	ScannedEntries        int64  `json:"scanned_entries"`
 	ReconciliationPending bool   `json:"reconciliation_pending"`
@@ -31,7 +36,10 @@ func monitoringState(state store.MonitorState) monitoringView {
 		RootID: state.RootID, State: state.State, WatchCount: state.WatchCount,
 		PendingCount: state.PendingCount, GapCount: state.GapCount,
 		OverflowCount: state.OverflowCount, DroppedCount: state.DroppedCount,
-		ScannedEntries: state.ScannedEntries, ReconciliationPending: state.ReconciliationPending,
+		CoalescedCount: state.CoalescedCount, QueueDroppedCount: state.QueueDroppedCount,
+		KernelOverflowCount: state.KernelOverflowCount, HistoryDroppedCount: state.HistoryDroppedCount,
+		EventQueueDepth: state.EventQueueDepth,
+		ScannedEntries:  state.ScannedEntries, ReconciliationPending: state.ReconciliationPending,
 		ScanPaused: state.ScanPaused, GapCode: state.GapCode, ErrorCode: state.ErrorCode,
 		UpdatedMS: state.UpdatedMS,
 	}

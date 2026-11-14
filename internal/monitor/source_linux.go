@@ -8,19 +8,18 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"golang.org/x/sys/unix"
 )
 
 type linuxSource struct {
-	fd      int
-	events  chan sourceEvent
-	stop    chan struct{}
-	worker  sync.WaitGroup
-	once    sync.Once
-	dropped atomic.Int64
+	fd     int
+	events chan sourceEvent
+	stop   chan struct{}
+	worker sync.WaitGroup
+	once   sync.Once
+	queue  *sourceQueue
 }
 
 func newSource() (eventSource, error) {
@@ -28,8 +27,9 @@ func newSource() (eventSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &linuxSource{fd: fd, events: make(chan sourceEvent, 256), stop: make(chan struct{})}
+	s := &linuxSource{fd: fd, events: make(chan sourceEvent), stop: make(chan struct{}), queue: newSourceQueue(1024)}
 	s.worker.Go(s.read)
+	s.worker.Go(func() { s.queue.dispatch(s.stop, s.events) })
 	return s, nil
 }
 
@@ -47,34 +47,20 @@ func (s *linuxSource) Add(file files.File) (int, error) {
 
 func (s *linuxSource) Remove(watch int)           { unix.InotifyRmWatch(s.fd, uint32(watch)) }
 func (s *linuxSource) Events() <-chan sourceEvent { return s.events }
+func (s *linuxSource) Metrics() sourceMetrics     { return s.queue.snapshot() }
 func (s *linuxSource) Close() error {
 	s.once.Do(func() { close(s.stop); s.worker.Wait(); unix.Close(s.fd) })
 	return nil
 }
 
-func (s *linuxSource) offer(event sourceEvent) {
-	select {
-	case s.events <- event:
-	default:
-		s.dropped.Add(1)
-	}
-}
-
 func (s *linuxSource) read() {
-	defer close(s.events)
+	defer s.queue.finish()
 	buffer := make([]byte, 64<<10)
 	for {
 		select {
 		case <-s.stop:
 			return
 		default:
-		}
-		if count := s.dropped.Swap(0); count > 0 {
-			select {
-			case s.events <- sourceEvent{Kind: overflowEvent, Dropped: count}:
-			default:
-				s.dropped.Add(count)
-			}
 		}
 		count, err := unix.Read(s.fd, buffer)
 		if errors.Is(err, unix.EINTR) {
@@ -85,22 +71,26 @@ func (s *linuxSource) read() {
 			continue
 		}
 		if err != nil {
-			s.offer(sourceEvent{Kind: overflowEvent, Dropped: 1})
+			s.queue.push(sourceEvent{Kind: overflowEvent, Dropped: 1, Reason: "source_unavailable"})
 			return
 		}
 		for position := 0; position+16 <= count; {
 			watch := int(int32(binary.NativeEndian.Uint32(buffer[position:])))
 			mask := binary.NativeEndian.Uint32(buffer[position+4:])
+			cookie := binary.NativeEndian.Uint32(buffer[position+8:])
 			length := int(binary.NativeEndian.Uint32(buffer[position+12:]))
 			if length > count-position-16 {
-				s.offer(sourceEvent{Kind: overflowEvent, Dropped: 1})
+				s.queue.push(sourceEvent{Kind: overflowEvent, Dropped: 1, Reason: "source_unavailable"})
 				break
 			}
 			name := strings.TrimRight(string(buffer[position+16:position+16+length]), "\x00")
 			position += 16 + length
 			kind := eventKind(0)
-			if mask&(unix.IN_CREATE|unix.IN_MODIFY|unix.IN_ATTRIB) != 0 {
+			if mask&(unix.IN_CREATE|unix.IN_MODIFY) != 0 {
 				kind |= writeEvent
+			}
+			if mask&unix.IN_ATTRIB != 0 {
+				kind |= metadataEvent
 			}
 			if mask&unix.IN_CREATE != 0 {
 				kind |= createEvent
@@ -114,6 +104,9 @@ func (s *linuxSource) read() {
 			if mask&(unix.IN_DELETE|unix.IN_MOVED_FROM) != 0 {
 				kind |= removeEvent
 			}
+			if mask&unix.IN_MOVED_FROM != 0 {
+				kind |= moveFromEvent
+			}
 			if mask&unix.IN_ISDIR != 0 {
 				kind |= directoryEvent
 			}
@@ -124,7 +117,11 @@ func (s *linuxSource) read() {
 				kind |= overflowEvent
 			}
 			if kind != 0 {
-				s.offer(sourceEvent{Watch: watch, Name: name, Kind: kind, Dropped: 1})
+				reason := ""
+				if kind&overflowEvent != 0 {
+					reason = "kernel_overflow"
+				}
+				s.queue.push(sourceEvent{Watch: watch, Name: name, Kind: kind, Cookie: cookie, Dropped: 1, Reason: reason})
 			}
 		}
 	}

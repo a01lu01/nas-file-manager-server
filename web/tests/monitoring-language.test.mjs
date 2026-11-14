@@ -19,3 +19,14 @@ test('all monitoring states and reasons have three-language text', () => {
     }
   }
 });
+
+test('history retention and direct-upload guidance keep localized parameters', () => {
+  for (const language of ['en', 'zh-CN', 'zh-HK']) {
+    const t = translator(language);
+    const retention = t('monitor_history_retention', { days: 7, count: 10000 });
+    assert.ok(retention.includes('7') && retention.includes('10000') && !retention.includes('{'));
+    const hint = t('monitor_hint');
+    assert.ok(hint.includes('SMB') && hint.includes('WebDAV'));
+    assert.notEqual(t('monitor_confirmed_upload'), t('monitor_awaiting_verification'));
+  }
+});

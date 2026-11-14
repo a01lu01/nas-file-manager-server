@@ -46,6 +46,28 @@ func (w *directoryWalk) close() {
 	}
 }
 
+func (w *directoryWalk) cancelScope(scope string) {
+	if w.file != nil && withinScope(scope, w.current) {
+		w.close()
+		w.entries = nil
+		delete(w.queued, w.current)
+	}
+	remaining := w.queue[:0]
+	for _, name := range w.queue {
+		if withinScope(scope, name) {
+			delete(w.queued, name)
+		} else {
+			remaining = append(remaining, name)
+		}
+	}
+	w.queue = remaining
+	for identity, name := range w.visited {
+		if withinScope(scope, name) {
+			delete(w.visited, identity)
+		}
+	}
+}
+
 func openDirectory(root *files.Root, name string) (files.File, error) {
 	if err := root.Check(name); err != nil {
 		return nil, err

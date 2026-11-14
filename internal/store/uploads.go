@@ -8,27 +8,30 @@ import (
 )
 
 type Upload struct {
-	ID             string `json:"id"`
-	Owner          string `json:"-"`
-	RootID         string `json:"root_id"`
-	RootRevision   string `json:"-"`
-	ParentIdentity string `json:"-"`
-	Path           string `json:"path"`
-	TempPath       string `json:"temporary_path"`
-	Identity       string `json:"-"`
-	ExpectedSize   int64  `json:"expected_size"`
-	State          string `json:"state"`
-	FinalPath      string `json:"final_path,omitempty"`
-	ErrorCode      string `json:"error_code,omitempty"`
-	CreatedMS      int64  `json:"created_ms"`
-	UpdatedMS      int64  `json:"updated_ms"`
+	ID              string `json:"id"`
+	Owner           string `json:"-"`
+	RootID          string `json:"root_id"`
+	RootRevision    string `json:"-"`
+	ParentIdentity  string `json:"-"`
+	Path            string `json:"path"`
+	TempPath        string `json:"temporary_path"`
+	Identity        string `json:"-"`
+	ExpectedSize    int64  `json:"expected_size"`
+	State           string `json:"state"`
+	FinalPath       string `json:"final_path,omitempty"`
+	ErrorCode       string `json:"error_code,omitempty"`
+	CreatedMS       int64  `json:"created_ms"`
+	UpdatedMS       int64  `json:"updated_ms"`
+	FinalVersion    string `json:"-"`
+	FinalModifiedMS int64  `json:"-"`
+	EventSequence   int64  `json:"-"`
 }
 
-const uploadColumns = `id,owner,root_id,root_revision,parent_identity,path,temp_path,identity,expected_size,state,final_path,error_code,created_ms,updated_ms`
+const uploadColumns = `id,owner,root_id,root_revision,parent_identity,path,temp_path,identity,expected_size,state,final_path,error_code,created_ms,updated_ms,final_version,final_modified_ms,event_sequence`
 
 func scanUpload(row scanner) (Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.Owner, &u.RootID, &u.RootRevision, &u.ParentIdentity, &u.Path, &u.TempPath, &u.Identity, &u.ExpectedSize, &u.State, &u.FinalPath, &u.ErrorCode, &u.CreatedMS, &u.UpdatedMS)
+	err := row.Scan(&u.ID, &u.Owner, &u.RootID, &u.RootRevision, &u.ParentIdentity, &u.Path, &u.TempPath, &u.Identity, &u.ExpectedSize, &u.State, &u.FinalPath, &u.ErrorCode, &u.CreatedMS, &u.UpdatedMS, &u.FinalVersion, &u.FinalModifiedMS, &u.EventSequence)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -95,8 +98,33 @@ func (s *Store) ListUploads(ctx context.Context, owner string) ([]Upload, error)
 }
 
 func (s *Store) SaveUpload(ctx context.Context, u Upload) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE uploads SET temp_path=?,identity=?,state=?,final_path=?,error_code=?,updated_ms=? WHERE id=?", u.TempPath, u.Identity, u.State, u.FinalPath, u.ErrorCode, time.Now().UnixMilli(), u.ID)
-	return err
+	statement := "UPDATE uploads SET temp_path=?,identity=?,state=?,final_path=?,error_code=?,updated_ms=?,final_version=?,final_modified_ms=? WHERE id=? AND owner=?"
+	arguments := []any{u.TempPath, u.Identity, u.State, u.FinalPath, u.ErrorCode, time.Now().UnixMilli(), u.FinalVersion, u.FinalModifiedMS, u.ID, u.Owner}
+	if u.State != "completed" || !s.UploadEventsEnabled(u.RootID) || u.FinalVersion == "" {
+		_, err := s.db.ExecContext(ctx, statement, arguments...)
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var previous int64
+	if err = tx.QueryRowContext(ctx, "SELECT event_sequence FROM uploads WHERE id=? AND owner=?", u.ID, u.Owner).Scan(&previous); err != nil {
+		return err
+	}
+	event := UploadEvent{SourceKind: "http_upload", SourceID: u.ID, Owner: u.Owner, RootID: u.RootID, RootRevision: u.RootRevision, Path: u.FinalPath, ObjectID: eventObject(u.RootRevision, u.Identity), Version: u.FinalVersion, SizeBytes: u.ExpectedSize, ModifiedMS: u.FinalModifiedMS}
+	sequence, err := s.appendUploadEvent(ctx, tx, event, previous)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, statement, arguments...); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE uploads SET event_sequence=? WHERE id=? AND owner=?", sequence, u.ID, u.Owner); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) HasActiveUpload(ctx context.Context, root, source string) (bool, error) {

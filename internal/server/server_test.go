@@ -28,7 +28,7 @@ type fixture struct {
 	workerKey  string
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, events ...config.UploadEvents) *fixture {
 	t.Helper()
 	directory := t.TempDir()
 	root := filepath.Join(directory, "files")
@@ -44,6 +44,9 @@ func newFixture(t *testing.T) *fixture {
 			{ID: "admin", Kind: "administrator", Enabled: true, KeySHA256: config.KeyHash(f.adminKey)},
 			{ID: "worker", Kind: "worker", Enabled: true, KeySHA256: config.KeyHash(f.workerKey), Grants: []config.Grant{{RootID: "test", Permissions: []string{"read", "upload"}}}},
 		}}
+	if len(events) > 0 {
+		f.cfg.UploadEvents = &events[0]
+	}
 	f.writeConfig()
 	app, err := New(f.cfg, f.configPath)
 	if err != nil {

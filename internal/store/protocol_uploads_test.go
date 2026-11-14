@@ -66,6 +66,7 @@ func TestSchemaTwoMigrationPreservesHTTPUploads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	removeUploadEventSchema(t, db)
 	if _, err = db.db.Exec("DROP TABLE protocol_uploads; PRAGMA user_version=2;"); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestSchemaTwoMigrationPreservesHTTPUploads(t *testing.T) {
 	}
 	var schema int
 	db.db.QueryRow("PRAGMA user_version").Scan(&schema)
-	if schema != 3 {
+	if schema != 4 {
 		t.Fatal(schema)
 	}
 	if _, err = db.ListProtocolUploads(context.Background(), "oa"); err != nil {

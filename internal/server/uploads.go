@@ -489,6 +489,8 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			u.State = "completed"
+			u.FinalVersion = info.Version
+			u.FinalModifiedMS = info.ModifiedMS
 			u.ErrorCode = ""
 			if err := s.persistUpload(&u); err != nil {
 				fail(w, r, "storage_failure")
@@ -591,6 +593,8 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u.State = "completed"
+		u.FinalVersion = final.Version
+		u.FinalModifiedMS = final.ModifiedMS
 		u.ErrorCode = ""
 		if err = s.persistUpload(&u); err != nil {
 			fail(w, r, "storage_failure")
@@ -622,6 +626,8 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				u.State = "completed"
+				u.FinalVersion = final.Version
+				u.FinalModifiedMS = final.ModifiedMS
 				u.ErrorCode = ""
 				if err := s.persistUpload(&u); err != nil {
 					fail(w, r, "storage_failure")

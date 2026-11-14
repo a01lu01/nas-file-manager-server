@@ -220,6 +220,8 @@ def main():
                     "config/nas-web.example.json": (ROOT / "configs/nas-web.example.json").read_bytes(),
                     "config/nas-upload-delegation.example.json": (ROOT / "configs/nas-upload-delegation.example.json").read_bytes(),
                     "native-client-and-upload-delegation.md": (ROOT / "docs/native-client-and-upload-delegation.md").read_bytes(),
+                    "upload-events.md": (ROOT / "docs/upload-events.md").read_bytes(),
+                    "config/upload-events.example.json": (ROOT / "configs/upload-events.example.json").read_bytes(),
                     "nginx-dsm.nfm-server-dev.conf.example": (ROOT / "deploy/nginx-dsm.nfm-server-dev.conf.example").read_bytes(),
                     "deployment.md": (ROOT / "docs/deployment.md").read_bytes(),
                     "api.md": (ROOT / "docs/api-reference.md").read_bytes(),

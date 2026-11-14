@@ -24,11 +24,14 @@ var ErrQueueFull = errors.New("queue_full")
 var ErrNotFound = errors.New("not_found")
 
 type Store struct {
-	db         *sql.DB
-	InstanceID string
-	lock       *os.File
-	closeOnce  sync.Once
-	closeErr   error
+	db             *sql.DB
+	InstanceID     string
+	lock           *os.File
+	closeOnce      sync.Once
+	closeErr       error
+	eventRoots     map[string]bool
+	eventLimit     int
+	eventRetention time.Duration
 }
 
 type Job struct {
@@ -56,6 +59,13 @@ func ID() string {
 }
 
 func Open(directory string) (*Store, error) {
+	return OpenWithUploadEvents(directory, UploadEventPolicy{})
+}
+
+func OpenWithUploadEvents(directory string, policy UploadEventPolicy) (*Store, error) {
+	if len(policy.RootIDs) > 0 && (policy.MaxRecords < 1 || policy.MaxRecords > 100000 || policy.RetentionDays < 1 || policy.RetentionDays > 365) {
+		return nil, errors.New("invalid_upload_event_policy")
+	}
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
@@ -78,7 +88,10 @@ func Open(directory string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, lock: lock}
+	s := &Store{db: db, lock: lock, eventRoots: map[string]bool{}, eventLimit: policy.MaxRecords, eventRetention: time.Duration(policy.RetentionDays) * 24 * time.Hour}
+	for _, root := range policy.RootIDs {
+		s.eventRoots[root] = true
+	}
 	if err = s.initialize(); err != nil {
 		s.Close()
 		return nil, err
@@ -107,7 +120,7 @@ func (s *Store) initialize() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
 		return err
 	}
-	if schema > 3 {
+	if schema > 4 {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -165,6 +178,33 @@ func (s *Store) initialize() error {
 		 created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,UNIQUE(owner,idempotency_key));
 		 CREATE INDEX IF NOT EXISTS protocol_uploads_owner ON protocol_uploads(owner,created_ms DESC);
 		 PRAGMA user_version=3;`)
+		if err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if schema < 4 {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		_, err = tx.Exec(`ALTER TABLE uploads ADD COLUMN final_version TEXT NOT NULL DEFAULT '';
+		 ALTER TABLE uploads ADD COLUMN final_modified_ms INTEGER NOT NULL DEFAULT 0;
+		 ALTER TABLE uploads ADD COLUMN event_sequence INTEGER NOT NULL DEFAULT 0;
+		 CREATE TABLE upload_events (
+		  sequence INTEGER PRIMARY KEY AUTOINCREMENT,source_kind TEXT NOT NULL,source_id TEXT NOT NULL,
+		  owner TEXT NOT NULL,root_id TEXT NOT NULL,root_revision TEXT NOT NULL,path TEXT NOT NULL,
+		  object_id TEXT NOT NULL,version TEXT NOT NULL,size_bytes INTEGER NOT NULL,modified_ms INTEGER NOT NULL,
+		  committed_ms INTEGER NOT NULL,transport_hint TEXT NOT NULL DEFAULT '',UNIQUE(source_kind,source_id));
+		 CREATE INDEX upload_events_feed ON upload_events(owner,root_id,sequence);
+		 CREATE INDEX upload_events_time ON upload_events(committed_ms);
+		 CREATE TABLE upload_event_retention (
+		  owner TEXT NOT NULL,root_id TEXT NOT NULL,removed_through INTEGER NOT NULL,removed_count INTEGER NOT NULL,
+		  PRIMARY KEY(owner,root_id));
+		 PRAGMA user_version=4;`)
 		if err != nil {
 			return err
 		}

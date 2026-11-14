@@ -73,3 +73,29 @@ func TestUploadDelegationRequiresAnIndependentNASRootMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadEventsAreExplicitAndSnapshotIndependent(t *testing.T) {
+	c := nasConfig(t)
+	c.UploadEvents = &UploadEvents{RootIDs: []string{"test"}, MaxRecords: 10000, RetentionDays: 7}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	copy := c.Snapshot()
+	copy.UploadEvents.RootIDs[0] = "changed"
+	if c.UploadEvents.RootIDs[0] != "test" {
+		t.Fatal("shared event policy")
+	}
+	for _, edit := range []func(*Config){
+		func(c *Config) { c.UploadEvents.RootIDs = []string{"missing"} },
+		func(c *Config) { c.UploadEvents.RootIDs = []string{"test", "test"} },
+		func(c *Config) { c.UploadEvents.MaxRecords = 0 },
+		func(c *Config) { c.UploadEvents.RetentionDays = 366 },
+		func(c *Config) { c.Roots[0].ReadOnly = true },
+	} {
+		value := c.Snapshot()
+		edit(&value)
+		if value.Validate() == nil {
+			t.Fatal("invalid event policy accepted")
+		}
+	}
+}

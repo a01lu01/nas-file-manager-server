@@ -41,6 +41,9 @@ type ProtocolUpload struct {
 	FinalPath               string
 	ACLRestored             bool
 	CleanupError            string
+	FinalVersion            string
+	FinalModifiedMS         int64
+	EventSequence           int64
 }
 
 func scanProtocolUpload(row scanner) (ProtocolUpload, error) {
@@ -123,10 +126,38 @@ func (s *Store) ListProtocolUploads(ctx context.Context, owner string) ([]Protoc
 
 func (s *Store) SaveProtocolUpload(ctx context.Context, u ProtocolUpload) error {
 	u.UpdatedMS = time.Now().UnixMilli()
+	statement := "UPDATE protocol_uploads SET state=?,record_json=?,updated_ms=? WHERE id=? AND owner=?"
+	if u.State == "completed" && s.UploadEventsEnabled(u.RootID) && u.FinalVersion != "" {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		previous, err := scanProtocolUpload(tx.QueryRowContext(ctx, "SELECT record_json FROM protocol_uploads WHERE id=? AND owner=?", u.ID, u.Owner))
+		if err != nil {
+			return err
+		}
+		event := UploadEvent{SourceKind: "protocol_upload", SourceID: u.ID, Owner: u.Owner, RootID: u.RootID, RootRevision: u.RootRevision, Path: u.FinalPath, ObjectID: eventObject(u.RootRevision, u.DataIdentity), Version: u.FinalVersion, SizeBytes: u.ExpectedSize, ModifiedMS: u.FinalModifiedMS, TransportHint: u.Protocol}
+		if !u.ACLRestored {
+			return errors.New("upload_acl_not_verified")
+		}
+		u.EventSequence, err = s.appendUploadEvent(ctx, tx, event, previous.EventSequence)
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(u)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, statement, u.State, string(body), u.UpdatedMS, u.ID, u.Owner); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	body, err := json.Marshal(u)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE protocol_uploads SET state=?,record_json=?,updated_ms=? WHERE id=? AND owner=?", u.State, string(body), u.UpdatedMS, u.ID, u.Owner)
+	_, err = s.db.ExecContext(ctx, statement, u.State, string(body), u.UpdatedMS, u.ID, u.Owner)
 	return err
 }

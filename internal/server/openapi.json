@@ -3,7 +3,7 @@
   "info": {
     "title": "NFM Server development API",
     "version": "0.1.0-dev",
-    "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Trusted App discovery and media-node coordination remain separate implementation steps."
+    "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Trusted App discovery and media-node coordination remain separate implementation steps. Configured roots can retain confirmed-upload events with owner-scoped cursors. External filesystem monitoring is a later phase."
   },
   "servers": [
     {
@@ -1745,6 +1745,104 @@
         ],
         "description": "Requires upload_cleanup. Published files are preserved. Foreign objects, hard links, symlinks and unknown children produce a verification/cleanup result instead of recursive deletion."
       }
+    },
+    "/api/v1/upload-events": {
+      "get": {
+        "summary": "Read confirmed publications for the current owner and configured root",
+        "description": "Requires read permission. Saves completion and its event in one database transaction. Pagination cursors are scoped to owner, root and service instance. HTTP 410 event_cursor_expired requires fetching retained history with after=0 and reconciling upload records. Expiry and capacity pruning run on new events or event reads. No historical backfill is performed by migration.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retained event page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UploadEvent"
+                      }
+                    },
+                    "next_after": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "removed_through": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "removed_count": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "events",
+                    "next_after",
+                    "more",
+                    "removed_through",
+                    "removed_count"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Cursor expired or belongs to a later database snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2025,6 +2123,73 @@
           "updated_ms"
         ],
         "additionalProperties": false
+      },
+      "UploadEvent": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "http_upload",
+              "protocol_upload"
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "root_revision": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "object_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "modified_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "committed_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transport_hint": {
+            "type": "string",
+            "enum": [
+              "smb",
+              "webdav"
+            ],
+            "description": "Client-declared hint for protocol uploads."
+          }
+        },
+        "required": [
+          "sequence",
+          "source_kind",
+          "source_id",
+          "root_id",
+          "root_revision",
+          "path",
+          "object_id",
+          "version",
+          "size_bytes",
+          "modified_ms",
+          "committed_ms"
+        ]
       }
     }
   }

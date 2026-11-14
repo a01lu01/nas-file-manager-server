@@ -28,6 +28,13 @@ type Config struct {
 	NAS               *NAS               `json:"nas,omitempty"`
 	PublicURL         string             `json:"public_url,omitempty"`
 	UploadDelegations []UploadDelegation `json:"upload_delegations,omitempty"`
+	UploadEvents      *UploadEvents      `json:"upload_events,omitempty"`
+}
+
+type UploadEvents struct {
+	RootIDs       []string `json:"root_ids"`
+	MaxRecords    int      `json:"max_records"`
+	RetentionDays int      `json:"retention_days"`
 }
 
 type UploadDelegation struct {
@@ -88,6 +95,11 @@ func (c Config) Snapshot() Config {
 	}
 	copy.Principals = slices.Clone(c.Principals)
 	copy.UploadDelegations = slices.Clone(c.UploadDelegations)
+	if c.UploadEvents != nil {
+		events := *c.UploadEvents
+		events.RootIDs = slices.Clone(events.RootIDs)
+		copy.UploadEvents = &events
+	}
 	for i := range copy.Principals {
 		copy.Principals[i].Grants = slices.Clone(c.Principals[i].Grants)
 		for j := range copy.Principals[i].Grants {
@@ -146,6 +158,14 @@ func Decode(r io.Reader) (Config, error) {
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
 		return Config{}, errors.New("config_trailing_data")
+	}
+	if c.UploadEvents != nil {
+		if c.UploadEvents.MaxRecords == 0 {
+			c.UploadEvents.MaxRecords = 10000
+		}
+		if c.UploadEvents.RetentionDays == 0 {
+			c.UploadEvents.RetentionDays = 7
+		}
 	}
 	return c, c.Validate()
 }
@@ -219,6 +239,24 @@ func (c Config) Validate() error {
 					if !permissions[permission] {
 						return errors.New("config_invalid_nas_rule")
 					}
+				}
+			}
+		}
+	}
+	if c.UploadEvents != nil {
+		policy := c.UploadEvents
+		if len(policy.RootIDs) == 0 || policy.MaxRecords < 1 || policy.MaxRecords > 100000 || policy.RetentionDays < 1 || policy.RetentionDays > 365 {
+			return errors.New("config_invalid_upload_events")
+		}
+		seen := map[string]bool{}
+		for _, id := range policy.RootIDs {
+			if !rootIDs[id] || seen[id] {
+				return errors.New("config_invalid_upload_events")
+			}
+			seen[id] = true
+			for _, root := range c.Roots {
+				if root.ID == id && root.ReadOnly {
+					return errors.New("config_invalid_upload_events")
 				}
 			}
 		}

@@ -2,6 +2,7 @@ export type Language = 'en' | 'zh-CN' | 'zh-HK';
 
 const en = {
   selectAll: 'Select all loaded items',
+  event_cursor_expired: 'Some upload events were cleared. Reload retained records and reconcile the upload tasks.',
   operation_result_uncertain: 'The result needs verification. Keep the task record and check the actual files.',
   files: 'Files', tasks: 'Tasks', locations: 'Locations', signIn: 'Sign in', signOut: 'Sign out',
   username: 'NAS account', password: 'Password', language: 'Language', loginHint: 'Sign in with your NAS account to access the folders configured by your administrator.',
@@ -43,6 +44,7 @@ const en = {
 type Key = keyof typeof en;
 const cn: Record<Key, string> = {
   selectAll:'选择已加载的全部项目',
+  event_cursor_expired:'部分上传事件记录已清理，请重新获取保留记录并核对上传任务。',
   operation_result_uncertain:'操作结果待核验，请保留任务记录并检查实际文件。',
   files:'文件', tasks:'任务', locations:'位置', signIn:'登录', signOut:'退出登录', username:'NAS 账号', password:'密码', language:'语言',
   loginHint:'使用 NAS 账号登录，访问管理员配置的目录。', loginBusy:'正在登录…', search:'筛选当前列表', refresh:'刷新', upload:'上传', newFolder:'新建文件夹',
@@ -63,6 +65,7 @@ const cn: Record<Key, string> = {
 
 const hk: Record<Key, string> = {
   selectAll:'選取已載入的所有項目',
+  event_cursor_expired:'部分上載事件記錄已清理，請重新取得保留記錄並核對上載工作。',
   operation_result_uncertain:'操作結果待核實，請保留工作記錄並檢查實際檔案。',
   files:'檔案', tasks:'工作', locations:'位置', signIn:'登入', signOut:'登出', username:'NAS 帳戶', password:'密碼', language:'語言',
   loginHint:'使用 NAS 帳戶登入，存取管理員設定的資料夾。', loginBusy:'正在登入…', search:'篩選目前清單', refresh:'重新整理', upload:'上載', newFolder:'新增資料夾',

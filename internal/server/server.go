@@ -85,7 +85,11 @@ func New(c config.Config, configPath string) (*Server, error) {
 		}
 		s.delegates[delegation.RootID] = root
 	}
-	db, err := store.Open(c.DataDirectory)
+	policy := store.UploadEventPolicy{}
+	if c.UploadEvents != nil {
+		policy = store.UploadEventPolicy{RootIDs: c.UploadEvents.RootIDs, MaxRecords: c.UploadEvents.MaxRecords, RetentionDays: c.UploadEvents.RetentionDays}
+	}
+	db, err := store.OpenWithUploadEvents(c.DataDirectory, policy)
 	if err != nil {
 		s.Close()
 		return nil, errors.New("database_unavailable")
@@ -118,6 +122,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
 	s.mux.HandleFunc("POST /api/v1/uploads", s.registerUpload)
 	s.mux.HandleFunc("GET /api/v1/uploads", s.listUploads)
+	s.mux.HandleFunc("GET /api/v1/upload-events", s.listUploadEvents)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
@@ -244,6 +249,8 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusUnprocessableEntity
 	case "precondition_failed":
 		status = http.StatusPreconditionFailed
+	case "event_cursor_expired":
+		status = http.StatusGone
 	case "too_large":
 		status = http.StatusRequestEntityTooLarge
 	case "queue_full":
@@ -410,6 +417,9 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 			}
 			if permitted(auth.principal, grant.RootID, "read") {
 				capabilities = append(capabilities, "files.stat", "files.range")
+				if s.store.UploadEventsEnabled(grant.RootID) {
+					capabilities = append(capabilities, "events.uploads")
+				}
 			}
 			if root.ReadOnly {
 				continue

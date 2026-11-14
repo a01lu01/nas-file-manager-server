@@ -57,6 +57,7 @@ func TestUpgradeFromFoundationDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	instance := s.InstanceID
+	removeUploadEventSchema(t, s)
 	_, err = s.db.Exec(`DROP INDEX uploads_idempotency;
 	ALTER TABLE uploads DROP COLUMN idempotency_key;
 	ALTER TABLE uploads DROP COLUMN fingerprint;

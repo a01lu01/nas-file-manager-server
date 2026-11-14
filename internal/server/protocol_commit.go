@@ -289,13 +289,16 @@ func (s *Server) finishProtocolPublication(u *store.ProtocolUpload, local *files
 	if err = control.RestoreACL(u.TemplateACL, protected); err != nil {
 		return err
 	}
-	if _, err = protocolData(local, u.FinalPath, *u); err != nil {
+	final, err := protocolData(local, u.FinalPath, *u)
+	if err != nil {
 		return err
 	}
 	if err = local.SyncDirectory(path.Dir(u.FinalPath)); err != nil {
 		return err
 	}
 	u.State = "completed"
+	u.FinalVersion = final.Version
+	u.FinalModifiedMS = final.ModifiedMS
 	u.ACLRestored = true
 	u.ErrorCode = ""
 	if err = s.persistProtocol(u); err != nil {

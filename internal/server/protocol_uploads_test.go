@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 	"github.com/cloudsoda/sddl"
@@ -60,9 +61,9 @@ func (h *protocolSecurityHandle) RestoreACL(_ []byte, protected bool) error {
 	return nil
 }
 
-func protocolFixture(t *testing.T) (*fixture, *files.Root, *files.Root, *protocolSecurityFS, store.ProtocolUpload) {
+func protocolFixture(t *testing.T, events ...config.UploadEvents) (*fixture, *files.Root, *files.Root, *protocolSecurityFS, store.ProtocolUpload) {
 	t.Helper()
-	f := newFixture(t)
+	f := newFixture(t, events...)
 	local := f.app.roots["test"]
 	descriptor, err := sddl.FromString("O:S-1-5-21-1-2-3-1470D:(A;;FR;;;S-1-5-21-1-2-3-1470)")
 	if err != nil {

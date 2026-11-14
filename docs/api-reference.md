@@ -84,3 +84,7 @@ API 版本为 `v1`，服务开发版本为 `0.1.0-dev`。机器定义随 `intern
 ## 原生客户端与原协议上传
 
 服务新增实例信息、原生客户端会话签发／撤销及 SMB／WebDAV 上传登记、查询、完成与取消接口。配置、信任前提、权限及提交顺序见[接入说明](native-client-and-upload-delegation.md)，完整字段见随包 OpenAPI。原生请求同时提供 Bearer 令牌及绑定的 `X-NFM-Client`。
+
+## 已确认上传事件
+
+配置根开启后，可使用 `GET /api/v1/upload-events` 按当前主体、根和游标读取已确认的文件发布记录。记录时机、保留、游标及兼容行为见[上传完成事件](upload-events.md)。

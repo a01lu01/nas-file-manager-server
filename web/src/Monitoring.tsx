@@ -26,7 +26,8 @@ interface CandidatePage { candidates: Candidate[]; next_before: string; more: bo
 
 export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate; language: Language }) {
   const available = roots.filter(root => root.monitoring && root.permissions.includes('read'));
-  const [root, setRoot] = useState(() => available[0]?.id ?? '');
+  const [selectedRoot, setRoot] = useState('');
+  const root = available.find(item => item.id === selectedRoot)?.id ?? available[0]?.id ?? '';
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<MonitorStatus>();
   const [page, setPage] = useState<CandidatePage>({ candidates: [], next_before: '', more: false });

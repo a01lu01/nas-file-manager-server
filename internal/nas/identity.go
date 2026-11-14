@@ -43,7 +43,7 @@ func ReadIdentity(directory, input string) (Identity, error) {
 		if len(parts) != 7 || !strings.EqualFold(parts[0], input) {
 			continue
 		}
-		uid, err := strconv.Atoi(parts[2])
+		uid, err := strconv.ParseUint(parts[2], 10, 32)
 		if err != nil || uid < 1024 || strings.EqualFold(parts[0], "guest") || found.Name != "" {
 			return Identity{}, ErrUnauthorized
 		}
@@ -111,7 +111,7 @@ func Principal(identity Identity, rules []config.NASRule) config.Principal {
 	principal := config.Principal{ID: "nas-" + identity.UID + "-" + hex.EncodeToString(nameHash[:8]), Kind: "application", Enabled: true}
 	for _, root := range order {
 		grant := config.Grant{RootID: root}
-		for _, permission := range []string{"list", "read", "upload", "copy", "delete", "jobs"} {
+		for _, permission := range []string{"list", "read", "upload", "copy", "delete", "jobs", "upload_finalize", "upload_cleanup"} {
 			if permissions[root][permission] {
 				grant.Permissions = append(grant.Permissions, permission)
 			}

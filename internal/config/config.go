@@ -17,16 +17,22 @@ import (
 )
 
 type Config struct {
-	ListenAddress    string      `json:"listen_address"`
-	DataDirectory    string      `json:"data_directory"`
-	ConcurrentJobs   int         `json:"concurrent_jobs"`
-	MaxQueuedJobs    int         `json:"max_queued_jobs"`
-	MaxUploadBytes   int64       `json:"max_upload_bytes"`
-	MaxActiveUploads int         `json:"max_active_uploads"`
-	Roots            []Root      `json:"roots"`
-	Principals       []Principal `json:"principals"`
-	NAS              *NAS        `json:"nas,omitempty"`
-	PublicURL        string      `json:"public_url,omitempty"`
+	ListenAddress     string             `json:"listen_address"`
+	DataDirectory     string             `json:"data_directory"`
+	ConcurrentJobs    int                `json:"concurrent_jobs"`
+	MaxQueuedJobs     int                `json:"max_queued_jobs"`
+	MaxUploadBytes    int64              `json:"max_upload_bytes"`
+	MaxActiveUploads  int                `json:"max_active_uploads"`
+	Roots             []Root             `json:"roots"`
+	Principals        []Principal        `json:"principals"`
+	NAS               *NAS               `json:"nas,omitempty"`
+	PublicURL         string             `json:"public_url,omitempty"`
+	UploadDelegations []UploadDelegation `json:"upload_delegations,omitempty"`
+}
+
+type UploadDelegation struct {
+	RootID string `json:"root_id"`
+	Path   string `json:"path"`
 }
 
 type NAS struct {
@@ -81,6 +87,7 @@ func (c Config) Snapshot() Config {
 		}
 	}
 	copy.Principals = slices.Clone(c.Principals)
+	copy.UploadDelegations = slices.Clone(c.UploadDelegations)
 	for i := range copy.Principals {
 		copy.Principals[i].Grants = slices.Clone(c.Principals[i].Grants)
 		for j := range copy.Principals[i].Grants {
@@ -110,6 +117,7 @@ var validID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 var permissions = map[string]bool{
 	"list": true, "read": true, "upload": true, "delete": true,
 	"copy": true, "jobs": true,
+	"upload_finalize": true, "upload_cleanup": true,
 }
 
 func ValidID(id string) bool { return validID.MatchString(id) }
@@ -216,6 +224,31 @@ func (c Config) Validate() error {
 		}
 	}
 	principalIDs := map[string]bool{}
+	delegatedRoots := map[string]bool{}
+	delegatedPaths := []string{}
+	for _, delegation := range c.UploadDelegations {
+		location := filepath.Clean(delegation.Path)
+		if !nasRoots[delegation.RootID] || delegatedRoots[delegation.RootID] || !filepath.IsAbs(location) || location == "/" || within(location, c.DataDirectory) || within(c.DataDirectory, location) {
+			return errors.New("config_invalid_upload_delegation")
+		}
+		for _, root := range c.Roots {
+			if root.ID == delegation.RootID && root.ReadOnly {
+				return errors.New("config_invalid_upload_delegation")
+			}
+		}
+		for _, previous := range delegatedPaths {
+			if within(previous, location) || within(location, previous) {
+				return errors.New("config_overlapping_upload_delegations")
+			}
+		}
+		for previous := range paths {
+			if within(previous, location) || within(location, previous) {
+				return errors.New("config_overlapping_upload_delegations")
+			}
+		}
+		delegatedRoots[delegation.RootID] = true
+		delegatedPaths = append(delegatedPaths, location)
+	}
 	for _, principal := range c.Principals {
 		key, err := hex.DecodeString(principal.KeySHA256)
 		if !ValidID(principal.ID) || c.NAS != nil && strings.HasPrefix(principal.ID, "nas-") || principalIDs[principal.ID] || err != nil || len(key) != 32 ||

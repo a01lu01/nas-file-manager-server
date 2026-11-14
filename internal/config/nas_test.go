@@ -46,3 +46,30 @@ func TestNASConfigurationScopeAndSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadDelegationRequiresAnIndependentNASRootMapping(t *testing.T) {
+	c := nasConfig(t)
+	c.UploadDelegations = []UploadDelegation{{RootID: "test", Path: filepath.Join(t.TempDir(), "files")}}
+	c.NAS.Rules[0].Grants[0].Permissions = append(c.NAS.Rules[0].Grants[0].Permissions, "upload_finalize", "upload_cleanup")
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	copy := c.Snapshot()
+	copy.UploadDelegations[0].Path = "changed"
+	if c.UploadDelegations[0].Path == "changed" {
+		t.Fatal("shared delegation snapshot")
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.UploadDelegations[0].RootID = "unknown" },
+		func(c *Config) { c.UploadDelegations[0].Path = c.DataDirectory },
+		func(c *Config) { c.UploadDelegations[0].Path = "/" },
+		func(c *Config) { c.Roots[0].ReadOnly = true },
+		func(c *Config) { c.UploadDelegations = append(c.UploadDelegations, c.UploadDelegations[0]) },
+	} {
+		value := c.Snapshot()
+		change(&value)
+		if value.Validate() == nil {
+			t.Fatal("accepted unsafe delegation")
+		}
+	}
+}

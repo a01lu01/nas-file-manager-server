@@ -107,7 +107,7 @@ func (s *Store) initialize() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
 		return err
 	}
-	if schema > 2 {
+	if schema > 3 {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -152,6 +152,25 @@ func (s *Store) initialize() error {
 	}
 	if _, err = s.db.Exec("INSERT OR IGNORE INTO metadata VALUES('instance_id',?)", ID()); err != nil {
 		return err
+	}
+	if schema < 3 {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS protocol_uploads(
+		 id TEXT PRIMARY KEY,owner TEXT NOT NULL,idempotency_key TEXT NOT NULL,fingerprint TEXT NOT NULL,
+		 root_id TEXT NOT NULL,path TEXT NOT NULL,state TEXT NOT NULL,record_json TEXT NOT NULL,
+		 created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,UNIQUE(owner,idempotency_key));
+		 CREATE INDEX IF NOT EXISTS protocol_uploads_owner ON protocol_uploads(owner,created_ms DESC);
+		 PRAGMA user_version=3;`)
+		if err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
 	}
 	if err = s.db.QueryRow("SELECT value FROM metadata WHERE key='instance_id'").Scan(&s.InstanceID); err != nil {
 		return err

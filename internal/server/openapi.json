@@ -3,7 +3,7 @@
   "info": {
     "title": "NFM Server development API",
     "version": "0.1.0-dev",
-    "description": "Development file API with explicit service-delegated local roots and configured Synology local-user sessions over signed SMB. Browser sessions use a scoped HttpOnly cookie and X-NFM-Request: 1 on mutations. External SMB/WebDAV upload delegation and media-node coordination remain pending."
+    "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Trusted App discovery and media-node coordination remain separate implementation steps."
   },
   "servers": [
     {
@@ -17,6 +17,10 @@
     },
     {
       "BrowserSession": []
+    },
+    {
+      "ClientSession": [],
+      "ClientID": []
     }
   ],
   "paths": {
@@ -1280,6 +1284,467 @@
           }
         }
       }
+    },
+    "/api/v1/service": {
+      "get": {
+        "summary": "Minimal instance identity before authentication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "api_version": {
+                      "type": "integer"
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "client_sessions": {
+                      "type": "boolean"
+                    },
+                    "trust_required": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "instance_id",
+                    "trust_required"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/client-sessions": {
+      "post": {
+        "summary": "Issue a NAS-authenticated native client session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": "string",
+                      "writeOnly": true
+                    },
+                    "token_type": {
+                      "type": "string"
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "client_id": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "expires_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "instance_id",
+                    "client_id",
+                    "expires_ms"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "Requires a verified NAS deployment binding before sending credentials. Instance ID equality alone does not establish that binding. Password remains in server process memory until expiry. No browser cookie is issued.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "instance_id": {
+                    "type": "string"
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 64
+                  },
+                  "username": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "instance_id",
+                  "client_id",
+                  "username",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client-sessions/revoke": {
+      "post": {
+        "summary": "Revoke only the current native client session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "revoked"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
+      }
+    },
+    "/api/v1/protocol-uploads": {
+      "get": {
+        "summary": "List the current NAS user protocol upload tasks",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uploads": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProtocolUpload"
+                      }
+                    }
+                  },
+                  "required": [
+                    "uploads"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Register an owned isolated SMB or WebDAV upload namespace",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "Requires upload and upload_finalize grants plus upload_delegations mapping. Only state=registered returns temporary_path. The host writes that exact path using its existing NAS protocol, closes its writer, then calls complete. Replays return the original task with HTTP 200.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "enum": [
+                      "smb",
+                      "webdav"
+                    ]
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "path",
+                  "size_bytes",
+                  "protocol"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/protocol-uploads/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read owned upload state without adopting arbitrary files",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
+      }
+    },
+    "/api/v1/protocol-uploads/{id}/complete": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Verify identity, length and destination ACL, then publish with exclusive naming",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "description": "Requires upload_finalize. A lost response can be retried using this same task ID. Completed output is verified before an outstanding ACL finalization. Content integrity level is length, identity and fsync, without a full-file hash. Client must close the SMB/WebDAV writer first."
+      }
+    },
+    "/api/v1/protocol-uploads/{id}/cancel": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Clean only this owned temporary namespace",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "description": "Requires upload_cleanup. Published files are preserved. Foreign objects, hard links, symlinks and unknown children produce a verification/cleanup result instead of recursive deletion."
+      }
     }
   },
   "components": {
@@ -1293,6 +1758,17 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "nfm_session"
+      },
+      "ClientSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "nfm-session.<opaque token>, issued only after the host has verified its NAS deployment binding."
+      },
+      "ClientID": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-NFM-Client",
+        "description": "Must equal the client_id bound to this native session."
       }
     },
     "schemas": {
@@ -1481,6 +1957,70 @@
           "received_bytes",
           "state",
           "integrity",
+          "created_ms",
+          "updated_ms"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolUpload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "temporary_path": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "final_path": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "cleanup_error_code": {
+            "type": "string"
+          },
+          "expected_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "root_id",
+          "protocol",
+          "path",
+          "expected_size",
+          "received_bytes",
+          "state",
           "created_ms",
           "updated_ms"
         ],

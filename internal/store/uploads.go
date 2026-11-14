@@ -54,7 +54,9 @@ func (s *Store) RegisterUpload(ctx context.Context, u Upload, key, fingerprint s
 		return Upload{}, false, err
 	}
 	var count int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM uploads WHERE state NOT IN ('completed','cancelled','failed')").Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT
+	 (SELECT count(*) FROM uploads WHERE state NOT IN ('completed','cancelled','failed'))+
+	 (SELECT count(*) FROM protocol_uploads WHERE state NOT IN ('completed','cancelled','failed'))`).Scan(&count); err != nil {
 		return Upload{}, false, err
 	}
 	if count >= limit {
@@ -99,6 +101,7 @@ func (s *Store) SaveUpload(ctx context.Context, u Upload) error {
 
 func (s *Store) HasActiveUpload(ctx context.Context, root, source string) (bool, error) {
 	var active bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM uploads WHERE root_id=? AND state NOT IN ('completed','cancelled','failed') AND (path=? OR instr(path,?)=1))`, root, source, source+"/").Scan(&active)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM uploads WHERE root_id=? AND state NOT IN ('completed','cancelled','failed') AND (path=? OR instr(path,?)=1))
+	 OR EXISTS(SELECT 1 FROM protocol_uploads WHERE root_id=? AND state NOT IN ('completed','cancelled','failed') AND (path=? OR instr(path,?)=1))`, root, source, source+"/", root, source, source+"/").Scan(&active)
 	return active, err
 }

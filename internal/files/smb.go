@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -49,6 +50,237 @@ func (i smbInfo) ObjectIdentity() string { return i.object }
 type smbFile struct {
 	file *smb.File
 	root *smbFS
+}
+
+type smbSecurityControl struct {
+	file *smb.File
+	root *smbFS
+}
+
+func (d *smbFS) SecuritySnapshot(name string) (value []byte, err error) {
+	err = d.run(func() error {
+		file, err := d.transport.Share.OpenMetadata(d.remotePath(name), false)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		if _, err = d.verify(file); err != nil {
+			return err
+		}
+		value, err = file.SecurityInfoRaw(smb.OwnerSecurityInformation | smb.GroupSecurityInformation | smb.DACLSecurityInformation)
+		if err != nil {
+			return err
+		}
+		if len(value) > 64<<10 {
+			return ErrUnsupported
+		}
+		if _, err = sddl.FromBinary(value); err != nil {
+			return ErrUnsupported
+		}
+		return nil
+	})
+	return
+}
+
+func (d *smbFS) ProtectUploadNamespace(name, owner, service string) error {
+	return d.run(func() error {
+		file, err := d.transport.Share.OpenControl(d.remotePath(name), false)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		info, err := d.verify(file)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return ErrUnsupported
+		}
+		before, err := file.SecurityInfoRaw(smb.OwnerSecurityInformation | smb.DACLSecurityInformation)
+		if err != nil {
+			return err
+		}
+		actual, err := descriptorOwner(before)
+		if err != nil || actual != owner {
+			return ErrChanged
+		}
+		text := "D:P(A;OICI;FA;;;" + owner + ")"
+		if service != owner {
+			text += "(A;OICI;FA;;;" + service + ")"
+		}
+		descriptor, err := sddl.FromString(text)
+		if err != nil {
+			return err
+		}
+		if err = file.SetSecurityInfo(smb.DACLSecurityInformation|smb.SecurityInformationRequestFlags(0x80000000), descriptor); err != nil {
+			return err
+		}
+		after, err := file.SecurityInfoRaw(smb.OwnerSecurityInformation | smb.DACLSecurityInformation)
+		if err != nil {
+			return err
+		}
+		return validateUploadDescriptor(after, owner, service)
+	})
+}
+
+func validateUploadDescriptor(value []byte, owner, service string) error {
+	actual, err := descriptorOwner(value)
+	if err != nil || actual != owner || binary.LittleEndian.Uint16(value[2:4])&0x9004 != 0x9004 {
+		return ErrPrivatePermissions
+	}
+	offset := int(binary.LittleEndian.Uint32(value[16:20]))
+	if offset < 20 || offset+8 > len(value) {
+		return ErrPrivatePermissions
+	}
+	end := offset + int(binary.LittleEndian.Uint16(value[offset+2:offset+4]))
+	count := int(binary.LittleEndian.Uint16(value[offset+4 : offset+6]))
+	if end < offset+8 || end > len(value) || count < 1 || count > 16 {
+		return ErrPrivatePermissions
+	}
+	allowed := map[string]bool{owner: false, service: false}
+	position := offset + 8
+	for range count {
+		if position+8 > end {
+			return ErrPrivatePermissions
+		}
+		size := int(binary.LittleEndian.Uint16(value[position+2 : position+4]))
+		if size < 16 || position+size > end || value[position] != 0 {
+			return ErrPrivatePermissions
+		}
+		sid, _, err := descriptorSID(value[:position+size], position+8)
+		if err != nil {
+			return err
+		}
+		if _, ok := allowed[sid]; !ok && sid != "S-1-5-18" {
+			return ErrPrivatePermissions
+		}
+		if binary.LittleEndian.Uint32(value[position+4:position+8])&0x1f01ff == 0x1f01ff && value[position+1]&3 == 3 {
+			allowed[sid] = true
+		}
+		position += size
+	}
+	if !allowed[owner] || !allowed[service] {
+		return ErrPrivatePermissions
+	}
+	return nil
+}
+
+func (d *smbFS) OpenSecurityControl(name string) (SecurityControl, error) {
+	var opened *smb.File
+	err := d.run(func() error {
+		file, err := d.transport.Share.OpenControl(d.remotePath(name), true)
+		if err != nil {
+			return err
+		}
+		info, err := d.verify(file)
+		if err != nil || !info.Mode().IsRegular() {
+			file.Close()
+			if err != nil {
+				return err
+			}
+			return ErrUnsupported
+		}
+		opened = file
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &smbSecurityControl{opened, d}, nil
+}
+
+func (c *smbSecurityControl) Info() (info Info, err error) {
+	err = c.root.run(func() error {
+		raw, err := c.root.verify(c.file)
+		if err == nil {
+			info = Describe(raw)
+		}
+		return err
+	})
+	return
+}
+
+func (c *smbSecurityControl) RestoreACL(raw []byte, protected bool) error {
+	return c.root.run(func() error {
+		if _, err := c.root.verify(c.file); err != nil {
+			return err
+		}
+		descriptor, err := sddl.FromBinary(raw)
+		if err != nil {
+			return ErrUnsupported
+		}
+		flag := smb.SecurityInformationRequestFlags(0x20000000)
+		if protected {
+			flag = smb.SecurityInformationRequestFlags(0x80000000)
+		}
+		if err = mutationOutcome(c.file.SetSecurityInfo(smb.DACLSecurityInformation|flag, descriptor)); err != nil {
+			return err
+		}
+		after, err := c.file.SecurityInfoRaw(smb.OwnerSecurityInformation | smb.DACLSecurityInformation)
+		if err != nil {
+			return err
+		}
+		return verifyRestoredACL(raw, after, protected)
+	})
+}
+
+func (c *smbSecurityControl) Close() error { return c.root.run(c.file.Close) }
+
+// The server may mark inherited ACEs differently after a move. Access masks,
+// principals, ordering and every other flag must still match the template.
+func descriptorACL(value []byte) ([]byte, error) {
+	if len(value) < 20 || binary.LittleEndian.Uint16(value[2:4])&0x8004 != 0x8004 {
+		return nil, ErrPrivatePermissions
+	}
+	offset := int(binary.LittleEndian.Uint32(value[16:20]))
+	if offset < 20 || offset+8 > len(value) {
+		return nil, ErrPrivatePermissions
+	}
+	size := int(binary.LittleEndian.Uint16(value[offset+2 : offset+4]))
+	if size < 8 || offset+size > len(value) {
+		return nil, ErrPrivatePermissions
+	}
+	count := int(binary.LittleEndian.Uint16(value[offset+4 : offset+6]))
+	result := append([]byte(nil), value[offset:offset+size]...)
+	position := 8
+	for range count {
+		if position+4 > len(result) {
+			return nil, ErrPrivatePermissions
+		}
+		length := int(binary.LittleEndian.Uint16(result[position+2 : position+4]))
+		if length < 4 || position+length > len(result) {
+			return nil, ErrPrivatePermissions
+		}
+		result[position+1] &^= 0x10
+		position += length
+	}
+	return result[:position], nil
+}
+
+func verifyRestoredACL(expected, actual []byte, protected bool) error {
+	owner, err := descriptorOwner(expected)
+	if err != nil {
+		return err
+	}
+	after, err := descriptorOwner(actual)
+	if err != nil || owner != after {
+		return ErrPrivatePermissions
+	}
+	if (binary.LittleEndian.Uint16(actual[2:4])&0x1000 != 0) != protected {
+		return ErrPrivatePermissions
+	}
+	want, err := descriptorACL(expected)
+	if err != nil {
+		return err
+	}
+	got, err := descriptorACL(actual)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(want, got) {
+		return ErrPrivatePermissions
+	}
+	return nil
 }
 
 func OpenSMB(c config.Root, transport SMBTransport) (*Root, error) {

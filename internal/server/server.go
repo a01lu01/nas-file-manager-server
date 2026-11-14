@@ -36,12 +36,15 @@ type requestAuth struct {
 	hash      [32]byte
 	token     string
 	name      string
+	uid       uint32
+	clientID  string
 }
 
 type Server struct {
 	config      config.Config
 	configPath  string
 	roots       map[string]*files.Root
+	delegates   map[string]*files.Root
 	store       *store.Store
 	nas         *nas.Manager
 	auth        atomic.Pointer[credentials]
@@ -62,7 +65,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, err
 	}
 	c = c.Snapshot()
-	s := &Server{config: c, configPath: configPath, roots: map[string]*files.Root{}, mux: http.NewServeMux()}
+	s := &Server{config: c, configPath: configPath, roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux()}
 	for _, root := range c.Roots {
 		if root.Backend == "nas_smb" {
 			continue
@@ -73,6 +76,14 @@ func New(c config.Config, configPath string) (*Server, error) {
 			return nil, errors.New("root_unavailable")
 		}
 		s.roots[root.ID] = r
+	}
+	for _, delegation := range c.UploadDelegations {
+		root, err := files.Open(config.Root{ID: delegation.RootID, Backend: "delegated_local", Path: delegation.Path})
+		if err != nil {
+			s.Close()
+			return nil, errors.New("upload_delegation_unavailable")
+		}
+		s.delegates[delegation.RootID] = root
 	}
 	db, err := store.Open(c.DataDirectory)
 	if err != nil {
@@ -87,6 +98,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/session", s.login)
 	s.mux.HandleFunc("GET /api/v1/session", s.session)
 	s.mux.HandleFunc("POST /api/v1/session/logout", s.logout)
+	s.mux.HandleFunc("GET /api/v1/service", s.serviceInfo)
+	s.mux.HandleFunc("POST /api/v1/client-sessions", s.createClientSession)
+	s.mux.HandleFunc("POST /api/v1/client-sessions/revoke", s.revokeClientSession)
 	s.mux.HandleFunc("POST /api/v1/directories", s.createDirectory)
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)
@@ -108,6 +122,11 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/cancel", s.cancelUpload)
+	s.mux.HandleFunc("POST /api/v1/protocol-uploads", s.registerProtocolUpload)
+	s.mux.HandleFunc("GET /api/v1/protocol-uploads", s.listProtocolUploads)
+	s.mux.HandleFunc("GET /api/v1/protocol-uploads/{id}", s.getProtocolUpload)
+	s.mux.HandleFunc("POST /api/v1/protocol-uploads/{id}/complete", s.completeProtocolUpload)
+	s.mux.HandleFunc("POST /api/v1/protocol-uploads/{id}/cancel", s.cancelProtocolUpload)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
 	s.mux.Handle("/", webui.Handler())
 	s.handler = s.mux
@@ -143,6 +162,9 @@ func (s *Server) Close() error {
 		s.nas.Close()
 	}
 	for _, root := range s.roots {
+		root.Close()
+	}
+	for _, root := range s.delegates {
 		root.Close()
 	}
 	if s.store != nil {
@@ -257,12 +279,12 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 		cookie, err := r.Cookie(sessionCookie)
 		if err == nil {
 			session, ok := s.nas.Lookup(cookie.Value)
-			if ok {
+			if ok && session.ClientID == "" {
 				if !s.sameOrigin(r) || r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-NFM-Request") != "1" {
 					fail(w, r, "permission_denied")
 					return requestAuth{}, false
 				}
-				return requestAuth{principal: session.Principal, token: cookie.Value, name: session.Name}, true
+				return requestAuth{principal: session.Principal, token: cookie.Value, name: session.Name, uid: session.UID}, true
 			}
 		}
 	}
@@ -271,6 +293,17 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 		return requestAuth{}, false
 	}
 	token := strings.TrimPrefix(value, "Bearer ")
+	if strings.HasPrefix(token, "nfm-session.") {
+		if s.nas != nil {
+			value := strings.TrimPrefix(token, "nfm-session.")
+			session, ok := s.nas.Lookup(value)
+			if ok && session.ClientID != "" && session.ClientID == r.Header.Get("X-NFM-Client") {
+				return requestAuth{principal: session.Principal, token: value, name: session.Name, uid: session.UID, clientID: session.ClientID}, true
+			}
+		}
+		fail(w, r, "unauthorized")
+		return requestAuth{}, false
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] != "nfm" || !config.ValidID(parts[1]) || len(parts[2]) < 32 {
 		fail(w, r, "unauthorized")
@@ -293,7 +326,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 func (s *Server) active(auth requestAuth, rootID, permission string) bool {
 	if auth.token != "" {
 		session, ok := s.nas.Lookup(auth.token)
-		return ok && permitted(session.Principal, rootID, permission)
+		return ok && session.ClientID == auth.clientID && permitted(session.Principal, rootID, permission)
 	}
 	principal, ok := s.auth.Load().principals[auth.principal.ID]
 	if !ok || !principal.Enabled || principal.Kind == "worker" || !permitted(principal, rootID, permission) {
@@ -383,6 +416,14 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 			}
 			if permitted(auth.principal, grant.RootID, "upload") {
 				capabilities = append(capabilities, "uploads.http")
+				if auth.token != "" && s.delegates[grant.RootID] != nil {
+					if permitted(auth.principal, grant.RootID, "upload_finalize") {
+						capabilities = append(capabilities, "uploads.smb_finalize", "uploads.webdav_finalize")
+					}
+					if permitted(auth.principal, grant.RootID, "upload_cleanup") {
+						capabilities = append(capabilities, "uploads.protocol_cleanup")
+					}
+				}
 			}
 			if permitted(auth.principal, grant.RootID, "jobs") {
 				if permitted(auth.principal, grant.RootID, "delete") {

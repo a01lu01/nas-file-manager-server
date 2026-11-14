@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,8 @@ import (
 type Session struct {
 	Principal config.Principal
 	Name      string
+	UID       uint32
+	ClientID  string
 	Expires   time.Time
 	actor     *actor
 }
@@ -65,6 +68,13 @@ func New(c config.NAS) *Manager {
 func tokenHash(token string) [32]byte { return sha256.Sum256([]byte(token)) }
 
 func (m *Manager) Login(ctx context.Context, name, password string) (string, Session, error) {
+	return m.LoginClient(ctx, name, password, "")
+}
+
+func (m *Manager) LoginClient(ctx context.Context, name, password, clientID string) (string, Session, error) {
+	if clientID != "" && (len(clientID) < 8 || !config.ValidID(clientID)) {
+		return "", Session{}, ErrUnauthorized
+	}
 	if password == "" || len(password) > 1024 {
 		return "", Session{}, ErrUnauthorized
 	}
@@ -120,7 +130,8 @@ func (m *Manager) Login(ctx context.Context, name, password string) (string, Ses
 		conn.Close()
 		<-m.slots
 	}
-	session := Session{Principal: principal, Name: identity.Name, Expires: expires, actor: a}
+	uid, _ := strconv.ParseUint(identity.UID, 10, 32)
+	session := Session{Principal: principal, Name: identity.Name, UID: uint32(uid), ClientID: clientID, Expires: expires, actor: a}
 	m.sessions[tokenHash(token)] = session
 	m.notifyLocked()
 	return token, session, nil

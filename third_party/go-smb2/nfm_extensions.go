@@ -71,6 +71,25 @@ func (fs *Share) OpenMetadata(name string, deleteAccess bool) (*File, error) {
 	return fs.createFile(name, request, false)
 }
 
+// OpenControl obtains the permissions granted on an existing task object.
+// It never creates an object or changes attributes on an access failure.
+func (fs *Share) OpenControl(name string, excludeWriters bool) (*File, error) {
+	name = normPath(name)
+	if err := validatePath("control", name, false); err != nil {
+		return nil, err
+	}
+	shareAccess := uint32(smb2.FILE_SHARE_READ | smb2.FILE_SHARE_WRITE | smb2.FILE_SHARE_DELETE)
+	if excludeWriters {
+		shareAccess &^= smb2.FILE_SHARE_WRITE
+	}
+	return fs.createFile(name, &smb2.CreateRequest{
+		ImpersonationLevel: smb2.Impersonation, DesiredAccess: smb2.MAXIMUM_ALLOWED,
+		FileAttributes:    smb2.FILE_ATTRIBUTE_NORMAL,
+		ShareAccess:       shareAccess,
+		CreateDisposition: smb2.FILE_OPEN, CreateOptions: smb2.FILE_OPEN_REPARSE_POINT, Mapping: fs.mapping,
+	}, false)
+}
+
 // MkdirHandle returns the actual newly-created directory handle so that its
 // owner and DACL can be established before any task data is written.
 func (fs *Share) MkdirHandle(name string) (*File, error) {

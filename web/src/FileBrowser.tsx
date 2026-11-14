@@ -121,8 +121,7 @@ export function FileBrowser({ roots, t, language }: { roots: Root[]; t: Translat
   if (!root) return <Empty>{t('noRoots')}</Empty>;
   const allVisibleSelected = visible.length > 0 && visible.every(item => selected.includes(item.name));
   return <section className="file-page">
-    <div className="page-heading"><h1>{t('files')}</h1><select className="root-select" aria-label={t('locations')} value={rootID} disabled={busy} onChange={event => chooseRoot(event.target.value)}>{roots.map(root => <option key={root.id} value={root.id}>{root.label || root.id}</option>)}</select></div>
-    <div className="location-row"><button className="icon-button" disabled={path === '.' || busy} aria-label={t('back')} onClick={() => navigate(parentOf(path))}><ArrowLeft size={19} /></button><Breadcrumb root={root.label || root.id} path={path} navigate={navigate} t={t} /></div>
+    <div className="location-row"><button className="icon-button" disabled={path === '.' || busy} aria-label={t('back')} onClick={() => navigate(parentOf(path))}><ArrowLeft size={19} /></button><Breadcrumb root={root.label || root.id} path={path} navigate={navigate} t={t} /><select className="root-select" aria-label={t('locations')} value={rootID} disabled={busy} onChange={event => chooseRoot(event.target.value)}>{roots.map(root => <option key={root.id} value={root.id}>{root.label || root.id}</option>)}</select></div>
     <div className="toolbar"><label className="search"><Search size={17} /><input type="search" placeholder={t('search')} value={filter} onChange={event => setFilter(event.target.value)} /></label><div className="toolbar-actions">
       <button className="primary" disabled={!can('upload') || !!upload} onClick={() => input.current?.click()}><UploadIcon size={17} />{t('upload')}</button>
       <button className="button" disabled={!can('upload')} onClick={() => openModal('folder')}><FolderPlus size={17} />{t('newFolder')}</button>

@@ -47,3 +47,41 @@ func TestSMBErrorsRemainStructured(t *testing.T) {
 		t.Fatal("invalid resolved path")
 	}
 }
+
+func TestUploadNamespaceAndFinalACLVerification(t *testing.T) {
+	owner := "S-1-5-21-1-2-3-1470"
+	service := "S-1-5-21-1-2-3-1039"
+	for _, test := range []struct {
+		text  string
+		valid bool
+	}{
+		{"O:" + owner + "D:P(A;OICI;FA;;;" + owner + ")(A;OICI;FA;;;" + service + ")", true},
+		{"O:" + owner + "D:P(A;OICI;FA;;;" + owner + ")(A;OICI;FA;;;WD)", false},
+		{"O:" + owner + "D:P(A;OICI;FR;;;" + owner + ")(A;OICI;FA;;;" + service + ")", false},
+	} {
+		descriptor, err := sddl.FromString(test.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = validateUploadDescriptor(descriptor.Binary(), owner, service); (err == nil) != test.valid {
+			t.Fatal(test.text, err)
+		}
+	}
+	template, _ := sddl.FromString("O:" + owner + "D:(D;;SD;;;" + owner + ")(A;;FR;;;" + owner + ")")
+	protected, _ := sddl.FromString("O:" + owner + "D:P(D;;SD;;;" + owner + ")(A;;FR;;;" + owner + ")")
+	if err := verifyRestoredACL(template.Binary(), protected.Binary(), true); err != nil {
+		t.Fatal(err)
+	}
+	broader, _ := sddl.FromString("O:" + owner + "D:P(A;;FA;;;" + owner + ")")
+	if verifyRestoredACL(template.Binary(), broader.Binary(), true) == nil {
+		t.Fatal("accepted broader ACL")
+	}
+	if verifyRestoredACL(template.Binary(), protected.Binary(), false) == nil {
+		t.Fatal("ignored inheritance protection")
+	}
+	for size := 0; size < 20; size++ {
+		if verifyRestoredACL(template.Binary(), make([]byte, size), true) == nil {
+			t.Fatal("accepted truncated ACL")
+		}
+	}
+}

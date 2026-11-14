@@ -38,7 +38,7 @@ export function Tasks({ t, language }: { t: Translate; language: Language }) {
     finally { setBusy(''); }
   }
   const all = [...jobs.map(value => ({ kind: 'job' as const, value })), ...uploads.map(value => ({ kind: 'upload' as const, value }))].sort((a, b) => b.value.updated_ms - a.value.updated_ms);
-  return <section className="task-page"><div className="page-heading"><h1>{t('tasks')}</h1><button className="button" onClick={() => setRevision(value => value + 1)}><RotateCw size={16} />{t('refresh')}</button></div>
+  return <section className="task-page"><div className="task-toolbar"><button className="button" onClick={() => setRevision(value => value + 1)}><RotateCw size={16} />{t('refresh')}</button></div>
     {error ? <ErrorMessage code={error} t={t} /> : null}
     {!all.length ? <Empty loading={loading}>{t(loading ? 'loading' : 'noTasks')}</Empty> : <div className="task-list">{all.map(({ kind, value }) => {
       const job = kind === 'job' ? value as Job : undefined;

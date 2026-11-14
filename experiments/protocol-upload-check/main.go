@@ -33,6 +33,7 @@ type input struct {
 	WebDAVPin    string
 	RecoveryTask string
 	CleanupTask  string
+	Events       bool
 }
 type upload struct {
 	ID        string `json:"id"`
@@ -186,22 +187,26 @@ func main() {
 		if replay.ID != u.ID {
 			panic("idempotency_created_another_task")
 		}
+		p.checkUploadEvent(protocol+"_event_before_data", u.ID, "", 0, 0)
 		p.write(protocol, u.Temporary, data)
 		var current upload
 		p.call(protocol+"_received", "GET", "protocol-uploads/"+u.ID, nil, nil, 200, &current)
 		if current.Received != int64(len(data)) {
 			panic("actual_length_mismatch")
 		}
+		p.checkUploadEvent(protocol+"_event_before_commit", u.ID, "", 0, 0)
 		p.call(protocol+"_complete", "POST", "protocol-uploads/"+u.ID+"/complete", map[string]any{}, nil, 200, &current)
 		if current.State != "completed" || current.Final == "" {
 			panic("publication_not_confirmed")
 		}
 		p.finals = append(p.finals, current.Final)
+		p.checkUploadEvent(protocol+"_completion_event", u.ID, current.Final, int64(len(data)), 1)
 		p.verify(protocol, current.Final, data)
 		p.call(protocol+"_repeat_complete", "POST", "protocol-uploads/"+u.ID+"/complete", map[string]any{}, nil, 200, &replay)
 		if replay.Final != current.Final {
 			panic("repeat_changed_destination")
 		}
+		p.checkUploadEvent(protocol+"_event_replay", u.ID, current.Final, int64(len(data)), 1)
 		if protocol == "smb" {
 			second := p.register(protocol, target, len(data), run+"duplicate")
 			p.write(protocol, second.Temporary, data)
@@ -210,6 +215,7 @@ func main() {
 				panic("target_replaced")
 			}
 			p.finals = append(p.finals, replay.Final)
+			p.checkUploadEvent("duplicate_completion_event", second.ID, replay.Final, int64(len(data)), 1)
 			p.verify("duplicate", replay.Final, data)
 		}
 		cancelled := p.register(protocol, target+"-cancel", len(data)+1, run+protocol+"cancel")
@@ -219,6 +225,7 @@ func main() {
 		if current.State != "cancelled" || current.Final != "" {
 			panic("cleanup_not_confirmed")
 		}
+		p.checkUploadEvent(protocol+"_cancelled_event", cancelled.ID, "", 0, 0)
 		if _, err = p.share.Stat(path.Join(prefix, cancelled.Temporary)); !errors.Is(err, os.ErrNotExist) {
 			panic("cancelled_payload_remains")
 		}
@@ -226,6 +233,46 @@ func main() {
 	p.call("native_revoke", "POST", "client-sessions/revoke", map[string]any{}, nil, 200, nil)
 	p.call("native_revoked", "GET", "roots", nil, nil, 401, nil)
 	report["status"] = "passed"
+}
+
+func (p *probe) checkUploadEvent(label, id, final string, size int64, expected int) {
+	if !p.input.Events {
+		return
+	}
+	var page struct {
+		Events []struct {
+			SourceID string `json:"source_id"`
+			Path     string `json:"path"`
+			Version  string `json:"version"`
+			ObjectID string `json:"object_id"`
+			Size     int64  `json:"size_bytes"`
+		} `json:"events"`
+		More bool `json:"more"`
+	}
+	p.call(label, "GET", "upload-events?root=nas-test&limit=200", nil, nil, 200, &page)
+	if page.More {
+		panic("probe_requires_a_small_event_fixture")
+	}
+	count := 0
+	for _, event := range page.Events {
+		if event.SourceID != id {
+			continue
+		}
+		count++
+		if event.Path != final || event.Size != size || event.Version == "" || len(event.ObjectID) != 64 {
+			panic("publication_event_mismatch")
+		}
+		var info struct {
+			Version string `json:"version"`
+		}
+		p.call(label+"_nas_version", "GET", "files/stat?"+url.Values{"root": []string{"nas-test"}, "path": []string{final}}.Encode(), nil, nil, 200, &info)
+		if info.Version != event.Version {
+			panic("event_version_differs_from_nas")
+		}
+	}
+	if count != expected {
+		panic("publication_event_count_mismatch")
+	}
 }
 
 func contains(values []string, value string) bool {

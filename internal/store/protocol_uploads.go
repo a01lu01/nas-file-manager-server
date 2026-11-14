@@ -137,7 +137,7 @@ func (s *Store) SaveProtocolUpload(ctx context.Context, u ProtocolUpload) error 
 		if err != nil {
 			return err
 		}
-		event := UploadEvent{SourceKind: "protocol_upload", SourceID: u.ID, Owner: u.Owner, RootID: u.RootID, RootRevision: u.RootRevision, Path: u.FinalPath, ObjectID: eventObject(u.RootRevision, u.DataIdentity), Version: u.FinalVersion, SizeBytes: u.ExpectedSize, ModifiedMS: u.FinalModifiedMS, TransportHint: u.Protocol}
+		event := UploadEvent{SourceKind: "protocol_upload", SourceID: u.ID, Owner: u.Owner, RootID: u.RootID, RootRevision: u.RootRevision, Path: u.FinalPath, ObjectID: eventObject(u.RootRevision, u.RemoteDataIdentity), Version: u.FinalVersion, SizeBytes: u.ExpectedSize, ModifiedMS: u.FinalModifiedMS, TransportHint: u.Protocol}
 		if !u.ACLRestored {
 			return errors.New("upload_acl_not_verified")
 		}

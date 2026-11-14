@@ -165,6 +165,7 @@ func TestProtocolEventRequiresVerifiedACLAndPreservesSequence(t *testing.T) {
 	u.State = "completed"
 	u.FinalPath = u.Path
 	u.DataIdentity = "data"
+	u.RemoteDataIdentity = "remote-data"
 	u.FinalVersion = "version"
 	if s.SaveProtocolUpload(ctx, u) == nil {
 		t.Fatal("emitted before ACL verification")
@@ -180,6 +181,9 @@ func TestProtocolEventRequiresVerifiedACLAndPreservesSequence(t *testing.T) {
 	page, err := s.ListUploadEvents(ctx, u.Owner, u.RootID, 0, 10)
 	if err != nil || len(page.Events) != 1 || page.Events[0].SourceKind != "protocol_upload" || page.Events[0].TransportHint != "webdav" {
 		t.Fatal(page, err)
+	}
+	if page.Events[0].ObjectID != eventObject(u.RootRevision, u.RemoteDataIdentity) {
+		t.Fatal("event identity differs from the NAS backend")
 	}
 	stored, _ := s.GetProtocolUpload(ctx, u.ID, u.Owner)
 	if stored.EventSequence != page.Events[0].Sequence {

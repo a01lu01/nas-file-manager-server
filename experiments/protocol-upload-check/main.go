@@ -27,9 +27,12 @@ const base = "https://osdzhuoyue.synology.me:5301/nfm-dev/api/v1/"
 const prefix = "nfm-server-dev-20261113/files/identity-probe"
 
 type input struct {
-	Username string
-	Password string
-	TLSPin   string
+	Username     string
+	Password     string
+	TLSPin       string
+	WebDAVPin    string
+	RecoveryTask string
+	CleanupTask  string
 }
 type upload struct {
 	ID        string `json:"id"`
@@ -41,6 +44,7 @@ type upload struct {
 type probe struct {
 	input    input
 	client   *http.Client
+	webdav   *http.Client
 	token    string
 	clientID string
 	phase    string
@@ -68,7 +72,7 @@ func main() {
 			os.Exit(1)
 		}
 	}()
-	if json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&p.input) != nil || p.input.Username != "nfm_server_test" || p.input.Password == "" || len(p.input.TLSPin) != 64 {
+	if json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&p.input) != nil || p.input.Username != "nfm_server_test" || p.input.Password == "" || len(p.input.TLSPin) != 64 || len(p.input.WebDAVPin) != 64 {
 		panic("invalid_probe_input")
 	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, VerifyConnection: func(state tls.ConnectionState) error {
@@ -83,6 +87,19 @@ func main() {
 	}}
 	p.client = &http.Client{Timeout: 35 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer p.client.CloseIdleConnections()
+	webdavTransport := p.client.Transport.(*http.Transport).Clone()
+	webdavTransport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, VerifyConnection: func(state tls.ConnectionState) error {
+		if len(state.PeerCertificates) == 0 {
+			return errors.New("missing_peer")
+		}
+		sum := sha256.Sum256(state.PeerCertificates[0].Raw)
+		if hex.EncodeToString(sum[:]) != p.input.WebDAVPin {
+			return errors.New("nas_webdav_tls_pin_mismatch")
+		}
+		return nil
+	}}
+	p.webdav = &http.Client{Timeout: 35 * time.Second, Transport: webdavTransport, CheckRedirect: p.client.CheckRedirect}
+	defer p.webdav.CloseIdleConnections()
 	var nonce [8]byte
 	rand.Read(nonce[:])
 	run := hex.EncodeToString(nonce[:])
@@ -138,6 +155,28 @@ func main() {
 	}
 	defer p.share.Umount()
 	conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	if p.input.CleanupTask != "" {
+		if p.input.CleanupTask != "13a2ddede4203e5e83eba6725bb5e147" {
+			panic("unexpected_cleanup_fixture")
+		}
+		var cancelled upload
+		p.call("empty_upload_cleanup", "POST", "protocol-uploads/"+p.input.CleanupTask+"/cancel", map[string]any{}, nil, 200, &cancelled)
+		if cancelled.State != "cancelled" {
+			panic("empty_cleanup_not_confirmed")
+		}
+	}
+	if p.input.RecoveryTask != "" {
+		if p.input.RecoveryTask != "00b7960939bbfb26565ba9423833bb38" {
+			panic("unexpected_recovery_fixture")
+		}
+		var recovered upload
+		p.call("durable_upload_recovery", "POST", "protocol-uploads/"+p.input.RecoveryTask+"/complete", map[string]any{}, nil, 200, &recovered)
+		if recovered.State != "completed" || !strings.HasPrefix(recovered.Final, "upload-only/r1-protocol-") {
+			panic("recovery_not_confirmed")
+		}
+		p.finals = append(p.finals, recovered.Final)
+		p.verify("recovered", recovered.Final, bytes.Repeat([]byte("NFM protocol upload verified.\n"), 200))
+	}
 	for _, protocol := range []string{"smb", "webdav"} {
 		data := bytes.Repeat([]byte("NFM protocol upload verified.\n"), 200)
 		target := "upload-only/r1-protocol-" + run + "-" + protocol + ".bin"
@@ -234,6 +273,9 @@ func (p *probe) call(phase, method, endpoint string, body any, extra map[string]
 		json.Unmarshal(result, &failure)
 		panic(map[string]any{"status": response.StatusCode, "expected": expected, "code": failure.Error.Code})
 	}
+	if value, ok := target.(*upload); ok {
+		*value = upload{}
+	}
 	if target != nil && json.Unmarshal(result, target) != nil {
 		panic("response_invalid")
 	}
@@ -271,7 +313,7 @@ func (p *probe) write(protocol, name string, data []byte) {
 			u := url.URL{Scheme: "https", Host: "osdzhuoyue.synology.me:5300", Path: path.Join("/docker", prefix, name)}
 			r, _ := http.NewRequest("PUT", u.String(), bytes.NewReader(content))
 			r.SetBasicAuth(p.input.Username, p.input.Password)
-			response, err := p.client.Do(r)
+			response, err := p.webdav.Do(r)
 			if err != nil {
 				panic("webdav_request_failed")
 			}
@@ -297,7 +339,11 @@ func (p *probe) verify(label, name string, expected []byte) {
 		panic("delete_permission_broadened")
 	}
 	var response *smb.ResponseError
-	if !errors.As(err, &response) || response.Code != 0xc0000022 {
+	denied := errors.Is(err, os.ErrPermission)
+	if errors.As(err, &response) {
+		denied = denied || response.Code == 0xc0000022 || response.Code == 0xc0000061
+	}
+	if !denied {
 		panic("delete_denial_not_confirmed")
 	}
 	p.checks = append(p.checks, p.phase)

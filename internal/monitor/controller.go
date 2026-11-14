@@ -132,15 +132,14 @@ func (c *Controller) Resume(root string) bool {
 	return true
 }
 
-// Matches compares the retained observation with the current local object.
+// Current resolves the local object associated with a retained observation.
 // The HTTP layer separately verifies the caller's NAS read permission.
-func (c *Controller) Matches(item store.MonitorCandidate) bool {
+func (c *Controller) Current(item store.MonitorCandidate) (files.Info, error) {
 	m, ok := c.roots[item.RootID]
 	if !ok || m.root.Revision != item.Revision || !observablePath(item.Path) {
-		return false
+		return files.Info{}, files.ErrChanged
 	}
-	info, err := m.root.Stat(item.Path)
-	return err == nil && !info.Directory && info.Identity == item.Identity && info.Version == item.Version
+	return m.root.Stat(item.Path)
 }
 
 func observablePath(name string) bool {

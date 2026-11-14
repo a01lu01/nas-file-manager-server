@@ -151,14 +151,23 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 		if _, err := files.Path(item.Path, false); err != nil {
 			continue
 		}
+		observed, err := s.monitor.Current(item)
+		if err != nil || observed.Directory || observed.Identity != item.Identity {
+			continue
+		}
 		file, info, err := root.OpenRegular(item.Path)
 		if err != nil {
+			code := files.Code(err)
+			if code != "not_found" && code != "permission_denied" && code != "unsupported_file_type" {
+				fail(w, r, code)
+				return
+			}
 			continue
 		}
 		file.Close()
 		current := item.State
 		reason := item.ErrorCode
-		if info.Size != item.SizeBytes || info.ModifiedMS != item.ModifiedMS || !s.monitor.Matches(item) {
+		if info.Size != item.SizeBytes || info.ModifiedMS != item.ModifiedMS || observed.Version != item.Version {
 			current = "writing"
 			reason = "changed_since_observation"
 		}

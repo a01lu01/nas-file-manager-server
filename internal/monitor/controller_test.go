@@ -283,14 +283,16 @@ func TestCurrentObservationChecksObjectAndVersion(t *testing.T) {
 	for _, value := range m.changes {
 		item = value
 	}
-	if !controller.Matches(item) {
+	current, err := controller.Current(item)
+	if err != nil || current.Identity != item.Identity || current.Version != item.Version {
 		t.Fatal("current observation did not match")
 	}
 	previous, _ := os.Stat(name)
 	os.WriteFile(filepath.Join(directory, "replacement"), []byte("new"), 0600)
 	os.Chtimes(filepath.Join(directory, "replacement"), previous.ModTime(), previous.ModTime())
 	os.Rename(filepath.Join(directory, "replacement"), name)
-	if controller.Matches(item) {
+	current, err = controller.Current(item)
+	if err != nil || current.Identity == item.Identity {
 		t.Fatal("same length and timestamp concealed a replaced object")
 	}
 }

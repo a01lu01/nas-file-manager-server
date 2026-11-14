@@ -34,6 +34,7 @@ type input struct {
 	RecoveryTask string
 	CleanupTask  string
 	Events       bool
+	Monitoring   bool
 }
 type upload struct {
 	ID        string `json:"id"`
@@ -229,6 +230,9 @@ func main() {
 		if _, err = p.share.Stat(path.Join(prefix, cancelled.Temporary)); !errors.Is(err, os.ErrNotExist) {
 			panic("cancelled_payload_remains")
 		}
+	}
+	if p.input.Monitoring {
+		p.checkMonitoring(run)
 	}
 	p.call("native_revoke", "POST", "client-sessions/revoke", map[string]any{}, nil, 200, nil)
 	p.call("native_revoked", "GET", "roots", nil, nil, 401, nil)

@@ -212,7 +212,7 @@ NAS 验收使用独立、可丢弃测试目录。容器实际运行、NAS ACL／
 
 ## 2026-11-14 文件监测测试交付
 
-- 当前测试服务运行 `b3b39474c84a0fc997f8fdd4f6b9f2d381164245`，镜像为 `nfm-server:0.1.0-dev-nas-web-r3-amd64`，schema 5。源代码分别提交为 `e027d6d` 和 `b3b3947`。
+- 后台完整实测修订为 `b3b39474c84a0fc997f8fdd4f6b9f2d381164245`，镜像为 `nfm-server:0.1.0-dev-nas-web-r3-amd64`，schema 5。源代码分别提交为 `e027d6d` 和 `b3b3947`。
 - 更新前确认任务空闲，并备份配置及状态。schema 4 升级备份为 `backups/pre-r3-e027d6d/`，最终修订前备份为 `backups/pre-r3-b3b3947/`。任务数量、上传完成事件及服务实例身份核对通过。
 - 最终代码通过 95 项宿主 Go 测试及子用例的 race 检查、Vet，以及 12 项 Linux 监测和 2 项真实路由／契约测试。前端 TypeScript、生产构建和 8 项测试通过，后续后台修正复用该前端证据。
 - 最终镜像通过 69 项原协议／外部变化组合检查，以及 41 项 HTTPS 文件／事件／重启观察检查。包含 SMB 与 WebDAV 权限、同名不覆盖、取消、长暂停、关闭后待核验、临时名转正、目录改名、读取无写事件及实际 NAS 读取过滤。
@@ -220,7 +220,7 @@ NAS 验收使用独立、可丢弃测试目录。容器实际运行、NAS ACL／
 - 当前监听 5 个目录，观察队列已清空，溢出和丢弃均为 0，补查缺口已处理。运行容器健康，权限、只读根、既有 HTTPS 路由及 nginx 配置检查通过。单次空闲采样内存为 17.26 MiB、CPU 为 0.45%，长期资源情况继续观察。
 - 用户测试入口及步骤见 `docs/file-monitoring.md`。网页视觉、窄屏、语言位置和实际客户端体验待用户验收。外部候选的内容核验、可信 App 发现、稳定分享资产和媒体协调继续按各自阶段实施。
 
-产物位于 `output/releases/0.1.0-dev/nas-web-r3/linux-amd64/`，验证结果保存在其 `verification/`。当前二进制为 13,377,696 字节，镜像归档为 13,619,200 字节。
+产物位于 `output/releases/0.1.0-dev/nas-web-r3/linux-amd64/`，验证结果保存在其 `verification/`。本节为 `b3b3947` 后台检查批次的摘要，原始记录保存在 `verification/backend-b3b3947-artifact.json`。当前产物见下节。
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -228,3 +228,20 @@ NAS 验收使用独立、可丢弃测试目录。容器实际运行、NAS ACL／
 | `nfm-server-0.1.0-dev-nas-web-r3-linux-amd64-image.tar` | `8b23070d5ebc761496c105b0bbf95cea7ec64bef8e2267687ccdeda8489af41c` |
 
 Docker 实际运行镜像配置 ID 为 `sha256:85868ab5bdb071c84d29b69eb1e35fbe2f239b915d15c2326e0f32ac1c60d3e2`，独立镜像内容摘要为 `sha256:42043a3caced3044e25e9007f5762da6144aa327f5caed1c8ddaa47e9655689b`。源码和验证提交保存在本地开发分支。
+
+## 2026-11-14 异步目录选择与最终测试入口
+
+- 页面修订 `1f1bde932bd68935c102df5b87d0dc19ff62616f` 补齐根配置延迟到达时的自动选择，以及当前选择失效时的可用目录回退，登录后快速切入监测页也能开始加载。
+- 当前 NAS 已运行该修订，升级前备份为 `backups/pre-r3-ui-1f1bde9/`。schema 5、任务及实例身份、根映射和监测覆盖核对通过。
+- 本修订重新通过 TypeScript、前端生产构建、8 项前端测试、95 项 Go race 回归及 Vet。91 个后台输入文件及 Go 工具链摘要与 `b3b3947` 一致，复用该后台修订的 14 项 Linux 与 69＋41 项 NAS 检查，匹配证据见 `verification/validation-reuse.json`。
+- 当前部署另外通过 11 项 HTTPS 冒烟，核对 HTML／JS／CSS 与最终源码逐字节一致、NAS 登录、监测能力、读取范围、游标错误、根授权及退出撤销。视觉和交互继续由用户验收。
+- 最终二进制为 13,377,696 字节，镜像归档为 13,619,200 字节。随包说明更新复用已验证二进制，完整验证文件集中在 `verification/`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `nfm-server` | `0dcb3c1cc6a531360db36a6d6de82f6e6be300fd2307b048745622b03ab1028f` |
+| `nfm-server-0.1.0-dev-nas-web-r3-linux-amd64-image.tar` | `230db7f0b4568535e3c54f9cf7521e2574490dada2594428c48b490dca1e8554` |
+
+当前 Docker 镜像配置 ID 为 `sha256:4519bf69b1e6acb0174f067d36fab8f7d74b32f4ede164c1c708d0de9c133f60`，独立镜像内容摘要为 `sha256:03debd33c264e7c31388c804659af14584d94f0c28be901e83af39637c912795`。
+
+最终开发包 `nfm-server-0.1.0-dev-nas-web-r3-linux-amd64.tar.gz` 为 5,724,429 字节，SHA-256 为 `8e99d2959884136432467d7a177ec5074708930758e316396902dd6a23c57c75`。验证结果及摘要校验表已归档到同级 `verification/`，当前交付状态为自动关卡通过、待用户页面与流程验收。

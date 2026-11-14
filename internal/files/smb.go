@@ -205,7 +205,7 @@ func (c *smbSecurityControl) RestoreACL(raw []byte, protected bool) error {
 		if _, err := c.root.verify(c.file); err != nil {
 			return err
 		}
-		descriptor, err := sddl.FromBinary(raw)
+		descriptor, err := uploadRestoreDescriptor(raw, protected)
 		if err != nil {
 			return ErrUnsupported
 		}
@@ -222,6 +222,29 @@ func (c *smbSecurityControl) RestoreACL(raw []byte, protected bool) error {
 		}
 		return verifyRestoredACL(raw, after, protected)
 	})
+}
+
+func uploadRestoreDescriptor(raw []byte, protected bool) (*sddl.SecurityDescriptor, error) {
+	if _, err := descriptorACL(raw); err != nil {
+		return nil, err
+	}
+	value := bytes.Clone(raw)
+	control := binary.LittleEndian.Uint16(value[2:4]) &^ uint16(0x1000)
+	if protected {
+		control |= 0x1000
+		// In the private directory these are the destination's effective ACEs.
+		// Encoding them as explicit prevents the server replacing them with the
+		// temporary directory's inherited policy while applying the descriptor.
+		offset := int(binary.LittleEndian.Uint32(value[16:20]))
+		count := int(binary.LittleEndian.Uint16(value[offset+4 : offset+6]))
+		position := offset + 8
+		for range count {
+			value[position+1] &^= 0x10
+			position += int(binary.LittleEndian.Uint16(value[position+2 : position+4]))
+		}
+	}
+	binary.LittleEndian.PutUint16(value[2:4], control)
+	return sddl.FromBinary(value)
 }
 
 func (c *smbSecurityControl) Close() error { return c.root.run(c.file.Close) }

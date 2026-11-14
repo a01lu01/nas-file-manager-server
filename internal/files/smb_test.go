@@ -72,6 +72,17 @@ func TestUploadNamespaceAndFinalACLVerification(t *testing.T) {
 	if err := verifyRestoredACL(template.Binary(), protected.Binary(), true); err != nil {
 		t.Fatal(err)
 	}
+	inherited, _ := sddl.FromString("O:" + owner + "D:(A;ID;FR;;;" + owner + ")")
+	restore, err := uploadRestoreDescriptor(inherited.Binary(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protected, err := SecurityProtected(restore.Binary()); err != nil || !protected {
+		t.Fatal("missing protection in the transmitted descriptor", err)
+	}
+	if err := verifyRestoredACL(inherited.Binary(), restore.Binary(), true); err != nil {
+		t.Fatal(err)
+	}
 	broader, _ := sddl.FromString("O:" + owner + "D:P(A;;FA;;;" + owner + ")")
 	if verifyRestoredACL(template.Binary(), broader.Binary(), true) == nil {
 		t.Fatal("accepted broader ACL")

@@ -20,6 +20,7 @@ interface Props {
   id: string;
   version: string;
   state: string;
+  ready: boolean;
   inspection?: Inspection;
   disabled: boolean;
   t: Translate;
@@ -33,7 +34,7 @@ const formats: Record<string, string> = {
   'video/avi': 'AVI', 'video/mpeg': 'MPEG',
 };
 
-export function HeaderInspection({ root, id, version, state, inspection, disabled, t, language }: Props) {
+export function HeaderInspection({ root, id, version, state, ready, inspection, disabled, t, language }: Props) {
   const scope = `${root}\0${id}\0${version}`;
   const active = useRef<AbortController>();
   const [pending, setPending] = useState('');
@@ -42,14 +43,14 @@ export function HeaderInspection({ root, id, version, state, inspection, disable
   useEffect(() => {
     setChecked(undefined); setFailure(undefined);
     return () => { active.current?.abort(); active.current = undefined; };
-  }, [root, id, version, state]);
+  }, [root, id, version, state, ready]);
   const eligible = state === 'awaiting_verification' || state === 'confirmed_upload';
   const current = checked?.scope === scope ? checked.value : inspection;
-  const result = eligible ? current : undefined;
+  const result = eligible && ready ? current : undefined;
   const busy = pending === scope;
   const error = failure?.scope === scope ? failure.code : '';
   async function inspect() {
-    if (disabled || !eligible || active.current) return;
+    if (disabled || !eligible || !ready || active.current) return;
     const controller = new AbortController();
     active.current = controller;
     setPending(scope); setFailure(undefined);
@@ -63,6 +64,8 @@ export function HeaderInspection({ root, id, version, state, inspection, disable
     }
   }
   if (!eligible) return null;
+  const action = busy ? 'monitor_inspecting' : 'monitor_inspect';
+  const label = ready ? action : 'monitor_inspection_waiting';
   const date = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'medium' });
   return <div className="header-inspection">
     {result ? <div className="inspection-result">
@@ -70,7 +73,7 @@ export function HeaderInspection({ root, id, version, state, inspection, disable
       <p className="muted">{t('monitor_inspection_details', { size: bytes(result.bytes_read), time: date.format(result.checked_ms) })}</p>
     </div> : null}
     <div className="inspection-actions">
-      <button className="button" disabled={disabled || busy} onClick={inspect}><ScanLine size={15} />{t(busy ? 'monitor_inspecting' : 'monitor_inspect')}</button>
+      <button className="button" disabled={disabled || busy || !ready} onClick={inspect}><ScanLine size={15} />{t(label)}</button>
       {busy ? <button className="button" onClick={() => active.current?.abort()}><X size={15} />{t('cancel')}</button> : null}
     </div>
     {error ? <ErrorMessage code={error} t={t} /> : null}

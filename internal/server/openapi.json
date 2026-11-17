@@ -2675,6 +2675,10 @@
           },
           "inspection": {
             "$ref": "#/components/schemas/HeaderInspection"
+          },
+          "inspection_ready": {
+            "type": "boolean",
+            "description": "The observed snapshot has settled and matches current metadata. Submission confirmation may precede readiness."
           }
         },
         "required": [
@@ -2686,7 +2690,8 @@
           "modified_ms",
           "observed_ms",
           "state",
-          "uploader"
+          "uploader",
+          "inspection_ready"
         ]
       },
       "MonitoringChange": {

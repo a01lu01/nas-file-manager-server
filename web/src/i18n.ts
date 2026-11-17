@@ -1,6 +1,7 @@
 export type Language = 'en' | 'zh-CN' | 'zh-HK';
 
 const en = {
+  monitor_inspection_waiting: "Waiting for file stability",
   monitor_inspect: "Inspect format",
   monitor_inspecting: "Inspecting",
   monitor_inspection_hint: "Format inspection runs when requested, reads up to 64 KiB, and reuses results for unchanged files. Media-machine verification will check full content and playback before processing or publication.",
@@ -117,6 +118,7 @@ const en = {
 
 type Key = keyof typeof en;
 const cn: Record<Key, string> = {
+  monitor_inspection_waiting: "等待文件稳定",
   monitor_inspect: "检查格式",
   monitor_inspecting: "正在初检",
   monitor_inspection_hint: "点击后限量读取最多 64 KiB，文件未变化时复用结果。处理或发布前，后续媒体机将继续核验完整内容及实际播放。",
@@ -212,6 +214,7 @@ const cn: Record<Key, string> = {
 };
 
 const hk: Record<Key, string> = {
+  monitor_inspection_waiting: "等候檔案穩定",
   monitor_inspect: "檢查格式",
   monitor_inspecting: "正在初步檢查",
   monitor_inspection_hint: "點擊後限量讀取最多 64 KiB，檔案未有變更時重用結果。處理或發佈前，後續媒體機將繼續核實完整內容及實際播放。",

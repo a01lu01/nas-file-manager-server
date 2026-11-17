@@ -18,13 +18,16 @@ type inspectionView struct {
 	CheckedMS int64 `json:"checked_ms"`
 }
 
+func inspectionReady(item store.MonitorCandidate, observed, readable files.Info) bool {
+	return item.State == "awaiting_verification" && observed.Version == item.Version && observed.Identity == item.Identity &&
+		observed.Size == item.SizeBytes && readable.Size == item.SizeBytes &&
+		observed.ModifiedMS == item.ModifiedMS && readable.ModifiedMS == item.ModifiedMS
+}
+
 func currentInspection(item store.MonitorCandidate, observed, readable files.Info) *inspectionView {
 	inspection := item.Inspection
-	if inspection == nil || item.State != "awaiting_verification" || inspection.Revision != media.InspectionRevision ||
-		inspection.LocalVersion != observed.Version || inspection.ReadVersion != readable.Version ||
-		observed.Version != item.Version || observed.Identity != item.Identity ||
-		observed.Size != item.SizeBytes || readable.Size != item.SizeBytes ||
-		observed.ModifiedMS != item.ModifiedMS || readable.ModifiedMS != item.ModifiedMS {
+	if inspection == nil || !inspectionReady(item, observed, readable) || inspection.Revision != media.InspectionRevision ||
+		inspection.LocalVersion != observed.Version || inspection.ReadVersion != readable.Version {
 		return nil
 	}
 	return &inspectionView{Result: inspection.Result, Revision: inspection.Revision, CheckedMS: inspection.CheckedMS}

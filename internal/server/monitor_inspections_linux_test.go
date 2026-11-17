@@ -102,7 +102,7 @@ func TestLinuxHeaderInspectionThroughAuthenticatedRoutes(t *testing.T) {
 		if err := json.Unmarshal(body, &page); err != nil {
 			t.Fatal(err)
 		}
-		if len(page.Candidates) != 1 || page.Candidates[0].State != "awaiting_verification" {
+		if len(page.Candidates) != 1 || page.Candidates[0].State != "awaiting_verification" || !page.Candidates[0].InspectionReady {
 			return false
 		}
 		item = page.Candidates[0]

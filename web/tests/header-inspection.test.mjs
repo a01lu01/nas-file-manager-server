@@ -7,10 +7,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HeaderInspection } from './src/HeaderInspection';
 import { translator } from './src/i18n';
-export function render(language, state, inspection) {
+export function render(language, state, inspection, ready = true) {
   return renderToStaticMarkup(React.createElement(HeaderInspection, {
     root: 'test', id: 'a'.repeat(64), version: 'b'.repeat(64), state,
-    inspection, disabled: false, language, t: translator(language),
+    inspection, ready, disabled: false, language, t: translator(language),
   }));
 }
 export { translator };
@@ -20,6 +20,8 @@ const compiled = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser',
   define: { 'process.env.NODE_ENV': '"production"' },
 });
+
+
 const { render, translator } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 
 test('inspection action is limited to settled observations in three languages', () => {
@@ -47,5 +49,13 @@ test('inspection facts and status parameters are readable in all languages', () 
       assert.notEqual(t(`monitor_inspection_${status}`), t('storage_failure'));
     }
     assert.notEqual(t('candidate_not_ready'), t('storage_failure'));
+  }
+});
+
+test('confirmed submission waits for the independent inspection-ready signal', () => {
+  for (const language of ['en', 'zh-CN', 'zh-HK']) {
+    const html = render(language, 'confirmed_upload', undefined, false);
+    assert.ok(html.includes('disabled'));
+    assert.ok(html.includes(translator(language)('monitor_inspection_waiting')));
   }
 });

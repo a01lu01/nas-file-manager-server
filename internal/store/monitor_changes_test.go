@@ -113,7 +113,7 @@ func TestSchemaFiveUpgradePreservesMonitoringAndInstance(t *testing.T) {
 		t.Fatal(loaded, err)
 	}
 	var schema int
-	if err = s.db.QueryRow(`PRAGMA user_version`).Scan(&schema); err != nil || schema != 6 {
+	if err = s.db.QueryRow(`PRAGMA user_version`).Scan(&schema); err != nil || schema != 7 {
 		t.Fatal(schema, err)
 	}
 	page, err := s.ListMonitorChanges(ctx, "root", "revision", 0, 10, policy)

@@ -10,11 +10,13 @@ import (
 )
 
 type observation struct {
-	ID       string `json:"id"`
-	Path     string `json:"path"`
-	State    string `json:"state"`
-	Uploader string `json:"uploader"`
-	Observed int64  `json:"observed_ms"`
+	ID              string `json:"id"`
+	Path            string `json:"path"`
+	State           string `json:"state"`
+	Uploader        string `json:"uploader"`
+	Observed        int64  `json:"observed_ms"`
+	Version         string `json:"version"`
+	InspectionReady bool   `json:"inspection_ready"`
 }
 
 func (p *probe) observations() []observation {

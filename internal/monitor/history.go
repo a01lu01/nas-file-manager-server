@@ -54,8 +54,8 @@ func (m *rootMonitor) recordChange(change store.MonitorChange, event sourceEvent
 		event.When = time.Now()
 	}
 	sequence := event.Sequence
+	m.historySequence++
 	if sequence == 0 {
-		m.historySequence++
 		sequence = m.historySequence
 	}
 	value := fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s\x00%s", m.state.RunID, event.Epoch, sequence, change.Kind, change.OldPath, change.NewPath)
@@ -64,6 +64,7 @@ func (m *rootMonitor) recordChange(change store.MonitorChange, event sourceEvent
 	change.RootID = m.state.RootID
 	change.Revision = m.state.Revision
 	change.RunID = m.state.RunID
+	change.RunSequence = m.historySequence
 	change.ObservedMS = event.When.UnixMilli()
 	m.history = append(m.history, change)
 	m.dirty = true
@@ -125,7 +126,13 @@ func (m *rootMonitor) observeHistory(event sourceEvent, parent watchedDirectory,
 		if temporaryName(previous.name) {
 			reason = "temporary_name_promoted"
 		}
-		m.recordChange(store.MonitorChange{Kind: kind, Directory: isDirectory, OldPath: previous.name, NewPath: name, OldParentIdentity: previous.parent, NewParentIdentity: parent.identity, Reason: reason}, event)
+		change := store.MonitorChange{Kind: kind, Directory: isDirectory, OldPath: previous.name, NewPath: name, OldParentIdentity: previous.parent, NewParentIdentity: parent.identity, Reason: reason}
+		if !isDirectory {
+			if info, err := m.root.Stat(name); err == nil && !info.Directory {
+				change.DestinationIdentity, change.DestinationVersion = info.Identity, info.Version
+			}
+		}
+		m.recordChange(change, event)
 		return
 	}
 	if event.Kind&createEvent != 0 {

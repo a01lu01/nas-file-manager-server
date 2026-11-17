@@ -120,7 +120,7 @@ func (s *Store) initialize() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
 		return err
 	}
-	if schema > 6 {
+	if schema > 7 {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -233,6 +233,20 @@ func (s *Store) initialize() error {
 		 CREATE INDEX IF NOT EXISTS monitor_changes_page ON monitor_changes(root_id,revision,sequence DESC);
 		 CREATE INDEX IF NOT EXISTS monitor_changes_retention ON monitor_changes(root_id,observed_ms);
 		 PRAGMA user_version=6; COMMIT;`)
+		if err != nil {
+			s.db.Exec("ROLLBACK")
+			return err
+		}
+	}
+	if schema < 7 {
+		_, err = s.db.Exec(`BEGIN;
+		 CREATE TABLE IF NOT EXISTS videos(id TEXT PRIMARY KEY,creator TEXT NOT NULL,current_asset_id TEXT NOT NULL,published_asset_id TEXT NOT NULL DEFAULT '',mapping_revision INTEGER NOT NULL,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL);
+		 CREATE INDEX IF NOT EXISTS videos_page ON videos(created_ms DESC,id DESC);
+		 CREATE UNIQUE INDEX IF NOT EXISTS videos_current_asset ON videos(current_asset_id);
+		 CREATE TABLE IF NOT EXISTS video_assets(id TEXT PRIMARY KEY,video_id TEXT NOT NULL,root_id TEXT NOT NULL,root_revision TEXT NOT NULL,parent_identity TEXT NOT NULL,name TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,version TEXT NOT NULL,read_revision TEXT NOT NULL,read_parent_identity TEXT NOT NULL,read_identity TEXT NOT NULL,read_version TEXT NOT NULL,size_bytes INTEGER NOT NULL,modified_ms INTEGER NOT NULL,media_type TEXT NOT NULL,header_checked_ms INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL);
+		 CREATE UNIQUE INDEX IF NOT EXISTS video_asset_object ON video_assets(root_id,root_revision,identity,version);
+		 CREATE INDEX IF NOT EXISTS video_asset_location ON video_assets(root_id,root_revision,parent_identity,name);
+		 PRAGMA user_version=7; COMMIT;`)
 		if err != nil {
 			s.db.Exec("ROLLBACK")
 			return err

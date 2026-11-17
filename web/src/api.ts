@@ -17,6 +17,22 @@ export interface Upload {
   id: string; root_id: string; path: string; expected_size: number; received_bytes?: number;
   state: string; error_code?: string; final_path?: string; updated_ms: number;
 }
+export interface VideoMapping {
+  id: string;
+  asset_id: string;
+  root_id: string;
+  path?: string;
+  state: 'tracked' | 'location_pending' | 'needs_verification' | 'missing';
+  reason?: string;
+  mapping_revision: number;
+  size_bytes?: number;
+  media_type?: string;
+  created_ms: number;
+  updated_ms: number;
+  media_verification: 'header_only';
+  published: boolean;
+  can_verify: boolean;
+}
 export class APIError extends Error {
   constructor(public code: string) { super(code); }
 }

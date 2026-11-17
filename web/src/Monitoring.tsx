@@ -5,6 +5,7 @@ import { Empty, ErrorMessage } from './components';
 import type { Language, Translate } from './i18n';
 import { MonitorChanges } from './MonitorChanges';
 import { HeaderInspection, type Inspection } from './HeaderInspection';
+import { VideoRegistration } from './VideoRegistration';
 
 interface MonitorStatus {
   state: string;
@@ -33,6 +34,9 @@ interface Candidate {
   version: string;
   inspection?: Inspection;
   inspection_ready: boolean;
+  video_id?: string;
+  video_revision?: number;
+  video_state?: string;
 }
 interface CandidatePage { candidates: Candidate[]; next_before: string; more: boolean }
 
@@ -107,7 +111,7 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
       <button className={view === 'changes' ? 'active' : ''} aria-pressed={view === 'changes'} disabled={!selected?.permissions.includes('list')} onClick={() => setView('changes')}>{t('monitor_changes')}</button>
     </div>
     {view === 'changes' ? <MonitorChanges root={root} revision={revision} t={t} language={language} /> : <>
-      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}<HeaderInspection root={root} id={item.id} version={item.version} state={item.state} ready={item.inspection_ready} inspection={item.inspection} disabled={busy} t={t} language={language} /></td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
+      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}<HeaderInspection root={root} id={item.id} version={item.version} state={item.state} ready={item.inspection_ready} inspection={item.inspection} disabled={busy} t={t} language={language} onInspected={inspection => setPage(previous => ({ ...previous, candidates: previous.candidates.map(candidate => candidate.id === item.id && candidate.version === item.version ? { ...candidate, inspection } : candidate) }))} /><VideoRegistration root={root} id={item.id} version={item.version} ready={item.inspection_ready} video={item.inspection?.kind === 'video' && item.inspection.status === 'header_recognized' && Boolean(selected?.permissions.includes('list'))} videoID={item.video_id} revision={item.video_revision} disabled={busy} t={t} onRegistered={(video_id, video_revision, video_state) => setPage(previous => ({ ...previous, candidates: previous.candidates.map(candidate => candidate.id === item.id && candidate.version === item.version ? { ...candidate, video_id, video_revision, video_state } : candidate) }))} /></td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
       {page.more ? <div className="load-more"><button className="button" disabled={busy} onClick={loadMore}>{t('loadMore')}</button></div> : null}
     </>}
   </section>;

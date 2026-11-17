@@ -95,7 +95,7 @@ func probeFileID(file *smb.File) uint64 {
 }
 
 func (p *probe) removeQAObject(name string, expected qaObject) {
-	if !strings.HasPrefix(name, "read-write/r4-") {
+	if !strings.HasPrefix(name, "read-write/r4-") && !strings.HasPrefix(name, "read-write/r6-video-") && !strings.HasPrefix(name, "read-write/r6-target-") {
 		panic("qa_cleanup_scope_invalid")
 	}
 	file, err := p.share.OpenControl(path.Join(prefix, name), true)

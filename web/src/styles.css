@@ -220,3 +220,9 @@ h2 { font-size: 18px; font-weight: 600; }
 .inspection-actions .button { font-size: 12px; padding: 6px 10px; }
 .inspection-result p { margin: 4px 0; }
 .inspection-result { margin-bottom: 8px; overflow-wrap: anywhere; }
+.video-registration { margin-top: 8px; }
+.video-registration .button { font-size: 12px; padding: 6px 10px; }
+.video-id, .video-path { overflow-wrap: anywhere; white-space: normal; }
+.video-id { font-family: ui-monospace, monospace; font-size: 12px; }
+.video-table p { margin: 4px 0; }
+.video-table td:first-child { min-width: 200px; max-width: 520px; }

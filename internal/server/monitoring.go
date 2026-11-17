@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -102,6 +103,9 @@ type candidateView struct {
 	Uploader        string          `json:"uploader"`
 	Inspection      *inspectionView `json:"inspection,omitempty"`
 	InspectionReady bool            `json:"inspection_ready"`
+	VideoID         string          `json:"video_id,omitempty"`
+	VideoRevision   int64           `json:"video_revision,omitempty"`
+	VideoState      string          `json:"video_state,omitempty"`
 }
 
 func parseMonitorCursor(value string) (int64, string, bool) {
@@ -199,7 +203,18 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 				uploader = "current_account"
 			}
 		}
-		visible = append(visible, candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader, Inspection: currentInspection(item, observed, info), InspectionReady: inspectionReady(item, observed, info)})
+		view := candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader, Inspection: currentInspection(item, observed, info), InspectionReady: inspectionReady(item, observed, info)}
+		if view.InspectionReady && view.Inspection != nil && view.Inspection.Kind == "video" && permitted(auth.principal, state.RootID, "list") {
+			video, err := s.store.VideoForObject(ctx, state.RootID, state.Revision, item.Identity, item.Version)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				fail(w, r, "storage_failure")
+				return
+			}
+			if err == nil && video.Asset.ReadRevision == root.Revision && video.Asset.ReadIdentity == info.Identity && video.Asset.ReadVersion == info.Version {
+				view.VideoID, view.VideoRevision, view.VideoState = video.ID, video.MappingRevision, video.Asset.State
+			}
+		}
+		visible = append(visible, view)
 		if len(visible) == 20 {
 			more = index+1 < len(items) || len(items) == 100
 			break

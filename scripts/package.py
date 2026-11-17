@@ -221,6 +221,7 @@ def main():
                     "config/nas-upload-delegation.example.json": (ROOT / "configs/nas-upload-delegation.example.json").read_bytes(),
                     "native-client-and-upload-delegation.md": (ROOT / "docs/native-client-and-upload-delegation.md").read_bytes(),
                     "file-monitoring.md": (ROOT / "docs/file-monitoring.md").read_bytes(),
+                    "video-mapping.md": (ROOT / "docs/video-mapping.md").read_bytes(),
                     "config/file-monitoring.example.json": (ROOT / "configs/file-monitoring.example.json").read_bytes(),
                     "compose.file-monitoring.example.yaml": (ROOT / "compose.file-monitoring.example.yaml").read_bytes(),
                     "upload-events.md": (ROOT / "docs/upload-events.md").read_bytes(),

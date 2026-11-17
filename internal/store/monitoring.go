@@ -95,6 +95,9 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 		if err != nil {
 			return 0, err
 		}
+		if err = applyVideoObservation(ctx, tx, item); err != nil {
+			return 0, err
+		}
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM monitor_candidates WHERE root_id=? AND id IN
 	 (SELECT id FROM monitor_candidates WHERE root_id=? ORDER BY updated_ms DESC,id DESC LIMIT -1 OFFSET ?)`, state.RootID, state.RootID, policy.MaxCandidates)
@@ -110,16 +113,45 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 		state.ReconciliationPending = true
 		state.GapCode = "candidate_limit"
 	}
+	var videoCursor videoEventCursor
+	if len(changes) > 0 {
+		videoCursor, err = loadVideoEventCursor(ctx, tx, state)
+		if err != nil {
+			return 0, err
+		}
+	}
+	cursorChanged := false
 	for _, change := range changes {
 		if change.ID == "" || change.RootID != state.RootID || change.Revision != state.Revision || change.RunID == "" {
+			return 0, errors.New("invalid_monitor_change")
+		}
+		if change.RunSequence > 0 && change.RunID != state.RunID {
 			return 0, errors.New("invalid_monitor_change")
 		}
 		body, err := json.Marshal(change)
 		if err != nil {
 			return 0, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO monitor_changes(id,root_id,revision,observed_ms,record_json) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, change.ID, change.RootID, change.Revision, change.ObservedMS, string(body))
+		result, err := tx.ExecContext(ctx, `INSERT INTO monitor_changes(id,root_id,revision,observed_ms,record_json) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, change.ID, change.RootID, change.Revision, change.ObservedMS, string(body))
 		if err != nil {
+			return 0, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		if count > 0 && (change.RunSequence == 0 || change.RunSequence > videoCursor.Sequence) {
+			if err = applyVideoChange(ctx, tx, change); err != nil {
+				return 0, err
+			}
+			if change.RunSequence > videoCursor.Sequence {
+				videoCursor.Sequence = change.RunSequence
+				cursorChanged = true
+			}
+		}
+	}
+	if cursorChanged {
+		if err = saveVideoEventCursor(ctx, tx, state.RootID, videoCursor); err != nil {
 			return 0, err
 		}
 	}

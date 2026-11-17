@@ -36,6 +36,7 @@ type input struct {
 	Events       bool
 	Monitoring   bool
 	History      bool
+	Videos       bool
 }
 type upload struct {
 	ID        string `json:"id"`
@@ -45,16 +46,18 @@ type upload struct {
 	Received  int64  `json:"received_bytes"`
 }
 type probe struct {
-	input    input
-	client   *http.Client
-	webdav   *http.Client
-	token    string
-	clientID string
-	phase    string
-	checks   []string
-	finals   []string
-	uploads  []string
-	share    *smb.Share
+	input             input
+	client            *http.Client
+	webdav            *http.Client
+	token             string
+	clientID          string
+	phase             string
+	checks            []string
+	finals            []string
+	uploads           []string
+	share             *smb.Share
+	videoRecords      []videoProbeRecord
+	videoFilesCleaned bool
 }
 
 func main() {
@@ -68,6 +71,10 @@ func main() {
 		report["checks"] = p.checks
 		report["generated_final_files"] = p.finals
 		report["registered_tasks"] = p.uploads
+		if p.input.Videos {
+			report["video_records"] = p.videoRecords
+			report["video_files_cleaned"] = p.videoFilesCleaned
+		}
 		p.input.Password = ""
 		p.token = ""
 		json.NewEncoder(os.Stdout).Encode(report)
@@ -158,6 +165,17 @@ func main() {
 	}
 	defer p.share.Umount()
 	conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	if p.input.Videos {
+		if !contains(capabilities.Values, "videos.catalog") {
+			panic("video_catalog_not_enabled")
+		}
+		report["probe_run"] = run
+		report["video_mapping"] = p.checkVideoMappings(run)
+		p.call("native_revoke", "POST", "client-sessions/revoke", map[string]any{}, nil, 200, nil)
+		p.call("native_revoked", "GET", "roots", nil, nil, 401, nil)
+		report["status"] = "passed"
+		return
+	}
 	if p.input.CleanupTask != "" {
 		if p.input.CleanupTask != "13a2ddede4203e5e83eba6725bb5e147" {
 			panic("unexpected_cleanup_fixture")

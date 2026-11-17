@@ -2169,6 +2169,377 @@
           }
         }
       }
+    },
+    "/api/v1/videos": {
+      "get": {
+        "summary": "List registered video mappings with current NAS access",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. Sources remain header_only and unpublished. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque next_before from the same root."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 20 visible mappings from at most 100 retained records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "videos": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/VideoMapping"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "videos",
+                    "next_before",
+                    "more"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Register an inspected video source with a stable logical ID",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. Sources remain header_only and unpublished. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution. Requires a settled candidate and current recognized video-header inspection. A repeated registration of the same namespaced source version returns the existing ID. Registration records the caller for audit and does not grant publishing or replacement authority.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "candidate_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "candidate_id",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A source and video ID were registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "video_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "asset_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "mapping_revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "video_id",
+                    "asset_id",
+                    "created",
+                    "mapping_revision",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The source version was already registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "video_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "asset_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "mapping_revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "video_id",
+                    "asset_id",
+                    "created",
+                    "mapping_revision",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}": {
+      "get": {
+        "summary": "Resolve a stable video mapping with current NAS permission",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. Sources remain header_only and unpublished. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authorized mapping metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoMapping"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/verify": {
+      "post": {
+        "summary": "Explicitly verify the unchanged source at its known parent and name",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. Sources remain header_only and unpublished. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution. Uses mapping_revision as a compare-and-swap guard. Local and readable object/version identities remain immutable. A restart gap may be acknowledged only when the registered source still matches.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "mapping_revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Known source location verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoMapping"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/relocate": {
+      "post": {
+        "summary": "Recover the location of the same registered object and version",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. Sources remain header_only and unpublished. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution. Explicitly selects a current inspected candidate after an unpaired move or a coverage gap. The candidate must match both registered object/version namespaces. This route does not replace content or publish a new asset.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "candidate_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "candidate_id",
+                  "version",
+                  "mapping_revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Source location recovered with the same video ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoMapping"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2679,6 +3050,18 @@
           "inspection_ready": {
             "type": "boolean",
             "description": "The observed snapshot has settled and matches current metadata. Submission confirmation may precede readiness."
+          },
+          "video_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "video_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "video_state": {
+            "type": "string"
           }
         },
         "required": [
@@ -2786,6 +3169,80 @@
           "bytes_read",
           "checked_ms",
           "revision"
+        ]
+      },
+      "VideoMapping": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "tracked",
+              "location_pending",
+              "needs_verification",
+              "missing"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "mapping_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "media_verification": {
+            "type": "string",
+            "const": "header_only"
+          },
+          "published": {
+            "type": "boolean"
+          },
+          "can_verify": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "asset_id",
+          "root_id",
+          "state",
+          "mapping_revision",
+          "created_ms",
+          "updated_ms",
+          "media_verification",
+          "published",
+          "can_verify"
         ]
       }
     }

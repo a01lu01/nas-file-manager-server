@@ -25,6 +25,7 @@ interface Props {
   disabled: boolean;
   t: Translate;
   language: Language;
+  onInspected?: (inspection: Inspection) => void;
 }
 
 const formats: Record<string, string> = {
@@ -34,7 +35,7 @@ const formats: Record<string, string> = {
   'video/avi': 'AVI', 'video/mpeg': 'MPEG',
 };
 
-export function HeaderInspection({ root, id, version, state, ready, inspection, disabled, t, language }: Props) {
+export function HeaderInspection({ root, id, version, state, ready, inspection, disabled, t, language, onInspected }: Props) {
   const scope = `${root}\0${id}\0${version}`;
   const active = useRef<AbortController>();
   const [pending, setPending] = useState('');
@@ -56,7 +57,10 @@ export function HeaderInspection({ root, id, version, state, ready, inspection, 
     setPending(scope); setFailure(undefined);
     try {
       const response = await post<{ inspection: Inspection; cached: boolean }>(`file-monitoring/candidates/${encodeURIComponent(id)}/inspect`, { root_id: root, version }, controller.signal);
-      if (!controller.signal.aborted && active.current === controller) setChecked({ scope, value: response.inspection });
+      if (!controller.signal.aborted && active.current === controller) {
+        setChecked({ scope, value: response.inspection });
+        onInspected?.(response.inspection);
+      }
     } catch (error) {
       if (!controller.signal.aborted && active.current === controller) setFailure({ scope, code: reason(error) });
     } finally {

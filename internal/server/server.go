@@ -136,6 +136,11 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/file-monitoring/resume", s.resumeMonitoring)
 	s.mux.HandleFunc("GET /api/v1/file-monitoring/changes", s.monitoringChanges)
 	s.mux.HandleFunc("POST /api/v1/file-monitoring/candidates/{id}/inspect", s.inspectCandidate)
+	s.mux.HandleFunc("POST /api/v1/videos", s.registerVideo)
+	s.mux.HandleFunc("GET /api/v1/videos", s.listVideos)
+	s.mux.HandleFunc("GET /api/v1/videos/{id}", s.getVideo)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/verify", s.verifyVideo)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/relocate", s.relocateVideo)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
@@ -259,9 +264,9 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusNotFound
 	case "invalid_request", "invalid_path", "request_interrupted":
 		status = http.StatusBadRequest
-	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "candidate_not_ready":
+	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable":
 		status = http.StatusConflict
-	case "unsupported_file_type", "capability_unavailable":
+	case "unsupported_file_type", "capability_unavailable", "video_format_required":
 		status = http.StatusUnprocessableEntity
 	case "precondition_failed":
 		status = http.StatusPreconditionFailed
@@ -436,7 +441,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 				if _, enabled := s.monitor.Status(grant.RootID); enabled {
 					capabilities = append(capabilities, "files.monitoring", "files.header_inspection")
 					if permitted(auth.principal, grant.RootID, "list") {
-						capabilities = append(capabilities, "files.monitoring_changes")
+						capabilities = append(capabilities, "files.monitoring_changes", "videos.catalog")
 					}
 				}
 				if s.store.UploadEventsEnabled(grant.RootID) {

@@ -10,19 +10,22 @@ import (
 )
 
 type MonitorChange struct {
-	ID                string
-	Sequence          int64
-	RootID            string
-	Revision          string
-	RunID             string
-	Kind              string
-	Directory         bool
-	OldPath           string
-	NewPath           string
-	OldParentIdentity string
-	NewParentIdentity string
-	ObservedMS        int64
-	Reason            string
+	ID                  string
+	Sequence            int64
+	RootID              string
+	Revision            string
+	RunID               string
+	Kind                string
+	Directory           bool
+	OldPath             string
+	NewPath             string
+	OldParentIdentity   string
+	NewParentIdentity   string
+	ObservedMS          int64
+	Reason              string
+	DestinationIdentity string `json:",omitempty"`
+	DestinationVersion  string `json:",omitempty"`
+	RunSequence         uint64 `json:",omitempty"`
 }
 
 type MonitorChangePage struct {

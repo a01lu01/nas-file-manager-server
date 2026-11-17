@@ -92,3 +92,5 @@ API 版本为 `v1`，服务开发版本为 `0.1.0-dev`。机器定义随 `intern
 ## 可选文件监测
 
 管理员配置本地根映射后，`GET /api/v1/file-monitoring` 查询覆盖和事件计数，`GET /api/v1/file-monitoring/candidates` 查询当前账号实际可读的观察，`GET /api/v1/file-monitoring/changes` 分页读取变更历史，`POST /api/v1/file-monitoring/resume` 继续已知缺口的有界补查。历史额外要求列表授权，并核对两侧父目录的当前 NAS 枚举权限。外部写入保留写入中／待核验状态，精确匹配正式提交事件的记录可显示服务端已确认提交。 [外部文件变化监测](file-monitoring.md)
+
+`POST /api/v1/file-monitoring/candidates/{id}/inspect` 使用 `root_id` 及列表中的 `version` 对稳定候选执行手动格式初检。返回 `inspection` 和是否复用同版本结果的 `cached`。最多读取 64 KiB／128 次，全局 1 个消费者、5 秒操作预算，缓存命中继续验证实际 NAS 权限和元数据。结果保存文件头识别及部分图片尺寸，完整媒体检查和准入随后接入媒体节点。OpenAPI 当前包含 35 条路径。

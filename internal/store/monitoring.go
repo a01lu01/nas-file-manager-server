@@ -47,6 +47,7 @@ type MonitorCandidate struct {
 	State         string
 	Signal        string
 	ErrorCode     string
+	Inspection    *MonitorInspection `json:",omitempty"`
 }
 
 func (s *Store) LoadMonitorState(ctx context.Context, root string) (MonitorState, error) {
@@ -72,6 +73,18 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 	for _, item := range items {
 		if item.RootID != state.RootID || item.Revision != state.Revision || item.ID == "" {
 			return 0, errors.New("invalid_monitor_candidate")
+		}
+		if item.State == "awaiting_verification" {
+			previous, err := scanMonitorCandidate(tx.QueryRowContext(ctx, `SELECT record_json FROM monitor_candidates WHERE id=?`, item.ID))
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return 0, err
+			}
+			if err == nil && previous.RootID == item.RootID && previous.Revision == item.Revision && previous.Identity == item.Identity &&
+				previous.Version == item.Version && previous.SizeBytes == item.SizeBytes && previous.ModifiedMS == item.ModifiedMS {
+				item.Inspection = previous.Inspection
+			}
+		} else {
+			item.Inspection = nil
 		}
 		body, err := json.Marshal(item)
 		if err != nil {

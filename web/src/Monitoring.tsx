@@ -4,6 +4,7 @@ import { bytes, post, query, reason, request, type Root } from './api';
 import { Empty, ErrorMessage } from './components';
 import type { Language, Translate } from './i18n';
 import { MonitorChanges } from './MonitorChanges';
+import { HeaderInspection, type Inspection } from './HeaderInspection';
 
 interface MonitorStatus {
   state: string;
@@ -29,6 +30,8 @@ interface Candidate {
   size_bytes: number;
   observed_ms: number;
   reason?: string;
+  version: string;
+  inspection?: Inspection;
 }
 interface CandidatePage { candidates: Candidate[]; next_before: string; more: boolean }
 
@@ -92,6 +95,7 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
       <button className="button" disabled={busy} onClick={() => setRevision(value => value + 1)}><RotateCw size={16} />{t('refresh')}</button>
     </div>
     <p className="muted monitor-help">{t('monitor_hint')}</p>
+    {view === 'files' ? <p className="muted monitor-help">{t('monitor_inspection_hint')}</p> : null}
     {status ? <div className="monitor-summary"><span><Activity size={17} />{t(`monitor_${status.state}`)}</span><span>{t('monitor_directories', { count: status.watch_count })}</span><span>{t('monitor_pending', { count: status.pending_count })}</span></div> : null}
     {status ? <details className="monitor-metrics"><summary>{t('monitor_metrics')}</summary><dl>{(['event_queue_depth', 'coalesced_count', 'queue_dropped_count', 'kernel_overflow_count', 'overflow_count', 'dropped_count', 'history_dropped_count'] as const).map(key => <div key={key}><dt>{t(`monitor_${key}`)}</dt><dd>{numbers.format(status[key] ?? 0)}</dd></div>)}</dl></details> : null}
     {status?.reconciliation_pending ? <div className="monitor-warning"><p>{t(`monitor_${status.gap_code || 'gap'}`)}</p>{status.scan_paused ? <button className="button" disabled={busy} onClick={resume}><Play size={15} />{t('monitor_resume')}</button> : null}</div> : null}
@@ -102,7 +106,7 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
       <button className={view === 'changes' ? 'active' : ''} aria-pressed={view === 'changes'} disabled={!selected?.permissions.includes('list')} onClick={() => setView('changes')}>{t('monitor_changes')}</button>
     </div>
     {view === 'changes' ? <MonitorChanges root={root} revision={revision} t={t} language={language} /> : <>
-      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}</td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
+      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}<HeaderInspection root={root} id={item.id} version={item.version} state={item.state} inspection={item.inspection} disabled={busy} t={t} language={language} /></td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
       {page.more ? <div className="load-more"><button className="button" disabled={busy} onClick={loadMore}>{t('loadMore')}</button></div> : null}
     </>}
   </section>;

@@ -215,3 +215,8 @@ h2 { font-size: 18px; font-weight: 600; }
 .monitor-change-heading time { color: #737d91; font-variant-numeric: tabular-nums; }
 .monitor-change-path { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.7; }
 .monitor-change-list .muted { margin-top: 6px; font-size: 12px; line-height: 1.7; }
+.header-inspection { margin-top: 12px; }
+.inspection-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inspection-actions .button { font-size: 12px; padding: 6px 10px; }
+.inspection-result p { margin: 4px 0; }
+.inspection-result { margin-bottom: 8px; overflow-wrap: anywhere; }

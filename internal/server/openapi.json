@@ -2094,6 +2094,81 @@
           }
         }
       }
+    },
+    "/api/v1/file-monitoring/candidates/{id}/inspect": {
+      "post": {
+        "summary": "Inspect a stable candidate header with bounded NAS reads",
+        "description": "Explicit read-authorized request. Uses the current candidate id and the readable version returned by the candidate list. The server rechecks NAS read access and both local observation and readable versions. One global inspection, five-second operation budget, at most 64 KiB and 128 reads. Same-version results are reused after current permission and metadata checks. Facts are retained with the candidate and invalidated on observed writes or version changes. Results describe headers and supported image dimensions. Full media integrity, upload completion, decoding, processing admission and publication require later verification. Stable failures include candidate_not_ready (409), source_changed (409), precondition_failed (412), queue_full (429), permission_denied (403), and timeout (504). Worker credentials are excluded.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current bounded inspection result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "inspection": {
+                      "$ref": "#/components/schemas/HeaderInspection"
+                    },
+                    "cached": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "inspection",
+                    "cached"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2597,6 +2672,9 @@
               "current_account",
               "nfm_account"
             ]
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/HeaderInspection"
           }
         },
         "required": [
@@ -2651,6 +2729,58 @@
           "kind",
           "directory",
           "observed_ms"
+        ]
+      },
+      "HeaderInspection": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "header_recognized",
+              "empty",
+              "unrecognized",
+              "invalid_header",
+              "budget_exceeded"
+            ]
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "bytes_read": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65536
+          },
+          "checked_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "const": 1
+          }
+        },
+        "required": [
+          "status",
+          "bytes_read",
+          "checked_ms",
+          "revision"
         ]
       }
     }

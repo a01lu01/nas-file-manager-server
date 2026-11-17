@@ -90,16 +90,17 @@ func (s *Server) resumeMonitoring(w http.ResponseWriter, r *http.Request) {
 }
 
 type candidateView struct {
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	State      string `json:"state"`
-	Size       int64  `json:"size_bytes"`
-	ModifiedMS int64  `json:"modified_ms"`
-	ObservedMS int64  `json:"observed_ms"`
-	Signal     string `json:"signal"`
-	Reason     string `json:"reason,omitempty"`
-	Version    string `json:"version"`
-	Uploader   string `json:"uploader"`
+	ID         string          `json:"id"`
+	Path       string          `json:"path"`
+	State      string          `json:"state"`
+	Size       int64           `json:"size_bytes"`
+	ModifiedMS int64           `json:"modified_ms"`
+	ObservedMS int64           `json:"observed_ms"`
+	Signal     string          `json:"signal"`
+	Reason     string          `json:"reason,omitempty"`
+	Version    string          `json:"version"`
+	Uploader   string          `json:"uploader"`
+	Inspection *inspectionView `json:"inspection,omitempty"`
 }
 
 func parseMonitorCursor(value string) (int64, string, bool) {
@@ -197,7 +198,7 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 				uploader = "current_account"
 			}
 		}
-		visible = append(visible, candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader})
+		visible = append(visible, candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader, Inspection: currentInspection(item, observed, info)})
 		if len(visible) == 20 {
 			more = index+1 < len(items) || len(items) == 100
 			break

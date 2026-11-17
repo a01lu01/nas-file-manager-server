@@ -1,6 +1,16 @@
 export type Language = 'en' | 'zh-CN' | 'zh-HK';
 
 const en = {
+  monitor_inspect: "Inspect format",
+  monitor_inspecting: "Inspecting",
+  monitor_inspection_hint: "Format inspection runs when requested, reads up to 64 KiB, and reuses results for unchanged files. Media-machine verification will check full content and playback before processing or publication.",
+  monitor_inspection_header_recognized: "Media header recognized",
+  monitor_inspection_empty: "Empty file",
+  monitor_inspection_unrecognized: "Format requires media-machine identification",
+  monitor_inspection_invalid_header: "Header could not be parsed; verify the source file",
+  monitor_inspection_budget_exceeded: "Header inspection reached its limit; media-machine verification required",
+  monitor_inspection_details: "Read {size} · Inspected {time}",
+  candidate_not_ready: "The file is still changing. Refresh after writing finishes.",
   monitor_old_path: "Previous path",
   monitor_new_path: "New path",
   monitor_metrics: "Event counters",
@@ -107,6 +117,16 @@ const en = {
 
 type Key = keyof typeof en;
 const cn: Record<Key, string> = {
+  monitor_inspect: "检查格式",
+  monitor_inspecting: "正在初检",
+  monitor_inspection_hint: "点击后限量读取最多 64 KiB，文件未变化时复用结果。处理或发布前，后续媒体机将继续核验完整内容及实际播放。",
+  monitor_inspection_header_recognized: "已识别媒体文件头",
+  monitor_inspection_empty: "文件为空",
+  monitor_inspection_unrecognized: "格式需由媒体机进一步识别",
+  monitor_inspection_invalid_header: "文件头解析失败，请核对源文件",
+  monitor_inspection_budget_exceeded: "已达到初检上限，等待媒体机进一步核验",
+  monitor_inspection_details: "读取 {size} · 初检于 {time}",
+  candidate_not_ready: "文件仍在变化，请在写入结束后刷新重试。",
   monitor_old_path: "原路径",
   monitor_new_path: "新路径",
   monitor_metrics: "事件计数",
@@ -192,6 +212,16 @@ const cn: Record<Key, string> = {
 };
 
 const hk: Record<Key, string> = {
+  monitor_inspect: "檢查格式",
+  monitor_inspecting: "正在初步檢查",
+  monitor_inspection_hint: "點擊後限量讀取最多 64 KiB，檔案未有變更時重用結果。處理或發佈前，後續媒體機將繼續核實完整內容及實際播放。",
+  monitor_inspection_header_recognized: "已識別媒體檔案標頭",
+  monitor_inspection_empty: "檔案為空",
+  monitor_inspection_unrecognized: "格式需由媒體機進一步識別",
+  monitor_inspection_invalid_header: "檔案標頭解析失敗，請核對來源檔案",
+  monitor_inspection_budget_exceeded: "已達初步檢查上限，等候媒體機進一步核實",
+  monitor_inspection_details: "讀取 {size} · 初步檢查於 {time}",
+  candidate_not_ready: "檔案仍在變更，請在寫入結束後重新整理再試。",
   monitor_old_path: "原路徑",
   monitor_new_path: "新路徑",
   monitor_metrics: "事件統計",

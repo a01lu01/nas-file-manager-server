@@ -42,24 +42,25 @@ type requestAuth struct {
 }
 
 type Server struct {
-	config      config.Config
-	configPath  string
-	roots       map[string]*files.Root
-	delegates   map[string]*files.Root
-	store       *store.Store
-	nas         *nas.Manager
-	monitor     *monitor.Controller
-	auth        atomic.Pointer[credentials]
-	mux         *http.ServeMux
-	handler     http.Handler
-	jobContext  context.Context
-	stopJobs    context.CancelFunc
-	jobWorkers  sync.WaitGroup
-	jobWake     chan struct{}
-	activeMutex sync.Mutex
-	activeJobs  map[string]context.CancelFunc
-	rootSlots   map[string]chan struct{}
-	uploadLocks lockSet
+	config         config.Config
+	configPath     string
+	roots          map[string]*files.Root
+	delegates      map[string]*files.Root
+	store          *store.Store
+	nas            *nas.Manager
+	monitor        *monitor.Controller
+	auth           atomic.Pointer[credentials]
+	mux            *http.ServeMux
+	handler        http.Handler
+	jobContext     context.Context
+	stopJobs       context.CancelFunc
+	jobWorkers     sync.WaitGroup
+	jobWake        chan struct{}
+	activeMutex    sync.Mutex
+	activeJobs     map[string]context.CancelFunc
+	rootSlots      map[string]chan struct{}
+	uploadLocks    lockSet
+	inspectionSlot chan struct{}
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -67,7 +68,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, err
 	}
 	c = c.Snapshot()
-	s := &Server{config: c, configPath: configPath, roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux()}
+	s := &Server{config: c, configPath: configPath, roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1)}
 	for _, root := range c.Roots {
 		if root.Backend == "nas_smb" {
 			continue
@@ -134,6 +135,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/file-monitoring/candidates", s.monitoringCandidates)
 	s.mux.HandleFunc("POST /api/v1/file-monitoring/resume", s.resumeMonitoring)
 	s.mux.HandleFunc("GET /api/v1/file-monitoring/changes", s.monitoringChanges)
+	s.mux.HandleFunc("POST /api/v1/file-monitoring/candidates/{id}/inspect", s.inspectCandidate)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
@@ -257,7 +259,7 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusNotFound
 	case "invalid_request", "invalid_path", "request_interrupted":
 		status = http.StatusBadRequest
-	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain":
+	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "candidate_not_ready":
 		status = http.StatusConflict
 	case "unsupported_file_type", "capability_unavailable":
 		status = http.StatusUnprocessableEntity
@@ -432,7 +434,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 			if permitted(auth.principal, grant.RootID, "read") {
 				capabilities = append(capabilities, "files.stat", "files.range")
 				if _, enabled := s.monitor.Status(grant.RootID); enabled {
-					capabilities = append(capabilities, "files.monitoring")
+					capabilities = append(capabilities, "files.monitoring", "files.header_inspection")
 					if permitted(auth.principal, grant.RootID, "list") {
 						capabilities = append(capabilities, "files.monitoring_changes")
 					}

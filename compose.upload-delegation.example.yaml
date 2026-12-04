@@ -1,0 +1,5 @@
+# Merge with compose.nas-web.yaml after checking the same-root NAS mapping.
+services:
+  nfm-server:
+    volumes:
+      - "${NFM_UPLOAD_DELEGATION_ROOT:?Set the exact NAS root directory}:/srv/nfm-upload-delegation/data"

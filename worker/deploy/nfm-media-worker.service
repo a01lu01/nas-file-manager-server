@@ -1,0 +1,21 @@
+[Unit]
+Description=NFM media worker
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+User=nfm-media-worker
+EnvironmentFile=/etc/nfm-media-worker/worker.env
+ExecStart=/usr/local/libexec/nfm-media-worker run -config /etc/nfm-media-worker/config.json
+Slice=system.slice
+CPUQuota=2000%
+CPUWeight=50
+Delegate=cpu
+DelegateSubgroup=control
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

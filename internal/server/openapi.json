@@ -1,0 +1,5480 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NFM Server development API",
+    "version": "0.1.0-dev",
+    "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Media-node leasing and output verification have separate worker credentials. Configured roots can retain confirmed-upload events with owner-scoped cursors. Optional Linux directory monitoring exposes bounded observations after caller-specific NAS read checks. External writes remain verification candidates. Media assessment and encoding are available only for explicitly configured directories and authorized workers. Monitoring includes retained filesystem changes and bounded write-notification coalescing. Change paths use current caller-specific directory listing permissions."
+  },
+  "servers": [
+    {
+      "url": ".",
+      "description": "API host root or configured public_url path prefix"
+    }
+  ],
+  "security": [
+    {
+      "ApiKey": []
+    },
+    {
+      "BrowserSession": []
+    },
+    {
+      "ClientSession": [],
+      "ClientID": []
+    }
+  ],
+  "paths": {
+    "/api/v1/admin/settings": {
+      "get": {
+        "summary": "Read effective administrator settings and revision",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save settings for the next restart",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Configuration revision changed"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/applications": {
+      "get": {
+        "summary": "List delegated applications, permitted roots and current revision",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create, pause or rotate an application",
+        "description": "Only a successful creation or rotation returns the API Key. Existing applications require existing=true.",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Configuration revision changed"
+          },
+          "201": {
+            "description": "Application created; copy the returned Key"
+          }
+        }
+      }
+    },
+    "/api/v1/shares/{id}/access": {
+      "post": {
+        "summary": "Set the access policy for the caller's share",
+        "description": "Changing policy invalidates previous name registrations. Requires a working NAS identity backend for account mode.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "mode"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "image",
+                      "video",
+                      "folder"
+                    ]
+                  },
+                  "mode": {
+                    "enum": [
+                      "anonymous",
+                      "registered",
+                      "account"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image-shares/revoke": {
+      "post": {
+        "summary": "Revoke the caller's image share",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "share_id"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "share_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-tasks": {
+      "get": {
+        "summary": "List automatic tasks authorized for media review",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-tasks/{id}/preview": {
+      "get": {
+        "summary": "Preview the verified NAS copy with Range",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Requested Range of the MP4"
+          }
+        }
+      }
+    },
+    "/api/v1/media-tasks/{id}/review": {
+      "post": {
+        "summary": "Approve or request rework of a verified task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "decision"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "enum": [
+                      "approved",
+                      "rework"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/galleries": {
+      "get": {
+        "summary": "List authorized galleries",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/galleries/{id}/entries": {
+      "get": {
+        "summary": "List a gallery directory or return its first compatible image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "summary": "Process liveness",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Database readiness",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/capabilities": {
+      "get": {
+        "summary": "Capabilities of the current principal",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/roots": {
+      "get": {
+        "summary": "Authorized delegated roots",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "roots": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "backend": {
+                            "type": "string"
+                          },
+                          "read_only": {
+                            "type": "boolean"
+                          },
+                          "permissions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "revision": {
+                            "type": "string"
+                          },
+                          "monitoring": {
+                            "type": "boolean"
+                          },
+                          "video_sharing": {
+                            "type": "boolean"
+                          },
+                          "video_publishing": {
+                            "type": "boolean"
+                          },
+                          "capabilities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "protocol_mappings": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ClientProtocolMapping"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label",
+                          "backend",
+                          "read_only",
+                          "permissions",
+                          "revision",
+                          "monitoring",
+                          "video_sharing",
+                          "video_publishing",
+                          "capabilities"
+                        ]
+                      }
+                    },
+                    "volumes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "roots"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files": {
+      "get": {
+        "summary": "Bounded directory page ordered by filename codepoint",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "video_mappings",
+            "in": "query",
+            "description": "Returns current video mapping state by visible filename on the same page. Requires sharing and publishing access.",
+            "schema": { "const": "1" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/files/stat": {
+      "get": {
+        "summary": "Object metadata",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "summary": "List links created by the current account or application",
+        "description": "Includes video and folder shares in currently authorized roots. Rows show the current target after checking read access. URLs are returned for active readable targets only. Use the existing owner-scoped revoke endpoints to revoke a link.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "video",
+                "folder",
+                "image"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "expired",
+                "revoked"
+              ]
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The next_after cursor from the previous page.",
+            "schema": {
+              "type": "string",
+              "maxLength": 60
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Share records ordered newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 24,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "root_id",
+                          "kind",
+                          "status",
+                          "created_ms",
+                          "expires_ms"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "root_id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "video",
+                              "folder",
+                              "image"
+                            ]
+                          },
+                          "status": {
+                            "enum": [
+                              "active",
+                              "expired",
+                              "revoked"
+                            ]
+                          },
+                          "video_id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string",
+                            "description": "Relative path in the authorized root, when the public target can be read through this NAS session."
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "created_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "expires_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        }
+                      }
+                    },
+                    "next_after": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/share": {
+      "get": {
+        "summary": "Read share choices for a file or folder",
+        "description": "Checks the caller's root grants and directory and file read access. Video choices include readable linked versions and named MP4 matches, including recoverable missing sources. A name match never publishes automatically.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "video",
+                "folder",
+                "image"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileShareOptions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Share an image or folder, or publish and share a video",
+        "description": "Requires read, list and video_share on a configured sharing root. Applications use delegated local roots and can link the exact file selected by version. An application can publish a file for the first time or link its current publication. A video manager can explicitly replace a publication using video_id and mapping_revision. A cross-directory replacement requires a current same-root rule or an exact saved association. An encoding_check_id selects an owned verified media output. The transaction commits publication and the caller's stable link together.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "kind",
+                  "path"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "video",
+                      "folder",
+                      "image"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "video_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "encoding_check_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reused link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "url",
+                        "expires_ms"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "expires_ms": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "video",
+                            "folder",
+                            "image"
+                          ]
+                        },
+                        "video_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "mapping_revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created link or published version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "url",
+                        "expires_ms"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "expires_ms": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "video",
+                            "folder",
+                            "image"
+                          ]
+                        },
+                        "video_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "mapping_revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/folder-shares/revoke": {
+      "post": {
+        "summary": "Revoke the caller's folder share",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "share_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "share_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/content": {
+      "get": {
+        "summary": "Version-conditional file content with standard HTTP Range",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Complete content",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial content"
+          },
+          "304": {
+            "description": "Unmodified"
+          },
+          "412": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Unsatisfiable Range"
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/file-deletions": {
+      "post": {
+        "summary": "Persist an idempotent permanent deletion intent",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "source_path": {
+                    "type": "string"
+                  },
+                  "source_version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "source_path",
+                  "source_version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/file-copies": {
+      "post": {
+        "summary": "Persist an idempotent exclusive copy intent",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "source_path": {
+                    "type": "string"
+                  },
+                  "source_version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "target_parent": {
+                    "type": "string",
+                    "description": "Relative destination directory, empty for root"
+                  },
+                  "target_name": {
+                    "type": "string",
+                    "description": "Optional single filename"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "source_path",
+                  "source_version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "summary": "Most recent 100 jobs owned by the current principal",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Original job result and verification state",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/cancel": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Stop dispatch and settle current work",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "summary": "Register an owned resumable HTTP upload",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "path",
+                  "size_bytes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ]
+      },
+      "get": {
+        "summary": "List the current owner’s latest 100 uploads",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uploads": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "root_id": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "temporary_path": {
+                            "type": "string",
+                            "description": "Service-managed relative path. HTTP uploads use the content endpoint."
+                          },
+                          "expected_size": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "state": {
+                            "enum": [
+                              "preparing",
+                              "registered",
+                              "receiving",
+                              "ready",
+                              "committing",
+                              "cancelling",
+                              "completed",
+                              "cancelled",
+                              "failed",
+                              "needs_verification"
+                            ]
+                          },
+                          "final_path": {
+                            "type": "string"
+                          },
+                          "error_code": {
+                            "type": "string"
+                          },
+                          "created_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "updated_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        },
+                        "description": "Durable upload metadata. Query the individual upload for its current confirmed offset."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Upload state and actual resume offset",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}/content": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "summary": "Append at actual offset using Content-Length, at most 8 MiB per request",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 8388608
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}/complete": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Verify and publish once with exclusive naming",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}/cancel": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Cancel and verify owned temporary cleanup, preserving published files",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reload": {
+      "post": {
+        "summary": "Reload principal keys and grants, administrator only",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "summary": "Read this API specification",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "post": {
+        "summary": "Authenticate a configured NAS local user",
+        "description": "HTTPS, same-origin JSON request. The NAS password is held only in process memory until the current authenticated credential expires. Guests and domain principals are not supported by this adapter.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    },
+                    "expires_ms": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Current authenticated identity",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/logout": {
+      "post": {
+        "summary": "Revoke this browser token",
+        "description": "Requires X-NFM-Request: 1 and same origin. Already accepted durable tasks can use credentials until the user’s current authenticated credential expires.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/directories": {
+      "post": {
+        "summary": "Exclusively create a directory",
+        "description": "Requires upload permission and NAS create permission. Existing targets are preserved.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/service": {
+      "get": {
+        "summary": "Minimal instance identity before authentication",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "deployment_binding": {
+                      "type": "boolean"
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "api_version": {
+                      "type": "integer"
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "client_sessions": {
+                      "type": "boolean"
+                    },
+                    "trust_required": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "service",
+                    "instance_id",
+                    "trust_required"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/deployment-binding": {
+      "get": {
+        "summary": "Configured deployment binding for publication through a trusted NAS endpoint",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Deployment binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "binding_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "service": {
+                      "type": "string"
+                    },
+                    "api_version": {
+                      "type": "integer"
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "nas_endpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "protocol": {
+                            "type": "string",
+                            "enum": [
+                              "smb",
+                              "webdav"
+                            ]
+                          },
+                          "base_url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "protocol",
+                          "base_url"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "binding_version",
+                    "service",
+                    "api_version",
+                    "instance_id",
+                    "base_url",
+                    "nas_endpoints"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deployment binding is disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client-sessions": {
+      "post": {
+        "summary": "Issue a NAS-authenticated native client session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": "string",
+                      "writeOnly": true
+                    },
+                    "token_type": {
+                      "type": "string"
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "client_id": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "expires_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "instance_id",
+                    "client_id",
+                    "expires_ms"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "description": "Requires a verified NAS deployment binding before sending credentials. Instance ID equality alone does not establish that binding. Password remains in server process memory until expiry. No browser cookie is issued.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "instance_id": {
+                    "type": "string"
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 64
+                  },
+                  "username": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "instance_id",
+                  "client_id",
+                  "username",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client-sessions/revoke": {
+      "post": {
+        "summary": "Revoke only the current native client session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "revoked"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
+      }
+    },
+    "/api/v1/protocol-uploads": {
+      "get": {
+        "summary": "List the current NAS user protocol upload tasks",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uploads": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProtocolUpload"
+                      }
+                    }
+                  },
+                  "required": [
+                    "uploads"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Register an owned isolated SMB or WebDAV upload namespace",
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "Requires upload and upload_finalize grants plus upload_delegations mapping. Only state=registered returns temporary_path. The host writes that exact path using its existing NAS protocol, closes its writer, then calls complete. Replays return the original task with HTTP 200.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "enum": [
+                      "smb",
+                      "webdav"
+                    ]
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "path",
+                  "size_bytes",
+                  "protocol"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/protocol-uploads/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read owned upload state without adopting arbitrary files",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
+      }
+    },
+    "/api/v1/protocol-uploads/{id}/complete": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Verify identity, length and destination ACL, then publish with exclusive naming",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "description": "Requires upload_finalize. A lost response can be retried using this same task ID. Completed output is verified before an outstanding ACL finalization. Content integrity level is length, identity and fsync, without a full-file hash. Client must close the SMB/WebDAV writer first."
+      }
+    },
+    "/api/v1/protocol-uploads/{id}/cancel": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Clean only this owned temporary namespace",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "description": "Requires upload_cleanup. Published files are preserved. Foreign objects, hard links, symlinks and unknown children produce a verification/cleanup result instead of recursive deletion."
+      }
+    },
+    "/api/v1/upload-events": {
+      "get": {
+        "summary": "Read confirmed publications for the current owner and configured root",
+        "description": "Requires read permission. Saves completion and its event in one database transaction. Pagination cursors are scoped to owner, root and service instance. HTTP 410 event_cursor_expired requires fetching retained history with after=0 and reconciling upload records. Expiry and capacity pruning run on new events or event reads. No historical backfill is performed by migration.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Retained event page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UploadEvent"
+                      }
+                    },
+                    "next_after": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "removed_through": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "removed_count": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "events",
+                    "next_after",
+                    "more",
+                    "removed_through",
+                    "removed_count"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Cursor expired or belongs to a later database snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/file-monitoring": {
+      "get": {
+        "summary": "Read coverage for a configured monitored root",
+        "description": "Requires root read permission. Status reads only in-memory counters and never scans the NAS. Worker keys are excluded. Local mount paths and identities are private.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current monitoring coverage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/file-monitoring/candidates": {
+      "get": {
+        "summary": "Read observed changes visible to the current NAS account",
+        "description": "Checks actual read access and current object metadata for each candidate. External writes remain writing or awaiting_verification. confirmed_upload requires an exact retained NFM publication object and version match. Uploader is unknown unless this match succeeds. A page scans at most 100 retained rows and returns at most 20 readable rows. Preserve next_before even for an empty page when more is true. New changes can move items between pages, so deduplicate by id and refresh from the beginning.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque next_before from the same root and monitoring deployment."
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "description": "Optional restricted MP4 picker. Requires video_manage, read, and list and returns only settled MP4s with readable parents and no current video association.",
+            "schema": {
+              "const": "video_replacement"
+            }
+          },
+          {
+            "name": "video_id",
+            "in": "query",
+            "description": "If selecting an MP4 for this video, excludes versions with a keep decision. The latest closed candidate can be reopened deliberately through its own action.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "recording_output_id",
+            "in": "query",
+            "description": "Observation ID of a discovered MP4. Lists possible sources in the same monitored root and relative directory, using the stem and configured literal suffixes. Requires root read and list grants and current NAS access. The output's current observed version must match. Results use the same pagination, and a match is a hint pending user confirmation. This filter and purpose are mutually exclusive.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Readable observations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "candidates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MonitoringCandidate"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "candidates",
+                    "next_before",
+                    "more"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/file-monitoring/resume": {
+      "post": {
+        "summary": "Resume a bounded reconciliation for a known gap",
+        "description": "Requires root read permission and the usual browser mutation header. Queues one continuation. It shares the existing iterator while paused and does not reset event history. Configuration, unavailable roots and watch limits require administrator action.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "root_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "No pending reconciliation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requested": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Continuation queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/file-monitoring/changes": {
+      "get": {
+        "summary": "Read retained filesystem changes with current directory permissions",
+        "description": "Requires configured root read and list grants. The current NAS account must be able to open and list both recorded parent directories. Parent identities can resolve after a directory rename. Rows are ordered by persistent sequence descending. The timestamp is the observed event time. New history starts when enabled, with explicit registration, restart or overflow gaps. A retained event-paired rename reports observed path movement and does not certify media integrity. Pagination scans at most 100 rows and returns at most 20 authorized rows. Deduplicate by sequence. Retention pruning runs during writes and history reads.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized retained changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MonitoringChange"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "next_before": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "removed_count": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "retention_days": {
+                      "type": "integer"
+                    },
+                    "max_records": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "changes",
+                    "more",
+                    "next_before",
+                    "removed_count",
+                    "retention_days",
+                    "max_records"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/file-monitoring/candidates/{id}/inspect": {
+      "post": {
+        "summary": "Inspect a stable candidate header with bounded NAS reads",
+        "description": "Explicit read-authorized request. Uses the current candidate id and the readable version returned by the candidate list. The server rechecks NAS read access and both local observation and readable versions. One global inspection, five-second operation budget, at most 64 KiB and 128 reads. Same-version results are reused after current permission and metadata checks. Facts are retained with the candidate and invalidated on observed writes or version changes. Results describe headers and supported image dimensions. Full media integrity, upload completion, decoding, processing admission and publication require later verification. Stable failures include candidate_not_ready (409), source_changed (409), precondition_failed (412), queue_full (429), permission_denied (403), and timeout (504). Worker credentials are excluded.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current bounded inspection result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "inspection": {
+                      "$ref": "#/components/schemas/HeaderInspection"
+                    },
+                    "cached": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "inspection",
+                    "cached"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos": {
+      "get": {
+        "summary": "List registered video mappings with current NAS access",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque next_before from the same root."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 20 visible mappings from at most 100 retained records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "videos": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/VideoMapping"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string"
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "videos",
+                    "next_before",
+                    "more"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Register an inspected video source with a stable logical ID",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution. Requires a settled MOV or MP4 candidate with matching object and version metadata. Registration creates an unpublished mapping without reading media bytes. A repeated registration of the same namespaced source version returns the existing ID. Registration records the caller for audit and does not grant publishing or replacement authority.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "candidate_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "candidate_id",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A source and video ID were registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "video_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "asset_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "mapping_revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "video_id",
+                    "asset_id",
+                    "created",
+                    "mapping_revision",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The source version was already registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "video_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "asset_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "mapping_revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 1
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "video_id",
+                    "asset_id",
+                    "created",
+                    "mapping_revision",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}": {
+      "get": {
+        "summary": "Resolve a stable video mapping with current NAS permission",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authorized mapping metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoMapping"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/verify": {
+      "post": {
+        "summary": "Explicitly verify the unchanged source at its known parent and name",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution. Uses mapping_revision as a compare-and-swap guard. Local and readable object/version identities remain immutable. A restart gap may be acknowledged only when the registered source still matches.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "mapping_revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Known source location verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoMapping"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/relocate": {
+      "post": {
+        "summary": "Recover the location of the same registered object and version",
+        "description": "Requires a monitored root with read and list grants plus current NAS directory enumeration and file read access. Workers are excluded. IDs, source versions and location records persist independently of candidate and event-history retention. File moves are applied from newly captured paired events in the monitor transaction before history pruning. Directory ancestors resolve through current watched parent identities. Every response rechecks local and NAS object/version metadata. Replacements require verification. A creator may see an ID-only unavailable entry when its parent location is unavailable. Concurrent location changes return video_mapping_changed. No media bytes are read for catalog location resolution. Explicitly selects a settled candidate after an unpaired move or a coverage gap. The candidate must match both registered object/version namespaces. This route does not replace content or publish a new asset.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "candidate_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "candidate_id",
+                  "version",
+                  "mapping_revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Source location recovered with the same video ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoMapping"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/replacement": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReplacementVideoID"
+        }
+      ],
+      "get": {
+        "summary": "Review the latest replacement candidate or keep decision",
+        "description": "Requires explicit video_manage, read and list grants and current source access. Candidate file details are returned only when both saved object versions are still verified and currently readable.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReplacementDetails"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Save an explicitly selected MP4 candidate pending full media verification",
+        "description": "Requires the same access as review. Rechecks the mapping revision, stable inspection, source and output namespaces, and caller permissions. Duplicate pending proposals are idempotent. A proposal does not modify either file, switch the current asset or publish anything.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacementProposal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReplacementDetails"
+          },
+          "201": {
+            "$ref": "#/components/responses/ReplacementDetails"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/replacement/keep": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReplacementVideoID"
+        }
+      ],
+      "post": {
+        "summary": "Keep the current video version and close the named candidate",
+        "description": "Requires the same access as review. Requires the current mapping revision and latest candidate ID. Records the keep decision without writing any files. An identical repeat returns the same decision.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoReplacementDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReplacementDetails"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/replacement/reopen": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReplacementVideoID"
+        }
+      ],
+      "post": {
+        "summary": "Explicitly reopen the latest kept candidate if the same MP4 is still readable and unchanged",
+        "description": "Requires video_manage, read and list grants, current source access and mapping revision, and the latest kept candidate ID. Rechecks the local and NAS identities and versions. Archives the keep decision and issues a fresh candidate ID. An identical retry can only return the already-reopened pending result; it cannot undo a newer decision. Does not write media files or publish a version.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoReplacementDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ReplacementDetails"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/replacement/checks": {
+      "parameters": [{ "$ref": "#/components/parameters/ReplacementVideoID" }],
+      "get": {
+        "summary": "Read the current manager's latest media check for this registered video",
+        "description": "Requires a configured media verification root and video_manage, read and list grants. Returns null until this account enqueues a check. No lease secrets, source paths or object identifiers are disclosed.",
+        "parameters": [{ "$ref": "#/components/parameters/MediaCheckRoot" }],
+        "responses": {
+          "200": {
+            "description": "The latest check or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "check": { "anyOf": [{ "type": "null" }, { "$ref": "#/components/schemas/MediaCheck" }] } },
+                  "required": ["check"]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      },
+      "post": {
+        "summary": "Explicitly queue verification for the current pending replacement candidate",
+        "description": "Pins the registered source and selected candidate in both storage namespaces after checking the manager's actual file and directory access. This does not perform a media check or change publication.",
+        "parameters": [{
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": { "type": "string", "minLength": 8, "maxLength": 128 }
+        }],
+        "requestBody": { "$ref": "#/components/requestBodies/MediaCheckQueue" },
+        "responses": {
+          "201": { "$ref": "#/components/responses/MediaCheck" },
+          "200": { "$ref": "#/components/responses/MediaCheck" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/replacement/checks/{check}/cancel": {
+      "parameters": [
+        { "$ref": "#/components/parameters/ReplacementVideoID" },
+        { "name": "check", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } }
+      ],
+      "post": {
+        "summary": "Cancel a media check created by the current manager",
+        "description": "Fences future reads and renewals. Does not remove the candidate or any files.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "properties": { "root_id": { "type": "string" } },
+            "required": ["root_id"], "additionalProperties": false
+          } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/MediaCheck" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/publication": {
+      "get": {
+        "summary": "Read the current publication and share",
+        "description": "Requires access to the original and either video_manage or video_share on a configured sharing root.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current publication",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mapping_revision": {
+                      "type": "integer"
+                    },
+                    "published": {
+                      "type": "string",
+                      "enum": [
+                        "original",
+                        "encoded"
+                      ]
+                    },
+                    "can_publish": {
+                      "type": "boolean"
+                    },
+                    "can_share": {
+                      "type": "boolean"
+                    },
+                    "encoding_check_id": {
+                      "type": "string"
+                    },
+                    "share": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string",
+                              "format": "uri"
+                            },
+                            "expires_ms": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sharing or publishing permission required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Switch the published playback version",
+        "description": "Requires video_manage and the current mapping revision. An encoded target requires the latest decoded check and its verified private output.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "target": {
+                    "type": "string",
+                    "enum": [
+                      "original",
+                      "encoded"
+                    ]
+                  },
+                  "check_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "mapping_revision",
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Publication recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "published": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Publishing permission required"
+          },
+          "409": {
+            "description": "Stale mapping or unavailable output"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/share": {
+      "post": {
+        "summary": "Create or return the owner's active video share",
+        "description": "Requires video_share, read and list. The link resolves the published version of the video until expiry or revocation.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "mapping_revision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Active link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expires_ms": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expires_ms": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sharing permission required"
+          },
+          "409": {
+            "description": "Video is unpublished or changed"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/share/revoke": {
+      "post": {
+        "summary": "Revoke a video share",
+        "description": "The share owner with video_share can revoke the link and its playback sessions.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "share_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "share_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Link revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sharing permission required"
+          },
+          "404": {
+            "description": "Share unavailable"
+          }
+        }
+      }
+    },
+    "/s/{token}": {
+      "get": {
+        "summary": "Open a stable video or dynamic folder share",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "description": "Directory relative to the shared folder.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Forward folder-list cursor.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Backward folder-list cursor. Use one direction per request.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "description": "Open a video relative to the shared folder.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized video with its filename, or a paginated folder view",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Link or asset unavailable"
+          },
+          "429": {
+            "description": "Playback capacity reached"
+          }
+        }
+      }
+    },
+    "/folder-content/{token}": {
+      "get": {
+        "summary": "Stream a checked video within a folder share",
+        "description": "Validates the signed entry and exact version, directory identity, share expiry and current readable NAS scope before serving a single Range.",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "video/mp4",
+                "video/quicktime"
+              ]
+            }
+          },
+          {
+            "name": "entry",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Video bytes"
+          },
+          "206": {
+            "description": "Single byte range"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/play/{token}": {
+      "get": {
+        "summary": "Read the file bound to a playback session",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bound media",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/quicktime": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Single byte range from the bound media"
+          },
+          "404": {
+            "description": "Session or asset unavailable"
+          },
+          "416": {
+            "description": "Invalid range"
+          },
+          "429": {
+            "description": "Playback capacity reached"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/encoding/checks": {
+      "parameters": [{ "$ref": "#/components/parameters/ReplacementVideoID" }],
+      "post": {
+        "summary": "Queue an explicit encoding task with a fixed profile revision",
+        "description": "Requires private output storage and video management access to the current source. A pending manual replacement takes priority.",
+        "parameters": [{
+          "name": "Idempotency-Key", "in": "header", "required": true,
+          "schema": { "type": "string", "minLength": 8, "maxLength": 128 }
+        }],
+        "requestBody": {
+          "required": true, "content": { "application/json": { "schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "root_id": { "type": "string" },
+              "mapping_revision": { "type": "integer", "minimum": 1 },
+              "profile": { "$ref": "#/components/schemas/MediaEncodingProfile" }
+            },
+            "required": ["root_id", "mapping_revision", "profile"]
+          } } }
+        },
+        "responses": {
+          "201": { "$ref": "#/components/responses/MediaCheck" },
+          "200": { "$ref": "#/components/responses/MediaCheck" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/media-checks/claim": {
+      "post": {
+        "summary": "Claim an eligible verification task using a configured worker key",
+        "description": "A two-minute lease uses the manager's authorizations for manual tasks. Workers advertising assessments and the exact configured profile may receive a source-only lease under an enabled processing scope. Manual jobs are preferred. An empty queue or a full node returns 204 with Retry-After.",
+        "security": [{ "ApiKey": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "profiles": { "type": "array", "maxItems": 16, "items": { "$ref": "#/components/schemas/MediaEncodingProfile" } }, "assessments": { "type": "boolean", "default": false } }
+        } } } },
+        "responses": {
+          "200": {
+            "description": "Current lease and pinned source. Verification leases also return a candidate.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaCheckLease" } } }
+          },
+          "204": {
+            "description": "No eligible task or no free lease slot",
+            "headers": { "Retry-After": { "schema": { "type": "integer", "const": 30 } } }
+          },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/media-checks/{id}/renew": {
+      "parameters": [{ "$ref": "#/components/parameters/MediaCheckID" }],
+      "post": {
+        "summary": "Renew an unexpired, current attempt owned by the authenticated worker",
+        "security": [{ "ApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "properties": { "attempt_id": { "$ref": "#/components/schemas/MediaAttemptToken" } },
+            "required": ["attempt_id"], "additionalProperties": false
+          } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated expiry as Unix time in milliseconds",
+            "content": { "application/json": { "schema": {
+              "type": "object", "properties": { "lease_expires_ms": { "type": "integer", "format": "int64" } },
+              "required": ["lease_expires_ms"]
+            } } }
+          },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/media-checks/{id}/report": {
+      "parameters": [{ "$ref": "#/components/parameters/MediaCheckID" }],
+      "post": {
+        "summary": "Record media observations for the current attempt",
+        "description": "Revalidates the media versions under the manual manager's NAS identity or the configured automatic processing scope. Stores the report or assessment and finishes the lease. Replaying the same payload for the same attempt returns the original receipt. An assessment records a recommendation without publishing any asset.",
+        "security": [{ "ApiKey": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "properties": {
+              "attempt_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
+              "report": { "$ref": "#/components/schemas/MediaReport" },
+              "assessment": { "$ref": "#/components/schemas/MediaAssessment" }
+            },
+            "required": ["attempt_id"],
+            "oneOf": [{ "required": ["report"] }, { "required": ["assessment"] }],
+            "additionalProperties": false
+          } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/MediaCheck" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/media-checks/{id}/output": {
+      "parameters": [
+        { "$ref": "#/components/parameters/MediaCheckID" },
+        { "$ref": "#/components/parameters/MediaOutputAttempt" }
+      ],
+      "post": {
+        "summary": "Reserve private storage for this attempt's output",
+        "security": [{ "ApiKey": [] }],
+        "requestBody": {
+          "required": true, "content": { "application/json": { "schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "size_bytes": { "type": "integer", "minimum": 1 },
+              "sha256": { "$ref": "#/components/schemas/MediaDigest" }
+            },
+            "required": ["size_bytes", "sha256"]
+          } } }
+        },
+        "responses": {
+          "201": { "$ref": "#/components/responses/MediaOutput" },
+          "200": { "$ref": "#/components/responses/MediaOutput" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      },
+      "get": {
+        "summary": "Read the durable upload offset",
+        "security": [{ "ApiKey": [] }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/MediaOutput" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/media-checks/{id}/output/content": {
+      "parameters": [
+        { "$ref": "#/components/parameters/MediaCheckID" },
+        { "$ref": "#/components/parameters/MediaOutputAttempt" }
+      ],
+      "put": {
+        "summary": "Write up to 8 MiB at the last confirmed offset",
+        "description": "The final chunk closes and versions the private output. Read the confirmed offset before retrying a lost response.",
+        "security": [{ "ApiKey": [] }],
+        "parameters": [
+          { "name": "offset", "in": "query", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "requestBody": { "required": true, "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/MediaOutput" },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      },
+      "get": {
+        "summary": "Read back a closed byte range of a sealed output",
+        "security": [{ "ApiKey": [] }],
+        "parameters": [
+          { "name": "If-Match", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "Range", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^bytes=[0-9]+-[0-9]+$" } }
+        ],
+        "responses": {
+          "206": {
+            "description": "Versioned private output bytes",
+            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    },
+    "/api/v1/media-checks/{id}/inputs/{input}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/MediaCheckID" },
+        { "name": "input", "in": "path", "required": true, "schema": { "enum": ["source", "candidate"] } }
+      ],
+      "get": {
+        "summary": "Read a bounded closed byte range from one pinned task input",
+        "description": "Requires the current worker lease, an exact If-Match version from the claim and one explicit bounded range of at most 8 MiB. Query paths, suffix/open-ended and multi-range requests are not accepted. No media bytes are modified.",
+        "security": [{ "ApiKey": [] }],
+        "parameters": [
+          { "name": "X-NFM-Media-Attempt", "in": "header", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } },
+          { "name": "If-Match", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "Range", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^bytes=[0-9]+-[0-9]+$" } }
+        ],
+        "responses": {
+          "206": {
+            "description": "Current exact input byte range",
+            "headers": {
+              "ETag": { "schema": { "type": "string" } },
+              "Content-Range": { "schema": { "type": "string" } }
+            },
+            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "default": { "$ref": "#/components/responses/ReplacementError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "MediaCheckID": { "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } },
+      "MediaOutputAttempt": { "name": "X-NFM-Media-Attempt", "in": "header", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } },
+      "MediaCheckRoot": { "name": "root", "in": "query", "required": true, "schema": { "type": "string" } },
+      "ReplacementVideoID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      }
+    },
+    "responses": {
+      "MediaCheck": {
+        "description": "The current owner's verification task",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaCheck" } } }
+      },
+      "MediaOutput": {
+        "description": "Output reservation and confirmed byte offset",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaOutput" } } }
+      },
+      "ReplacementDetails": {
+        "description": "Current source mapping and latest candidate, if present",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/VideoReplacementDetail"
+            }
+          }
+        }
+      },
+      "ReplacementError": {
+        "description": "Stable authorization, inspection or candidate conflict code",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "requestBodies": {
+      "MediaCheckQueue": {
+        "required": true,
+        "content": { "application/json": { "schema": {
+          "type": "object",
+          "properties": {
+            "root_id": { "type": "string" },
+            "replacement_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
+            "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 }
+          },
+          "required": ["root_id", "replacement_id", "mapping_revision"], "additionalProperties": false
+        } } }
+      }
+    },
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "nfm.<principal-id>.<random-secret>"
+      },
+      "BrowserSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "nfm_session"
+      },
+      "ClientSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "nfm-session.<opaque token>, issued only after the host has verified its NAS deployment binding."
+      },
+      "ClientID": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-NFM-Client",
+        "description": "Must equal the client_id bound to this native session."
+      }
+    },
+    "schemas": {
+      "ClientProtocolMapping": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "smb",
+              "webdav"
+            ]
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "share": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "protocol",
+          "base_url",
+          "path"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "additionalProperties": false
+      },
+      "FileInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "modified_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string",
+            "description": "Opaque object metadata version"
+          }
+        },
+        "required": [
+          "name",
+          "directory",
+          "size",
+          "modified_ms",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "Job": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "copy",
+              "delete"
+            ]
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "stopping",
+              "stopped",
+              "succeeded",
+              "failed",
+              "partial",
+              "needs_verification"
+            ]
+          },
+          "request": {
+            "type": "object"
+          },
+          "result": {
+            "type": "object"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cancel_requested": {
+            "type": "boolean"
+          },
+          "confirmed_items": {
+            "type": "integer"
+          },
+          "confirmed_bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "request",
+          "created_ms",
+          "updated_ms",
+          "cancel_requested",
+          "confirmed_items",
+          "confirmed_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "Upload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "temporary_path": {
+            "type": "string",
+            "description": "Service-managed relative path. HTTP uploads use the content endpoint."
+          },
+          "expected_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "enum": [
+              "preparing",
+              "registered",
+              "receiving",
+              "ready",
+              "committing",
+              "cancelling",
+              "completed",
+              "cancelled",
+              "failed",
+              "needs_verification"
+            ]
+          },
+          "final_path": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "root_id",
+          "path",
+          "temporary_path",
+          "expected_size",
+          "received_bytes",
+          "state",
+          "integrity",
+          "created_ms",
+          "updated_ms"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolUpload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "temporary_path": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "final_path": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "cleanup_error_code": {
+            "type": "string"
+          },
+          "expected_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "root_id",
+          "protocol",
+          "path",
+          "expected_size",
+          "received_bytes",
+          "state",
+          "created_ms",
+          "updated_ms"
+        ],
+        "additionalProperties": false
+      },
+      "UploadEvent": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "http_upload",
+              "protocol_upload"
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "root_revision": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "object_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "modified_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "committed_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transport_hint": {
+            "type": "string",
+            "enum": [
+              "smb",
+              "webdav"
+            ],
+            "description": "Client-declared hint for protocol uploads."
+          }
+        },
+        "required": [
+          "sequence",
+          "source_kind",
+          "source_id",
+          "root_id",
+          "root_revision",
+          "path",
+          "object_id",
+          "version",
+          "size_bytes",
+          "modified_ms",
+          "committed_ms"
+        ]
+      },
+      "MonitoringStatus": {
+        "type": "object",
+        "properties": {
+          "watch_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "pending_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gap_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "overflow_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Cumulative overflow signal count, including legacy totals. Kernel overflow signals do not quantify all individual kernel events lost."
+          },
+          "dropped_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "scanned_entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "initializing",
+              "on_demand",
+              "watching",
+              "reconciling",
+              "degraded",
+              "stopped"
+            ]
+          },
+          "reconciliation_pending": {
+            "type": "boolean"
+          },
+          "scan_paused": {
+            "type": "boolean"
+          },
+          "gap_code": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "coalesced_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Write and attribute notifications merged within control-event barriers."
+          },
+          "queue_dropped_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kernel_overflow_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "history_dropped_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "event_queue_depth": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "watch_count",
+          "pending_count",
+          "gap_count",
+          "overflow_count",
+          "dropped_count",
+          "scanned_entries",
+          "updated_ms",
+          "root_id",
+          "state",
+          "reconciliation_pending",
+          "scan_paused",
+          "coalesced_count",
+          "queue_dropped_count",
+          "kernel_overflow_count",
+          "history_dropped_count",
+          "event_queue_depth"
+        ]
+      },
+      "FileShareOptions": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "video",
+              "folder",
+              "image"
+            ]
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "video_id",
+                "path",
+                "mapping_revision",
+                "source_ready",
+                "current",
+                "bound",
+                "published"
+              ],
+              "properties": {
+                "video_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "mapping_revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "encoding_check_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "source_ready": {
+                  "type": "boolean"
+                },
+                "current": {
+                  "type": "boolean"
+                },
+                "bound": {
+                  "type": "boolean"
+                },
+                "published": {
+                  "type": "boolean"
+                },
+                "using_encoding": {
+                  "type": "boolean"
+                },
+                "share": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "url",
+                    "expires_ms"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$"
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expires_ms": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "share": {
+            "type": "object",
+            "required": [
+              "id",
+              "url",
+              "expires_ms"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "expires_ms": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        }
+      },
+      "MonitoringCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "signal": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "modified_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "observed_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "writing",
+              "awaiting_verification",
+              "confirmed_upload"
+            ]
+          },
+          "uploader": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "current_account",
+              "nfm_account"
+            ]
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/HeaderInspection"
+          },
+          "inspection_ready": {
+            "type": "boolean",
+            "description": "The observed snapshot has settled and matches current metadata. Submission confirmation may precede readiness."
+          },
+          "video_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "video_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "video_state": {
+            "type": "string"
+          },
+          "recording_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Metadata-only recording discovery for an opted-in root, including snapshots from a write in progress. Returned to callers with list and read access. This ID is eligible for first checked registration and does not imply format validation, upload completion, or publishing."
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "signal",
+          "version",
+          "size_bytes",
+          "modified_ms",
+          "observed_ms",
+          "state",
+          "uploader",
+          "inspection_ready"
+        ]
+      },
+      "MonitoringChange": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "created",
+              "renamed",
+              "moved",
+              "removed",
+              "path_changed",
+              "gap"
+            ]
+          },
+          "directory": {
+            "type": "boolean"
+          },
+          "old_path": {
+            "type": "string"
+          },
+          "new_path": {
+            "type": "string"
+          },
+          "observed_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "kind",
+          "directory",
+          "observed_ms"
+        ]
+      },
+      "HeaderInspection": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "header_recognized",
+              "empty",
+              "unrecognized",
+              "invalid_header",
+              "budget_exceeded"
+            ]
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "bytes_read": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65536
+          },
+          "checked_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "const": 1
+          }
+        },
+        "required": [
+          "status",
+          "bytes_read",
+          "checked_ms",
+          "revision"
+        ]
+      },
+      "MediaAttemptToken": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+      "MediaDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "MediaEncodingProfile": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,34}[a-z0-9])?$" },
+          "revision": { "$ref": "#/components/schemas/MediaDigest" }
+        },
+        "required": ["name", "revision"],
+        "additionalProperties": false
+      },
+      "MediaCheck": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "#/components/schemas/MediaAttemptToken" },
+          "video_id": { "anyOf": [{ "$ref": "#/components/schemas/MediaAttemptToken" }, { "const": "" }], "description": "May be empty for an assessed recording without a video mapping." },
+          "replacement_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
+          "kind": { "enum": ["verification", "encoding", "assessment"] },
+          "profile": { "$ref": "#/components/schemas/MediaEncodingProfile" },
+          "assessment": {
+            "type": "object",
+            "properties": {
+              "rule_revision": { "$ref": "#/components/schemas/MediaDigest" },
+              "skip_bitrate_bps": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["rule_revision", "skip_bitrate_bps"]
+          },
+          "mapping_revision": { "type": "integer", "minimum": 1 },
+          "state": { "enum": ["queued", "leased", "cancelled", "invalidated", "attempts_exhausted", "reported"] },
+          "attempts": { "type": "integer", "minimum": 0, "maximum": 3 },
+          "updated_ms": { "type": "integer", "format": "int64" },
+          "report": { "$ref": "#/components/schemas/MediaReportSummary" }
+        },
+        "required": ["id", "video_id", "kind", "mapping_revision", "state", "attempts", "updated_ms"]
+      },
+      "MediaCheckInput": {
+        "type": "object",
+        "properties": {
+          "size_bytes": { "type": "integer", "format": "int64", "minimum": 1 },
+          "version": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "media_type": { "type": "string" }
+        },
+        "required": ["size_bytes", "version", "media_type"]
+      },
+      "MediaCheckLease": {
+        "type": "object",
+        "properties": {
+          "check": { "$ref": "#/components/schemas/MediaCheck" },
+          "attempt_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
+          "lease_expires_ms": { "type": "integer", "format": "int64" },
+          "max_range_bytes": { "const": 8388608 },
+          "source": { "$ref": "#/components/schemas/MediaCheckInput" },
+          "candidate": { "$ref": "#/components/schemas/MediaCheckInput" }
+        },
+        "required": ["check", "attempt_id", "lease_expires_ms", "max_range_bytes", "source"]
+      },
+      "MediaOutput": {
+        "type": "object",
+        "properties": {
+          "size_bytes": { "type": "integer", "minimum": 1 },
+          "offset": { "type": "integer", "minimum": 0 },
+          "sha256": { "$ref": "#/components/schemas/MediaDigest" },
+          "version": { "$ref": "#/components/schemas/MediaDigest" },
+          "state": { "enum": ["receiving", "ready"] }
+        },
+        "required": ["size_bytes", "offset", "sha256", "state"]
+      },
+      "MediaReportInput": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size_bytes": { "type": "integer", "format": "int64", "minimum": 1 },
+          "transfer_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "disk_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "video_tracks": { "type": "integer", "minimum": 0, "maximum": 32 },
+          "audio_tracks": { "type": "integer", "minimum": 0, "maximum": 32 },
+          "subtitle_tracks": { "type": "integer", "minimum": 0, "maximum": 32 },
+          "duration_ms": { "type": "integer", "format": "int64", "minimum": 0, "description": "Zero when not available." },
+          "decoded_ms": { "type": "integer", "format": "int64", "minimum": 0 },
+          "decoded_video_frames": { "type": "integer", "format": "int64", "minimum": 0 }
+        },
+        "required": ["version", "size_bytes", "transfer_sha256", "disk_sha256", "video_tracks", "audio_tracks", "subtitle_tracks", "duration_ms", "decoded_ms", "decoded_video_frames"],
+        "additionalProperties": false
+      },
+      "MediaReportFailure": {
+        "enum": ["probe_failed", "probe_container_unsupported", "probe_invalid", "video_track_missing", "audio_codec_unsupported", "decode_failed", "decode_incomplete", "trial_profile_unsupported"]
+      },
+      "MediaReport": {
+        "type": "object",
+        "properties": {
+          "schema_version": { "const": 1 },
+          "tool_version": { "type": "string", "pattern": "^[A-Za-z0-9.+_~:-]{1,80}$" },
+          "source": { "$ref": "#/components/schemas/MediaReportInput" },
+          "candidate": { "$ref": "#/components/schemas/MediaReportInput" },
+          "failed_input": { "enum": ["source", "candidate"] },
+          "failure_code": { "$ref": "#/components/schemas/MediaReportFailure" },
+          "layout_differs": { "type": "boolean" },
+          "frames_differ": { "type": "boolean" }
+        },
+        "required": ["schema_version", "tool_version", "source"],
+        "dependentRequired": { "failed_input": ["failure_code"], "failure_code": ["failed_input"] },
+        "additionalProperties": false
+      },
+      "MediaAssessment": {
+        "type": "object",
+        "properties": {
+          "rule_revision": { "$ref": "#/components/schemas/MediaDigest" },
+          "source": { "$ref": "#/components/schemas/MediaReportInput" },
+          "outcome": { "enum": ["skip", "encode_recommended", "needs_review"] },
+          "reason": { "enum": ["matches_profile", "picture_constraints", "codec_differs", "bitrate_above_target", "probe_failed", "probe_container_unsupported", "probe_invalid", "video_track_missing", "audio_codec_unsupported", "profile_incompatible", "metrics_unavailable"] },
+          "codec": { "enum": ["h264", "hevc", "other"] },
+          "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
+          "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
+          "fps_milli": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+          "bitrate_bps": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["rule_revision", "source", "outcome", "reason"],
+        "additionalProperties": false
+      },
+      "MediaReportSummary": {
+        "type": "object",
+        "properties": {
+          "outcome": { "enum": ["decoded", "needs_review", "input_failed", "skip", "encode_recommended"] },
+          "observations": {
+            "type": "array",
+            "items": { "enum": ["duration_unavailable", "duration_differs", "decoded_duration_short", "video_track_count_differs", "audio_track_count_differs", "subtitle_track_count_differs", "candidate_not_smaller", "media_layout_differs", "frame_count_differs", "matches_profile", "picture_constraints", "codec_differs", "bitrate_above_target", "probe_failed", "probe_container_unsupported", "probe_invalid", "video_track_missing", "audio_codec_unsupported", "profile_incompatible", "metrics_unavailable"] }
+          },
+          "failed_input": { "enum": ["source", "candidate"] },
+          "failure_code": { "$ref": "#/components/schemas/MediaReportFailure" },
+          "received_ms": { "type": "integer", "format": "int64" }
+        },
+        "required": ["outcome", "observations", "received_ms"]
+      },
+      "ReplacementProposal": {
+        "type": "object",
+        "properties": {
+          "root_id": { "type": "string" },
+          "candidate_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "version": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 },
+          "confirmed": { "const": true }
+        },
+        "required": ["root_id", "candidate_id", "version", "mapping_revision", "confirmed"],
+        "additionalProperties": false
+      },
+      "VideoReplacementDecision": {
+        "type": "object",
+        "properties": {
+          "root_id": { "type": "string" },
+          "replacement_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 }
+        },
+        "required": ["root_id", "replacement_id", "mapping_revision"],
+        "additionalProperties": false
+      },
+      "VideoReplacementDetail": {
+        "type": "object",
+        "properties": {
+          "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 },
+          "source_path": { "type": "string" },
+          "source_ready": { "type": "boolean", "description": "The original is readable and matches the registered file version." },
+          "replacement": {
+            "anyOf": [
+              { "type": "null" },
+              { "$ref": "#/components/schemas/VideoReplacement" }
+            ]
+          }
+        },
+        "required": ["mapping_revision", "source_path", "replacement"]
+      },
+      "VideoReplacement": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "state": { "enum": ["pending_media_check", "kept_current"] },
+          "stale_mapping": { "type": "boolean" },
+          "output_path": { "type": "string" },
+          "output_size_bytes": { "type": "integer", "format": "int64", "minimum": 1 },
+          "created_ms": { "type": "integer", "format": "int64" },
+          "decided_ms": { "type": "integer", "format": "int64" },
+          "can_reopen": { "description": "The latest keep decision can be explicitly reviewed for reopen. The server rechecks identity, permissions and reservations on the write.", "const": true }
+        },
+        "required": ["id", "state", "stale_mapping", "created_ms"]
+      },
+      "VideoMapping": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "tracked",
+              "location_pending",
+              "needs_verification",
+              "missing"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "mapping_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "media_verification": {
+            "type": "string",
+            "enum": ["unverified", "header_only"]
+          },
+          "published": {
+            "type": "boolean"
+          },
+          "can_verify": {
+            "type": "boolean"
+          },
+          "can_manage_publication": {
+            "type": "boolean"
+          },
+          "can_manage_replacement": {
+            "description": "Present only for a currently authorized video manager with a verifiable source or parent.",
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "asset_id",
+          "root_id",
+          "state",
+          "mapping_revision",
+          "created_ms",
+          "updated_ms",
+          "media_verification",
+          "published",
+          "can_verify"
+        ]
+      }
+    }
+  }
+}

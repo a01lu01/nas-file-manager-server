@@ -1,0 +1,329 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type activeCheck struct {
+	Instance string `json:"instance_id"`
+	Task     lease  `json:"lease"`
+}
+
+type inputReport struct {
+	Bytes evidence   `json:"file"`
+	Media inspection `json:"media"`
+}
+
+type checkReport struct {
+	SchemaVersion int               `json:"schema_version"`
+	Status        string            `json:"status"`
+	Instance      string            `json:"instance_id"`
+	CheckID       string            `json:"check_id"`
+	AttemptID     string            `json:"attempt_id"`
+	Revision      int64             `json:"mapping_revision"`
+	Source        inputReport       `json:"source"`
+	Candidate     inputReport       `json:"candidate"`
+	Observations  []string          `json:"observations"`
+	FailedInput   string            `json:"failed_input,omitempty"`
+	FailureCode   string            `json:"failure_code,omitempty"`
+	ToolVersion   string            `json:"tool_version"`
+	CompletedMS   int64             `json:"completed_ms"`
+	Execution     encodeExecution   `json:"encoding_execution,omitzero"`
+	Assessment    *assessmentResult `json:"assessment,omitempty"`
+}
+
+type runResult struct {
+	Status     string `json:"status"`
+	CheckID    string `json:"check_id,omitempty"`
+	RetryAfter int    `json:"retry_after_seconds,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
+}
+
+func keepLease(ctx context.Context, renew func(context.Context) (time.Time, error), expires time.Time, interval time.Duration, lost context.CancelCauseFunc) {
+	wait := interval
+	for {
+		remaining := time.Until(expires)
+		if remaining <= 0 {
+			lost(fault("media_check_lease_lost"))
+			return
+		}
+		if pause(ctx, min(wait, remaining/2)) != nil {
+			return
+		}
+		call, cancel := context.WithDeadline(ctx, expires)
+		rpc, timeout := context.WithTimeout(call, 8*time.Second)
+		renewed, err := renew(rpc)
+		timeout()
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			expires, wait = renewed, interval
+			continue
+		}
+		if !canRetry(err) && !errors.Is(err, context.DeadlineExceeded) {
+			lost(err)
+			return
+		}
+		wait = 2 * time.Second
+	}
+}
+
+func (w *workArea) reserveInputs(dir *os.Root, task lease, used int64) error {
+	if task.Source.Bytes > w.c.Quota || task.Candidate.Bytes > w.c.Quota-task.Source.Bytes {
+		return fault("workspace_quota")
+	}
+	required := task.Source.Bytes + task.Candidate.Bytes
+	for _, role := range []string{"source", "candidate"} {
+		if role == "candidate" && (task.encoding() || task.assessing()) {
+			continue
+		}
+		input := task.Source
+		if role == "candidate" {
+			input = task.Candidate
+		}
+		state, err := readInputState(dir, role, input)
+		if err != nil {
+			return err
+		}
+		required -= state.Bytes
+	}
+	return w.reserve(required+(2<<20), used)
+}
+
+func (w *workArea) finish(ctx context.Context, api *apiClient, active activeCheck, report checkReport, checkpoint string) (runResult, error) {
+	validStatus := report.Status == "checked_locally" || report.Status == "input_check_failed"
+	if report.Assessment != nil || active.Task.assessing() {
+		validStatus = active.Task.Check.Assessment != nil && report.Status == "assessed_locally" && report.Assessment != nil
+	}
+	if report.SchemaVersion != 1 || !validStatus || report.Instance != active.Instance ||
+		report.CheckID != active.Task.Check.ID || report.AttemptID != active.Task.AttemptID ||
+		report.Revision != active.Task.Check.MappingRevision {
+		return runResult{}, fault("checkpoint_invalid")
+	}
+	if err := writeState(w.root, filepath.Join(report.CheckID, "latest-report.json"), report); err != nil {
+		return runResult{}, err
+	}
+	result := runResult{Status: "local_report_saved", CheckID: report.CheckID}
+	if report.FailureCode != "" {
+		result.Outcome = "input_failed"
+	}
+	if api.reports {
+		outcome, err := api.submitReport(ctx, report)
+		switch {
+		case err == nil:
+			result.Status, result.Outcome = "report_recorded", outcome
+		case codeOf(err) == "media_check_lease_lost", codeOf(err) == "source_changed":
+			result.Status = "report_stale"
+		default:
+			return runResult{}, err
+		}
+	}
+	if result.Status == "report_recorded" && report.Assessment != nil && report.Assessment.Outcome != "encode_recommended" {
+		for _, name := range []string{"source.media", "source.transfer.json"} {
+			err := w.root.Remove(filepath.Join(active.Task.Check.ID, active.Task.AttemptID, name))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return runResult{}, err
+			}
+		}
+	}
+	if err := w.root.Remove(checkpoint); err != nil {
+		return runResult{}, err
+	}
+	return result, nil
+}
+
+func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active activeCheck, dir *os.Root, expires time.Time) (checkReport, error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	heartbeat, stopHeartbeat := context.WithCancel(ctx)
+	done := make(chan struct{})
+	renew := func(call context.Context) (time.Time, error) { return api.renew(call, active.Task) }
+	go func() {
+		defer close(done)
+		keepLease(heartbeat, renew, expires, 30*time.Second, stop)
+	}()
+	defer func() {
+		stopHeartbeat()
+		<-done
+	}()
+
+	task := active.Task
+	buffer := make([]byte, min(w.c.RangeBytes, task.RangeLimit))
+	source, err := w.transfer(ctx, api, dir, task, "source", task.Source, buffer)
+	if err != nil {
+		return checkReport{}, err
+	}
+	// Check the external tool's directory still refers to the same open attempt.
+	full := filepath.Join(w.c.Directory, task.Check.ID, task.AttemptID)
+	pathInfo, statErr := os.Lstat(full)
+	dirInfo, openErr := dir.Stat(".")
+	if statErr != nil || openErr != nil || !os.SameFile(pathInfo, dirInfo) {
+		return checkReport{}, fault("work_mount_changed")
+	}
+	var report checkReport
+	switch {
+	case task.assessing():
+		report, err = w.assessRecording(ctx, dir, task, source)
+	case task.encoding():
+		if task.Check.Assessment != nil {
+			report, err = w.assessRecording(ctx, dir, task, source)
+			if err != nil || report.Assessment == nil || report.Assessment.Outcome != "encode_recommended" {
+				break
+			}
+		}
+		report, err = w.inspectEncoding(ctx, api, dir, task, source, buffer)
+	default:
+		report, err = w.inspectPair(ctx, api, dir, task, source, buffer)
+	}
+	if err != nil {
+		return checkReport{}, err
+	}
+	stopHeartbeat()
+	<-done
+	if err := context.Cause(ctx); err != nil {
+		return checkReport{}, err
+	}
+	if _, err := renew(ctx); err != nil {
+		return checkReport{}, err
+	}
+	if _, err := w.free(); err != nil {
+		return checkReport{}, err
+	}
+	if err := context.Cause(ctx); err != nil {
+		return checkReport{}, err
+	}
+	report.SchemaVersion, report.Instance, report.CheckID = 1, active.Instance, task.Check.ID
+	report.AttemptID, report.Revision = task.AttemptID, task.Check.MappingRevision
+	report.ToolVersion, report.CompletedMS = w.c.ToolVersion, time.Now().UnixMilli()
+	return report, nil
+}
+
+func (w *workArea) inspectPair(ctx context.Context, api *apiClient, dir *os.Root, task lease, source evidence, buffer []byte) (checkReport, error) {
+	candidate, err := w.transfer(ctx, api, dir, task, "candidate", task.Candidate, buffer)
+	if err != nil {
+		return checkReport{}, err
+	}
+	tools, release, err := w.cpuTools(ctx)
+	if err != nil {
+		return checkReport{}, err
+	}
+	defer release()
+	sourceMedia, err := tools.inspect(ctx, dir.Name(), "source.media", task.Source.MediaType)
+	failedInput, failureCode := "", deterministicMediaFailure(err)
+	var candidateMedia inspection
+	switch {
+	case failureCode != "":
+		failedInput = "source"
+	case err == nil:
+		candidateMedia, err = tools.inspect(ctx, dir.Name(), "candidate.media", task.Candidate.MediaType)
+		if failureCode = deterministicMediaFailure(err); failureCode != "" {
+			failedInput = "candidate"
+		}
+	}
+	if err != nil && failureCode == "" {
+		return checkReport{}, err
+	}
+	flags, status := []string{}, "input_check_failed"
+	if failedInput == "" {
+		flags = append(flags, compareMedia(sourceMedia, candidateMedia)...)
+		status = "checked_locally"
+	}
+	return checkReport{Status: status, Source: inputReport{source, sourceMedia}, Candidate: inputReport{candidate, candidateMedia},
+		Observations: flags, FailedInput: failedInput, FailureCode: failureCode}, nil
+}
+
+func (w *workArea) runOnce(ctx context.Context, api *apiClient) (runResult, error) {
+	return w.runSlot(ctx, api, "active.json")
+}
+
+func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint string) (runResult, error) {
+	used, err := w.used()
+	if err != nil {
+		return runResult{}, err
+	}
+	if err := w.reserve(1, used); err != nil {
+		return runResult{}, err
+	}
+	instance, err := api.instance(ctx)
+	if err != nil {
+		return runResult{}, err
+	}
+	var active activeCheck
+	found, err := readState(w.root, checkpoint, &active)
+	if err != nil {
+		return runResult{}, err
+	}
+	var expires time.Time
+	if found {
+		if !active.Task.valid() || active.Instance != instance {
+			return runResult{}, fault("workspace_instance_mismatch")
+		}
+		reportPath := filepath.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
+		var report checkReport
+		saved, err := readState(w.root, reportPath, &report)
+		if err != nil {
+			return runResult{}, err
+		}
+		if saved {
+			return w.finish(ctx, api, active, report, checkpoint)
+		}
+		expires, err = api.renew(ctx, active.Task)
+		if err != nil && codeOf(err) == "media_check_lease_lost" {
+			if err := w.root.Remove(checkpoint); err != nil {
+				return runResult{}, err
+			}
+			return runResult{Status: "previous_attempt_expired", CheckID: active.Task.Check.ID}, nil
+		}
+		if err != nil {
+			return runResult{}, err
+		}
+	} else {
+		task, deadline, retry, err := w.claim(ctx, api)
+		if err != nil {
+			return runResult{}, err
+		}
+		if task.Check.ID == "" {
+			return runResult{Status: "no_task", RetryAfter: int(retry.Seconds())}, nil
+		}
+		var old checkReport
+		previous, err := readState(w.root, filepath.Join(task.Check.ID, "latest-report.json"), &old)
+		if err != nil {
+			return runResult{}, err
+		}
+		if !api.reports && previous && old.Instance == instance && old.CheckID == task.Check.ID && old.Revision == task.Check.MappingRevision {
+			return runResult{Status: "local_report_saved", CheckID: task.Check.ID}, nil
+		}
+		expires = deadline
+		active = activeCheck{instance, task}
+		if err := writeState(w.root, checkpoint, active); err != nil {
+			return runResult{}, err
+		}
+	}
+	dir, err := w.attempt(active.Task)
+	if err != nil {
+		return runResult{}, err
+	}
+	defer dir.Close()
+	if err := w.reserveInputs(dir, active.Task, used); err != nil {
+		return runResult{}, err
+	}
+	release, err := w.reserveSharedTask(active.Task)
+	if err != nil {
+		return runResult{}, err
+	}
+	defer release()
+	report, err := w.inspectCheck(ctx, api, active, dir, expires)
+	if err != nil {
+		return runResult{}, err
+	}
+	if err := writeState(dir, "report.json", report); err != nil {
+		return runResult{}, err
+	}
+	return w.finish(ctx, api, active, report, checkpoint)
+}

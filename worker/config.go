@@ -1,0 +1,105 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const gibibyte = 1 << 30
+
+type settings struct {
+	Mount            string                     `json:"work_mount"`
+	Directory        string                     `json:"work_directory"`
+	Quota            int64                      `json:"work_quota_bytes"`
+	FreeReserve      int64                      `json:"disk_reserve_bytes"`
+	RangeBytes       int                        `json:"range_bytes"`
+	Rate             int64                      `json:"rate_bytes_per_second"`
+	FFmpeg           string                     `json:"ffmpeg"`
+	FFprobe          string                     `json:"ffprobe"`
+	ToolVersion      string                     `json:"tool_version"`
+	CPUList          string                     `json:"cpu_list"`
+	Threads          int                        `json:"decode_threads"`
+	DecodeLimitS     int                        `json:"decode_timeout_seconds"`
+	EncodingProfiles map[string]encodingProfile `json:"encoding_profiles,omitempty"`
+	Shared           *resourceSettings          `json:"shared_resources,omitempty"`
+	toolGroup        *os.File
+}
+
+func readSettings(path string) (settings, error) {
+	c := settings{
+		Mount: "/data", Directory: "/data/nfm-media-worker/work",
+		Quota: 128 * gibibyte, FreeReserve: 20 * gibibyte, RangeBytes: 4 << 20, Rate: 24 << 20,
+		FFmpeg: "/usr/bin/ffmpeg", FFprobe: "/usr/bin/ffprobe", DecodeLimitS: 4 * 60 * 60,
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return c, fault("config_unavailable")
+	}
+	defer f.Close()
+	if err := decodeLimited(f, &c); err != nil {
+		return c, fault("config_invalid")
+	}
+	if c.Shared != nil {
+		if err := c.Shared.configure(&c); err != nil {
+			return c, err
+		}
+	}
+	cpus, ok := cpuCount(c.CPUList)
+	if !filepath.IsAbs(c.Mount) || c.Mount == "/" || filepath.Clean(c.Mount) != c.Mount ||
+		!filepath.IsAbs(c.Directory) || filepath.Clean(c.Directory) != c.Directory ||
+		!strings.HasPrefix(c.Directory, c.Mount+"/") || !filepath.IsAbs(c.FFprobe) ||
+		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 ||
+		!ok || c.Threads < 1 || c.Threads > cpus || c.DecodeLimitS < 30 || c.DecodeLimitS > 24*60*60 ||
+		c.RangeBytes < 256<<10 || c.RangeBytes > maxRange ||
+		c.Rate < 1<<20 || c.Rate > 256<<20 || c.Quota <= 0 || c.Quota > 4*1024*gibibyte || c.FreeReserve < gibibyte {
+		return c, fault("config_invalid")
+	}
+	if len(c.EncodingProfiles) > 16 {
+		return c, fault("encoding_profiles_invalid")
+	}
+	for name, profile := range c.EncodingProfiles {
+		if !validProfileName(name) || !profile.valid(cpus) {
+			return c, fault("encoding_profiles_invalid")
+		}
+		if profile.Threads == 0 {
+			profile.Threads = c.Threads
+			if c.Shared != nil {
+				profile.Threads = min(18, cpus)
+			}
+			c.EncodingProfiles[name] = profile
+		}
+	}
+	return c, nil
+}
+
+func cpuCount(spec string) (int, bool) {
+	seen, ok := cpuSet(spec)
+	return len(seen), ok
+}
+
+func cpuSet(spec string) (map[int]bool, bool) {
+	if len(spec) > 256 || spec == "" {
+		return nil, false
+	}
+	seen := map[int]bool{}
+	for _, part := range strings.Split(spec, ",") {
+		from, to, bounded := strings.Cut(part, "-")
+		if !bounded {
+			to = from
+		}
+		first, firstErr := strconv.ParseUint(from, 10, 12)
+		last, lastErr := strconv.ParseUint(to, 10, 12)
+		if firstErr != nil || lastErr != nil || first > last {
+			return nil, false
+		}
+		for cpu := int(first); cpu <= int(last); cpu++ {
+			if seen[cpu] {
+				return nil, false
+			}
+			seen[cpu] = true
+		}
+	}
+	return seen, true
+}

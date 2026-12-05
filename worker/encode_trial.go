@@ -1,0 +1,443 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type qualityWindow struct {
+	StartSeconds float64  `json:"start_seconds"`
+	Frames       int      `json:"frames"`
+	PSNR         *float64 `json:"psnr_db,omitempty"`
+}
+
+type trialResult struct {
+	Status       string          `json:"status"`
+	ReportPath   string          `json:"report_path"`
+	SamplePath   string          `json:"sample_path"`
+	SourceBytes  int64           `json:"source_bytes"`
+	OutputBytes  int64           `json:"output_bytes"`
+	SourceSHA    string          `json:"source_sha256"`
+	OutputSHA    string          `json:"candidate_sha256"`
+	CRF          int             `json:"crf"`
+	Profile      selectedProfile `json:"encoding_profile"`
+	EncodeMS     int64           `json:"encode_ms"`
+	TotalMS      int64           `json:"total_ms"`
+	Source       inspection      `json:"source"`
+	Candidate    inspection      `json:"candidate"`
+	Quality      []qualityWindow `json:"quality_windows"`
+	Observations []string        `json:"observations"`
+	Execution    encodeExecution `json:"encoding_execution,omitzero"`
+}
+
+func digestTrialFile(ctx context.Context, name string) (os.FileInfo, string, error) {
+	file, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, "", fault("sample_unavailable")
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil || !before.Mode().IsRegular() || before.Size() < 1 {
+		return nil, "", fault("sample_unavailable")
+	}
+	hash := sha256.New()
+	n, err := io.CopyBuffer(hash, interruptibleReader{ctx, io.LimitReader(file, before.Size())}, make([]byte, 256<<10))
+	if err != nil {
+		return nil, "", err
+	}
+	after, err := os.Lstat(name)
+	if err != nil || n != before.Size() || !os.SameFile(after, before) || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+		return nil, "", fault("source_changed")
+	}
+	return before, hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func trialCompatible(media inspection) bool {
+	video := 0
+	for _, track := range media.Streams {
+		switch track.Type {
+		case "video":
+			video++
+			if track.Disposition.AttachedPicture != 0 || (track.PixelFormat != "yuv420p" && track.PixelFormat != "yuvj420p") ||
+				track.Width < 2 || track.Height < 2 ||
+				track.Width%2 != 0 || track.Height%2 != 0 || (track.Codec != "h264" && track.Codec != "hevc") ||
+				(track.FieldOrder != "" && track.FieldOrder != "unknown" && track.FieldOrder != "progressive") ||
+				track.Transfer == "smpte2084" || track.Transfer == "arib-std-b67" || track.Primaries == "bt2020" {
+				return false
+			}
+			for _, side := range track.SideData {
+				if side.Type != "Display Matrix" || side.Rotation == nil || math.Mod(*side.Rotation, 90) != 0 {
+					return false
+				}
+			}
+		case "audio":
+			if track.Codec != "aac" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return video == 1
+}
+
+func sameTrialLayout(before, after inspection, picture picturePlan) bool {
+	if len(before.Streams) != len(after.Streams) {
+		return false
+	}
+	rotation := func(track streamReport) float64 {
+		for _, side := range track.SideData {
+			if side.Rotation != nil {
+				return math.Mod(*side.Rotation+360, 360)
+			}
+		}
+		return 0
+	}
+	for i, old := range before.Streams {
+		current := after.Streams[i]
+		geometry := picturePlan{}
+		if old.Type == "video" {
+			geometry = picture
+		}
+		if old.Type != current.Type || old.Type == "audio" && old.Codec != current.Codec ||
+			!geometry.matchesGeometry(old, current) ||
+			rotation(old) != rotation(current) || old.Channels != current.Channels ||
+			old.Layout != current.Layout || old.SampleRate != current.SampleRate ||
+			old.Primaries != current.Primaries || old.ColorSpace != current.ColorSpace ||
+			old.Transfer != current.Transfer || old.ColorRange != current.ColorRange {
+			return false
+		}
+		for _, pair := range [][2]string{{old.StartTime, current.StartTime}, {old.Duration, current.Duration}} {
+			a, aErr := strconv.ParseFloat(pair[0], 64)
+			b, bErr := strconv.ParseFloat(pair[1], 64)
+			if (aErr != nil) != (bErr != nil) || math.Abs(a-b) > 0.120 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (c settings) trialQuality(ctx context.Context, dir, source, candidate string, seconds float64, picture picturePlan) ([]qualityWindow, error) {
+	if seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return nil, fault("duration_unavailable")
+	}
+	windows := []float64{0}
+	if seconds >= 4 {
+		windows = []float64{seconds * 0.15, seconds * 0.50, min(seconds-1, seconds*0.85)}
+	}
+	results := make([]qualityWindow, 0, len(windows))
+	threads := strconv.Itoa(c.Threads)
+	timestamps, sync := "settb=AVTB,setpts=PTS-STARTPTS", ""
+	if picture.maxFPS > 0 {
+		// Both seeks share a time origin. Keep the offset within the window
+		// so a dropped frame at its start cannot shift the entire comparison.
+		timestamps, sync = "settb=AVTB", ":ts_sync_mode=nearest"
+	}
+	reference := timestamps
+	if scale := picture.scaleFilter(); scale != "" {
+		reference = scale + "," + reference
+	}
+	filter := "[0:v]" + timestamps + "[a];[1:v]" + reference + "[b];" +
+		"[a][b]psnr=stats_file=-:shortest=1:repeatlast=0" + sync + "[quality]"
+	for _, begin := range windows {
+		args := []string{"-hide_banner", "-nostdin", "-v", "error", "-xerror", "-filter_complex_threads", threads}
+		for _, name := range []string{candidate, source} {
+			args = append(args, "-hwaccel", "none", "-noautorotate", "-threads", threads,
+				"-ss", fmt.Sprintf("%.3f", begin), "-t", "1")
+			args = append(args, movInput(name)...)
+		}
+		args = append(args, "-filter_complex", filter, "-map", "[quality]", "-an", "-f", "null", "-")
+		sampleCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		out, err := c.runTool(sampleCtx, dir, c.FFmpeg, maxJSONBytes, args...)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		sample := qualityWindow{StartSeconds: begin}
+		var mse float64
+		for _, token := range strings.Fields(string(out)) {
+			value, ok := strings.CutPrefix(token, "mse_avg:")
+			if !ok {
+				continue
+			}
+			n, err := strconv.ParseFloat(value, 64)
+			if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+				return nil, fault("quality_sample_invalid")
+			}
+			sample.Frames++
+			mse += n
+		}
+		if sample.Frames == 0 {
+			return nil, fault("quality_sample_empty")
+		}
+		if mse > 0 {
+			value := 10 * math.Log10(255*255*float64(sample.Frames)/mse)
+			sample.PSNR = &value
+		}
+		results = append(results, sample)
+	}
+	return results, nil
+}
+
+func (w *workArea) encodeTrial(ctx context.Context, input string, profile selectedProfile) (trialResult, error) {
+	target, err := filepath.Abs(input)
+	if err != nil || input == "" {
+		return trialResult{}, fault("trial_parameters_invalid")
+	}
+	var mediaType string
+	switch strings.ToLower(filepath.Ext(target)) {
+	case ".mp4", ".m4v":
+		mediaType = "video/mp4"
+	case ".mov":
+		mediaType = "video/quicktime"
+	default:
+		return trialResult{}, fault("probe_container_unsupported")
+	}
+	before, sourceDigest, err := digestTrialFile(ctx, target)
+	if err != nil {
+		return trialResult{}, err
+	}
+	used, err := w.used()
+	if err != nil {
+		return trialResult{}, err
+	}
+	if before.Size() > w.c.Quota-(4<<20) {
+		return trialResult{}, fault("workspace_quota")
+	}
+	if err := w.reserve(before.Size()+(4<<20), used); err != nil {
+		return trialResult{}, err
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return trialResult{}, err
+	}
+	relative := filepath.Join("trial-" + hex.EncodeToString(token[:]))
+	if err := w.root.Mkdir(relative, 0o700); err != nil {
+		return trialResult{}, err
+	}
+	dir, err := w.root.OpenRoot(relative)
+	if err != nil {
+		return trialResult{}, err
+	}
+	defer dir.Close()
+	out, err := w.encodeInto(ctx, dir, target, mediaType, before, sourceDigest, profile)
+	if err != nil {
+		return trialResult{}, err
+	}
+	out.ReportPath = filepath.Join(dir.Name(), "report.json")
+	if err := writeState(dir, "report.json", out); err != nil {
+		return trialResult{}, err
+	}
+	return out, nil
+}
+
+func (w *workArea) prepareEncoding(ctx context.Context, path, target, mediaType string, profile encodingProfile) (inspection, picturePlan, error) {
+	tools, release, err := w.cpuTools(ctx)
+	if err != nil {
+		return inspection{}, picturePlan{}, err
+	}
+	defer release()
+	source, err := tools.probe(ctx, path, target, mediaType)
+	if err != nil {
+		return source, picturePlan{}, err
+	}
+	if !trialCompatible(source) {
+		return source, picturePlan{}, fault("trial_profile_unsupported")
+	}
+	picture, err := planPicture(videoStream(source), profile)
+	if err != nil {
+		return source, picturePlan{}, err
+	}
+	source, err = tools.decode(ctx, path, target, source)
+	return source, picture, err
+}
+
+func (w *workArea) cpuEncode(ctx context.Context, path, target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64) (time.Duration, error) {
+	tools, release, err := w.cpuTools(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	video := videoStream(source)
+	threads := strconv.Itoa(tools.Threads)
+	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-n", "-xerror", "-err_detect", "explode",
+		"-hwaccel", "none", "-noautorotate", "-threads", threads, "-filter_threads", threads}
+	args = append(args, movInput(target)...)
+	for _, index := range source.TrackIndexes {
+		args = append(args, "-map", "0:"+strconv.Itoa(index))
+	}
+	pixelFormat := "yuv420p"
+	if video.PixelFormat == "yuvj420p" || video.ColorRange == "pc" {
+		// Preserve the full-range SDR samples and signal their range in
+		// the bitstream. Converting to the limited format would remap luma.
+		pixelFormat = "yuvj420p"
+		args = append(args, "-color_range:v", "pc")
+	}
+	args = append(args, "-c:v", p.Encoder, "-preset", p.Preset, "-crf", strconv.Itoa(*p.CRF), "-threads:v", strconv.Itoa(p.Threads),
+		"-pix_fmt", pixelFormat, "-fps_mode", "passthrough", "-c:a", "copy", "-movflags", "+faststart",
+	)
+	if filter := picture.filter(); filter != "" {
+		args = append(args, "-vf", filter)
+	}
+	if picture.maxFPS > 0 {
+		// With a cap, the MP4's last frame should hold for at least one
+		// output interval. Keep PTS and DTS, including reordering offsets.
+		duration := fmt.Sprintf("setts=pts=PTS:dts=DTS:duration='max(DURATION,ceil(1/(%d*TB)))'", picture.maxFPS)
+		args = append(args, "-enc_time_base:v", "demux", "-bsf:v", duration)
+	}
+	if p.KeyframeSeconds > 0 {
+		args = append(args, "-force_key_frames:v", fmt.Sprintf("expr:gte(t,n_forced*%d)", p.KeyframeSeconds))
+	}
+	if p.Encoder == "libx265" {
+		args = append(args, "-tag:v", "hvc1", "-x265-params", "pools="+strconv.Itoa(p.Threads))
+	}
+	args = append(args, "-fs", strconv.FormatInt(maxBytes, 10), "-f", "mp4", "candidate.part")
+	encode, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)
+	defer cancel()
+	encodeStart := time.Now()
+	_, err = tools.runTool(encode, path, tools.FFmpeg, 1024, args...)
+	return time.Since(encodeStart), err
+}
+
+func (w *workArea) inspectTrialOutput(ctx context.Context, path, target string, source inspection, picture picturePlan, gpu bool) (inspection, []qualityWindow, error) {
+	tools, release, err := w.cpuTools(ctx)
+	if err != nil {
+		return inspection{}, nil, err
+	}
+	defer release()
+	candidate, err := tools.inspect(ctx, path, "candidate.part", "video/mp4")
+	if err != nil {
+		return candidate, nil, err
+	}
+	if gpu {
+		switch {
+		case !sameTrialLayout(source, candidate, picture):
+			return candidate, nil, fault("gpu_layout_differs")
+		case !picture.matchesFrameCount(source, candidate):
+			return candidate, nil, fault("gpu_frame_count_differs")
+		case !tools.nvencTimelineMatches(ctx, path, target, "candidate.part", picture):
+			return candidate, nil, fault("gpu_timeline_differs")
+		}
+	}
+	duration, _ := strconv.ParseFloat(source.Format.Duration, 64)
+	quality, err := tools.trialQuality(ctx, path, target, "candidate.part", duration, picture)
+	return candidate, quality, err
+}
+
+func clearPartialCandidate(dir *os.Root) error {
+	info, err := dir.Lstat("candidate.part")
+	switch {
+	case os.IsNotExist(err):
+		return nil
+	case err != nil || !info.Mode().IsRegular() || !private(info, 0o600):
+		return fault("workspace_unexpected_file")
+	default:
+		return dir.Remove("candidate.part")
+	}
+}
+
+func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaType string, before os.FileInfo, sourceDigest string, profile selectedProfile) (trialResult, error) {
+	start := time.Now()
+	path := dir.Name()
+	p := profile.Settings
+	source, picture, err := w.prepareEncoding(ctx, path, target, mediaType, p)
+	if err != nil {
+		return trialResult{Source: source}, err
+	}
+	if _, err := w.free(); err != nil {
+		return trialResult{}, err
+	}
+	encodeStart := time.Now()
+	gpu, fallback := w.tryNVENC(ctx, path, target, source, picture, p, before.Size())
+	encodeTime := time.Since(encodeStart)
+	var candidate inspection
+	var quality []qualityWindow
+	if gpu {
+		candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, true)
+		if err != nil {
+			gpu, fallback = false, "gpu_validation_failed"
+			if code := codeOf(err); strings.HasPrefix(code, "gpu_") {
+				fallback = code
+			}
+		}
+	}
+	if !gpu {
+		if cause := context.Cause(ctx); cause != nil {
+			return trialResult{}, cause
+		}
+		if fallback != "" {
+			if err := clearPartialCandidate(dir); err != nil {
+				return trialResult{}, err
+			}
+		}
+		encodeTime, err = w.cpuEncode(ctx, path, target, source, picture, p, before.Size())
+		if err != nil {
+			return trialResult{}, err
+		}
+		candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, false)
+		if err != nil {
+			return trialResult{}, err
+		}
+	}
+	var observations = append([]string{}, compareMedia(source, candidate)...)
+	if !sameTrialLayout(source, candidate, picture) {
+		observations = append(observations, "media_layout_differs")
+	}
+	if !picture.matchesFrameCount(source, candidate) {
+		observations = append(observations, "frame_count_differs")
+	}
+	current, digest, err := digestTrialFile(ctx, target)
+	if cause := context.Cause(ctx); cause != nil {
+		return trialResult{}, cause
+	}
+	if err != nil || !os.SameFile(current, before) || digest != sourceDigest {
+		return trialResult{}, fault("source_changed")
+	}
+	output, sum, err := digestTrialFile(ctx, filepath.Join(path, "candidate.part"))
+	if err != nil {
+		return trialResult{}, err
+	}
+	if output.Size() >= before.Size() {
+		observations = append(observations, "candidate_not_smaller")
+	}
+	if _, err := w.free(); err != nil {
+		return trialResult{}, err
+	}
+	content, err := openRegular(dir, "candidate.part", os.O_RDWR)
+	if err != nil {
+		return trialResult{}, err
+	}
+	syncErr := content.Sync()
+	if err := content.Close(); syncErr != nil || err != nil {
+		return trialResult{}, fault("trial_sync_failed")
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return trialResult{}, cause
+	}
+	if err := dir.Rename("candidate.part", "candidate.mp4"); err != nil {
+		return trialResult{}, err
+	}
+	out := trialResult{Status: "trial_ready_for_review",
+		SamplePath: filepath.Join(path, "candidate.mp4"), SourceBytes: before.Size(), OutputBytes: output.Size(),
+		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
+		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
+	if w.shared != nil {
+		out.Execution = encodeExecution{Backend: "cpu", Version: w.c.ToolVersion, Fallback: fallback, Preset: p.Preset}
+		if gpu {
+			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}
+		}
+	}
+	return out, nil
+}

@@ -1,0 +1,31 @@
+{
+  "work_mount": "/data",
+  "work_directory": "/data/nfm-media-worker/work",
+  "work_quota_bytes": 137438953472,
+  "disk_reserve_bytes": 21474836480,
+  "range_bytes": 4194304,
+  "rate_bytes_per_second": 25165824,
+  "ffmpeg": "/usr/bin/ffmpeg",
+  "ffprobe": "/usr/bin/ffprobe",
+  "tool_version": "6.1.1-3ubuntu5",
+  "cpu_list": "0-17,40-57",
+  "decode_threads": 18,
+  "decode_timeout_seconds": 14400,
+  "encoding_profiles": {
+    "trial-avc": {
+      "encoder": "libx264",
+      "preset": "fast",
+      "crf": 24,
+      "threads": 18
+    },
+    "course-avc": {
+      "encoder": "libx264",
+      "preset": "fast",
+      "crf": 27,
+      "threads": 18,
+      "max_short_edge": 1080,
+      "max_fps": 30,
+      "keyframe_interval_seconds": 2
+    }
+  }
+}

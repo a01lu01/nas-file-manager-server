@@ -1,0 +1,97 @@
+# NFM 媒体核验 Worker
+
+独立的 `0.1.0-dev` Linux 程序。管理员在 NAS 端为已选定的换版候选送检后，节点领取一次任务，在本地 HDD 校验原视频和候选 MP4，保存结构化报告并按服务能力回传。[服务端核验接口](../docs/media-verification-api.md)
+
+## 构建与运行
+
+在本目录使用 Go 1.27 构建。程序依赖媒体机已有的 `taskset`、FFmpeg 和 ffprobe。当前配置样例经过 Ubuntu 24.04 amd64 的实际检查。
+
+```sh
+rtk proxy env GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '-s -w' -o nfm-media-worker .
+```
+
+把配置保存到节点私有目录。将 `work_directory` 指向预先建立、归运行账户所有且权限为 `0700` 的工作目录。工作目录必须位于配置中的独立挂载下。修改 CPU 列表前先核对实际的 NUMA 拓扑和可用 CPU。FFmpeg 和 ffprobe 的版本应同时与配置吻合。
+
+```sh
+rtk proxy ./nfm-media-worker doctor -config worker.json
+```
+
+收到 `ready` 后可用单次命令连接已启用 `media.verification.worker` 的测试服务。NAS 启用了 `media.assessment.worker` 时，Worker 优先领取手动任务，其后可自动评估配置范围内已确认写完的录像。评估只使用本地工作盘和 `ffprobe`，任务使用与 `doctor` 输出完全一致的预设摘要。[自动准入说明](../docs/lan-media-worker.md#首批自动准入与评估)节点 Key 文件由运行账户持有，权限为 `0600`，内容是一行与服务端主体匹配的 `nfm.<principal_id>.<token>`。HTTPS 使用系统证书信任。测试环境可提供专用信任根。
+
+```sh
+rtk proxy env NFM_SERVER_URL=https://nas.example.test/nfm-dev/ \
+  NFM_API_KEY_FILE=/data/nfm-media-worker/node.key \
+  ./nfm-media-worker check-once -config worker.json
+```
+
+## 工作目录与结果
+
+- 一个工作目录同一时刻只接受一个进程。样例配置限制保留数据共 128 GiB，预留磁盘 20 GiB。原片和候选串行读取，按 4 MiB 分段，以 24 MiB/s 作为起始流量预算，实际段长同时受服务端上限约束。
+- 每个任务和尝试各有独立目录。每累计约 64 MiB 或读完一份输入写入检查点。重新运行时续租同一次尝试，先回读并校验已经提交的前缀。任务过期或失效时返回 `previous_attempt_expired`，保留已有数据供核对。
+- `report_recorded` 表示收到 NAS 的入库回执，`local_report_saved` 用于仅支持读取的旧服务。报告在 `<任务 ID>/<尝试 ID>/report.json` 及同一任务的 `latest-report.json`，包含双份 SHA-256、文件版本、容器、轨道、解码帧数和观察项。
+- 回执丢失时，重新运行 `check-once` 会重发当前尝试已落盘的报告。`report_stale` 表示原尝试或对象已失效，本地证据仍可查看。已经入库的同份报告保留原时间戳。
+- `no_task` 附带服务建议的重试间隔。这个入口一次处理一个明确送检的任务。成品上传、发布和文件保留由后续步骤管理。
+
+## 本地压缩样片
+
+```sh
+rtk proxy ./nfm-media-worker encode-local -config worker.json -source /data/nfm-media-worker/sample.mov -profile trial-avc
+```
+
+从 `encoding_profiles` 指定命名配置。可配置 CPU 编码器（`libx264`／`libx265`）、速度档、CRF 和编码线程数，编码器受节点配置的 CPU 范围约束。每次须明确选择配置，任务和报告固定其 SHA-256，`doctor` 可查看节点支持的名字和摘要。`trial-avc` 用于复现原尺寸、原帧率的试验。`course-avc` 是独立的课程录像样例，使用 `libx264 / fast / CRF 27`，在命令中用 `-profile course-avc` 选用。
+
+课程配置的 `max_short_edge` 为 1080，沿用 App 等比限制画面短边的规则。普通 16:9 横屏最高 1920×1080，9:16 竖屏最高 1080×1920。旋转方向和显示比例随文件保留，小尺寸保持原样。`max_fps` 为 30，按原始时间戳在每个帧间隔中最多保留一帧。帧间隔的起点避开常见的时间戳微小抖动，低帧率源的原有节奏和可变帧率中的空档随时间戳保留。启用帧率上限时，配置摘要同时绑定抽帧算法修订。`keyframe_interval_seconds` 为 2，约每两秒安排一个关键帧供拖动定位。三个参数都可以按配置调整，省略或写 0 时停用该项。
+
+Worker 保持源时间轴和全部 AAC 音轨，生成 faststart MP4。覆盖单视频轨的 8-bit SDR H.264／HEVC、无音轨或 AAC 多音轨。源视频的有限范围或全范围随输出保留。额外类型、未知编码或 HDR 进入人工核对。文件和报告放在私有 HDD 试验目录。报告包含体积、完整解码、轨道、时间戳和三段最多一秒的 PSNR 抽样。缩小输出时以同尺寸的源画面为参照，降帧后的抽样按时间戳对齐。
+
+## 明确派发的压缩任务
+
+在配置了 NAS 私有成品区后，管理员可提交指定视频的压缩任务，绑定 `doctor` 给出的配置名和摘要。使用原有 `check-once` 领取。节点只领取本机拥有同一配置摘要的任务。成品通过当前租约回传并实际逐段读回，比较全文件 SHA-256 后提交报告。网络断开后沿用已落盘的编码结果、查询 NAS 已确认偏移再传。源文件、目标发布和最终 ACL 由后续阶段管理。[成品回传契约](../docs/media-verification-api.md#私有成品回传与回读)
+
+## 按作用域自动压缩
+
+Docker 设置页可为已有媒体策略切换派发方式。手动模式继续保留已明确提交的任务，自动模式由 NAS 决定哪些已完成写入的候选可以领取。媒体机在本地检查格式和压缩收益，适合处理的任务沿用同一份源文件压缩、回传及回读。结果在 Docker 的「任务」页查看和核查。审核通过的成品可在对应视频的发布页选择，源文件保留。
+
+## HEIC／HEIF 主照片转换
+
+使用媒体机已有且可读取 HEIF 的 FFmpeg 和 ffprobe，复用同一套工作盘及 CPU 配置。与容器指定主项精确匹配后写入 JPEG，保留主照片的显示方向，只输出主照片。生成端不写入 EXIF、GPS 或 XMP。HDR 及色彩可能变化。输入与目标在本机，目标须是尚不存在的 `.jpg` 或 `.jpeg` 文件。旧 FFmpeg 对部分 HEIF 会返回工具失败。官方符合性样例 C002 已在媒体机以独立的 FFmpeg 8.1.1 核对。
+
+```sh
+rtk proxy ./nfm-media-worker heif-local -config worker.json -source /data/nfm-media-worker/image.heic -output /data/nfm-media-worker/image.jpg -quality 90
+```
+
+## 验证
+
+```sh
+rtk proxy go test -race ./...
+rtk proxy go vet ./...
+```
+
+媒体机使用生成的样片运行 `TestInspectionWithHDDMediaFixtures`。从服务端测试包运行 `TestMediaWorkerWithLiveReadOnlyFixture` 可在同一媒体机以隔离 HTTPS 实例复验真实路由。两个测试读取 `NFM_WORKER_FIXTURE_DIR` 下的 `source.mov` 和 `same-node.mp4`，后者还从 `NFM_WORKER_INTEROP_BIN` 读取已构建的可执行文件路径。将 `TMPDIR` 指向专用 HDD 测试目录。合成样片和 CPU 布局测量由 `tools/hdd-baseline.py` 生成。
+
+课程配置的 `TestCourseProfileWithHDDMediaFixtures` 从 `NFM_WORKER_COURSE_FIXTURE_DIR` 读取五份 4 秒合成样片，均包含 H.264 及一条 AAC 音轨。`wide.mov` 为 2560×1440／60 FPS，`portrait.mov` 为 1440×2560／59.94 FPS，`rotation.mov` 是横屏样片加 90° 旋转标记，`small.mov` 为 960×540／24 FPS，`vfr.mov` 从横屏样片移除 1.5 至 2.25 秒内的视频帧并保留 AAC。测试另外生成近 30 FPS 的时间戳抖动夹具，检查所有 120 帧保留。运行时同样将 `TMPDIR` 指向 `/data` 下的私有测试目录。
+
+## 云龙队列协同模式
+
+共享资源模式由 `run -config <配置路径>` 和配置中的 `shared_resources` 启用。使用 [systemd 服务模板](deploy/nfm-media-worker.service) 提供整个进程树的 2000% CPU 配额和 50 权重。Linux cgroup v2 与 systemd 255 的委派子组为软件处理及 GPU 编解码分别提供 1800% 和 200% 限额。服务账户需要对独立 HDD 工作目录和指定 GPU 设备的访问权限。
+
+在原配置中设置 `decode_threads: 36`，保留软件配置的 `threads: 18`，并增加以下字段。按主机实际拓扑确认 NUMA CPU 集合。将 NAS 的 `media_verification.max_node_leases` 设为 2，允许该节点同时保有两项任务。下载、上传和回读校验共享一个通道。
+
+```json
+{
+  "shared_resources": {
+    "coordinator_url": "https://toolbox.example/enterprise/v1",
+    "numa0_cpus": "0-17,40-57",
+    "numa1_cpus": "20-37,60-77",
+    "gpu_ffmpeg": "/usr/local/libexec/ffmpeg-8.1.1-nvidia",
+    "gpu_preset": "p5",
+    "gpu_cq": 34.5,
+    "gpu_hold_seconds": 900,
+    "gpu_min_free_mib": 1024
+  }
+}
+```
+
+为云龙独立资源凭据配置 `NFM_RESOURCE_KEY_FILE`，文件权限为 `0600`。NAS 节点继续用 `NFM_API_KEY_FILE`。GPU 工具使用带 CUDA、HEVC NVDEC 和 H.264 NVENC 的 FFmpeg 8.1.1。P5 与 CQ 34.5 是课程样片候选参数，可按画质和体积调整。可选 `gpu_window` 包含 `start`、`end` 和默认 `Asia/Shanghai` 的 `timezone`，支持跨午夜。协同接口不可达时通过本机 NUMA 负载选 CPU。
+
+首轮 GPU 支持无需缩放和旋转的 1080p 范围内 8 位 SDR HEVC，输出为 H.264。原片继续进行软件完整解码。GPU 退出后释放租约，成品再进入 CPU 校验槽，检查全片解码、布局、逐帧显示时间戳及画质。GPU 执行或校验失败时，用已落盘的原片重跑一次软件编码。实际编码后端、版本与回退原因随本地候选及检查报告保存。手动 `check-once` 和 `encode-local` 沿用软件处理。

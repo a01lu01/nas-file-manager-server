@@ -3,6 +3,7 @@ package nas
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,5 +45,21 @@ func TestExpiredAndRevokedBrowserSessions(t *testing.T) {
 	m.sessions[tokenHash(token)] = Session{Expires: time.Now().Add(-time.Minute)}
 	if _, ok := m.Lookup(token); ok {
 		t.Fatal("expired token")
+	}
+}
+
+func TestNASVideoManagementIsAnExplicitRootGrant(t *testing.T) {
+	rules := []config.NASRule{
+		{Groups: []string{"users"}, Grants: []config.Grant{{RootID: "shared", Permissions: []string{"list", "read"}}, {RootID: "other", Permissions: []string{"list", "read"}}}},
+		{Users: []string{"VideoManager"}, Grants: []config.Grant{{RootID: "shared", Permissions: []string{config.VideoManage}}}},
+	}
+	manager := Principal(Identity{Name: "VideoManager", UID: "1500", Groups: []string{"users"}}, rules)
+	reader := Principal(Identity{Name: "Reader", UID: "1501", Groups: []string{"users"}}, rules)
+	if len(manager.Grants) != 2 || len(reader.Grants) != 2 ||
+		!slices.Equal(manager.Grants[0].Permissions, []string{"list", "read", config.VideoManage}) ||
+		!slices.Equal(manager.Grants[1].Permissions, []string{"list", "read"}) ||
+		!slices.Equal(reader.Grants[0].Permissions, []string{"list", "read"}) ||
+		!slices.Equal(reader.Grants[1].Permissions, []string{"list", "read"}) {
+		t.Fatal(manager.Grants, reader.Grants)
 	}
 }

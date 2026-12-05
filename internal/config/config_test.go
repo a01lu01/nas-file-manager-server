@@ -49,3 +49,21 @@ func TestStrictJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestVideoManagementDoesNotBelongToApplicationOrWorkerKeys(t *testing.T) {
+	for _, kind := range []string{"administrator", "application", "worker"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := testConfig(t.TempDir())
+			cfg.Principals[0].Kind = kind
+			cfg.Principals[0].Grants[0].Permissions = append(cfg.Principals[0].Grants[0].Permissions, VideoManage)
+			if err := cfg.Validate(); (err == nil) != (kind == "administrator") {
+				t.Fatal(kind, err)
+			}
+		})
+	}
+	cfg := nasConfig(t)
+	cfg.NAS.Rules = append(cfg.NAS.Rules, NASRule{Users: []string{"LocalManager"}, Grants: []Grant{{RootID: "test", Permissions: []string{VideoManage}}}})
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

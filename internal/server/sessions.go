@@ -17,6 +17,10 @@ import (
 const sessionCookie = "nfm_session"
 
 func (s *Server) sameOrigin(r *http.Request) bool {
+	return sameOriginForAddress(r, s.config.PublicURL)
+}
+
+func sameOriginForAddress(r *http.Request, address string) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
@@ -24,7 +28,7 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	if origin == "" {
 		return true
 	}
-	u, err := url.Parse(s.config.PublicURL)
+	u, err := url.Parse(address)
 	return err == nil && origin == u.Scheme+"://"+u.Host
 }
 
@@ -62,7 +66,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, s.cookie(token, session.Expires))
 	s.wakeJobs()
-	send(w, http.StatusOK, map[string]any{"username": session.Name, "expires_ms": session.Expires.UnixMilli()})
+	s.wakeAutomaticVideoReplacements()
+	send(w, http.StatusOK, map[string]any{"username": session.Name, "expires_ms": session.Expires.UnixMilli(), "settings": s.settingsUser(session.Name)})
 }
 
 func (s *Server) cookie(token string, expiry time.Time) *http.Cookie {
@@ -96,7 +101,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"username": auth.name, "principal_id": auth.principal.ID, "nas_user": auth.token != ""})
+	send(w, http.StatusOK, map[string]any{"username": auth.name, "principal_id": auth.principal.ID, "nas_user": auth.token != "", "settings": s.settingsAllowed(auth)})
 }
 
 func (s *Server) definition(id string) (config.Root, bool) {

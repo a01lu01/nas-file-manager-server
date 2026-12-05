@@ -40,7 +40,7 @@ func (m *rootMonitor) finishReconciliation() {
 	}
 	if len(m.rescans) > 0 {
 		for scope := range m.rescans {
-			m.scanner.add(scope, m.policy.MaxDirectories)
+			m.startWalk(&m.scanner, scope)
 		}
 		clear(m.rescans)
 		return

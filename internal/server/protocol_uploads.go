@@ -53,7 +53,7 @@ func protocolView(u store.ProtocolUpload, root *files.Root) protocolUploadView {
 		view.ReceivedBytes = u.ExpectedSize
 		return view
 	}
-	if u.State == "failed" || u.State == "cancelled" || root == nil {
+	if u.Deferred || u.State == "failed" || u.State == "cancelled" || root == nil {
 		return view
 	}
 	if u.FinalPath != "" && u.DataIdentity != "" {
@@ -128,8 +128,12 @@ func (s *Server) protocolAccess(w http.ResponseWriter, r *http.Request, permissi
 	}
 	root := s.delegates[u.RootID]
 	definition, exists := s.definition(u.RootID)
-	if root == nil || !exists || definition.ReadOnly || !permitted(auth.principal, u.RootID, "upload") || permission != "" && !permitted(auth.principal, u.RootID, permission) {
+	if root == nil || !exists || definition.ReadOnly || !permitted(auth.principal, u.RootID, "upload") || !u.Deferred && permission != "" && !permitted(auth.principal, u.RootID, permission) {
 		fail(w, r, "permission_denied")
+		return store.ProtocolUpload{}, nil, requestAuth{}, nil, false
+	}
+	if u.Deferred && (auth.clientID == "" || !s.protocolMapped(auth, u.RootID, u.Protocol) || permission == "upload_finalize") {
+		fail(w, r, "capability_unavailable")
 		return store.ProtocolUpload{}, nil, requestAuth{}, nil, false
 	}
 	if u.UID != auth.uid || u.LocalRevision != root.Revision {
@@ -202,7 +206,7 @@ func (s *Server) registerProtocolUpload(w http.ResponseWriter, r *http.Request) 
 	}
 	definition, exists := s.definition(input.RootID)
 	local := s.delegates[input.RootID]
-	if auth.token == "" || auth.uid < 1024 || local == nil || !exists || definition.ReadOnly || !permitted(auth.principal, input.RootID, "upload") || !permitted(auth.principal, input.RootID, "upload_finalize") {
+	if !exists || !s.protocolDelegationAllowed(auth, definition) || !permitted(auth.principal, input.RootID, "upload_finalize") {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -212,6 +216,10 @@ func (s *Server) registerProtocolUpload(w http.ResponseWriter, r *http.Request) 
 	}
 	if input.Protocol != "smb" && input.Protocol != "webdav" {
 		fail(w, r, "invalid_request")
+		return
+	}
+	if !s.protocolMapped(auth, input.RootID, input.Protocol) {
+		fail(w, r, "capability_unavailable")
 		return
 	}
 	if input.Size < 0 || input.Size > s.config.MaxUploadBytes {

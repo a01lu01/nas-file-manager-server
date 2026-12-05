@@ -61,6 +61,10 @@ func pruneMonitorChanges(ctx context.Context, tx *sql.Tx, root string, policy co
 }
 
 func (s *Store) ListMonitorChanges(ctx context.Context, root, revision string, before int64, limit int, policy config.FileMonitoring) (MonitorChangePage, error) {
+	return s.FilterMonitorChanges(ctx, root, revision, before, limit, policy, RecordFilter{})
+}
+
+func (s *Store) FilterMonitorChanges(ctx context.Context, root, revision string, before int64, limit int, policy config.FileMonitoring, filter RecordFilter) (MonitorChangePage, error) {
 	page := MonitorChangePage{Changes: []MonitorChange{}}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -70,7 +74,13 @@ func (s *Store) ListMonitorChanges(ctx context.Context, root, revision string, b
 	if err = pruneMonitorChanges(ctx, tx, root, policy, time.Now()); err != nil {
 		return page, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT sequence,record_json FROM monitor_changes WHERE root_id=? AND revision=? AND (?=0 OR sequence<?) ORDER BY sequence DESC LIMIT ?`, root, revision, before, before, limit)
+	clause, args := filter.conditions([]string{"json_extract(record_json,'$.OldPath')", "json_extract(record_json,'$.NewPath')"}, "observed_ms")
+	args = append([]any{root, revision, before, before}, args...)
+	if filter.State != "" {
+		clause += " AND json_extract(record_json,'$.Kind')=?"
+		args = append(args, filter.State)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT sequence,record_json FROM monitor_changes WHERE root_id=? AND revision=? AND (?=0 OR sequence<?)`+clause+" ORDER BY sequence DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return page, err
 	}

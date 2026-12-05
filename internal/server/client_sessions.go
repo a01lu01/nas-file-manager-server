@@ -11,9 +11,23 @@ import (
 )
 
 func (s *Server) serviceInfo(w http.ResponseWriter, r *http.Request) {
-	send(w, http.StatusOK, map[string]any{"service": "nfm-server", "api_version": 1, "version": Version,
+	view := map[string]any{"service": "nfm-server", "api_version": 1, "version": Version,
 		"instance_id": s.store.InstanceID, "base_url": s.config.PublicURL, "client_sessions": s.nas != nil,
-		"trust_required": "verified_nas_deployment_binding"})
+		"trust_required": "verified_nas_deployment_binding"}
+	if s.config.ClientDiscovery != nil {
+		view["deployment_binding"] = true
+	}
+	send(w, http.StatusOK, view)
+}
+
+func (s *Server) deploymentBinding(w http.ResponseWriter, r *http.Request) {
+	policy := s.config.ClientDiscovery
+	if policy == nil {
+		fail(w, r, "not_found")
+		return
+	}
+	send(w, http.StatusOK, map[string]any{"binding_version": 1, "service": "nfm-server", "api_version": 1,
+		"instance_id": s.store.InstanceID, "base_url": s.config.PublicURL, "nas_endpoints": policy.Endpoints()})
 }
 
 func (s *Server) createClientSession(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +73,7 @@ func (s *Server) createClientSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.wakeJobs()
+	s.wakeAutomaticVideoReplacements()
 	send(w, http.StatusOK, map[string]any{"access_token": "nfm-session." + token, "token_type": "Bearer", "instance_id": s.store.InstanceID, "client_id": session.ClientID, "username": session.Name, "expires_ms": session.Expires.UnixMilli()})
 }
 

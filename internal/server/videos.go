@@ -11,30 +11,37 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
 type videoView struct {
-	ID                string `json:"id"`
-	AssetID           string `json:"asset_id"`
-	RootID            string `json:"root_id"`
-	Path              string `json:"path,omitempty"`
-	State             string `json:"state"`
-	Reason            string `json:"reason,omitempty"`
-	MappingRevision   int64  `json:"mapping_revision"`
-	SizeBytes         int64  `json:"size_bytes,omitempty"`
-	MediaType         string `json:"media_type,omitempty"`
-	CreatedMS         int64  `json:"created_ms"`
-	UpdatedMS         int64  `json:"updated_ms"`
-	MediaVerification string `json:"media_verification"`
-	Published         bool   `json:"published"`
-	CanVerify         bool   `json:"can_verify"`
+	ID                   string `json:"id"`
+	AssetID              string `json:"asset_id"`
+	RootID               string `json:"root_id"`
+	Path                 string `json:"path,omitempty"`
+	State                string `json:"state"`
+	Reason               string `json:"reason,omitempty"`
+	MappingRevision      int64  `json:"mapping_revision"`
+	SizeBytes            int64  `json:"size_bytes,omitempty"`
+	MediaType            string `json:"media_type,omitempty"`
+	CreatedMS            int64  `json:"created_ms"`
+	UpdatedMS            int64  `json:"updated_ms"`
+	MediaVerification    string `json:"media_verification"`
+	Published            bool   `json:"published"`
+	CanVerify            bool   `json:"can_verify"`
+	CanManageReplacement bool   `json:"can_manage_replacement,omitempty"`
+	CanManagePublication bool   `json:"can_manage_publication,omitempty"`
 }
 
 func videoResponse(video store.Video) videoView {
+	verification := "unverified"
+	if video.Asset.HeaderCheckedMS > 0 {
+		verification = "header_only"
+	}
 	return videoView{ID: video.ID, AssetID: video.CurrentAssetID, RootID: video.Asset.RootID, State: video.Asset.State, Reason: video.Asset.Reason,
-		MappingRevision: video.MappingRevision, CreatedMS: video.CreatedMS, UpdatedMS: video.UpdatedMS, MediaVerification: "header_only", Published: video.PublishedAssetID != ""}
+		MappingRevision: video.MappingRevision, CreatedMS: video.CreatedMS, UpdatedMS: video.UpdatedMS, MediaVerification: verification, Published: video.PublishedAssetID != ""}
 }
 
 func validVideoToken(value string, length int) bool {
@@ -84,12 +91,8 @@ func (s *Server) videoCandidate(ctx context.Context, auth requestAuth, state sto
 	if readable.Version != version {
 		return empty, asset, "precondition_failed"
 	}
-	inspection := currentInspection(item, local, readable)
-	if inspection == nil {
-		return empty, asset, "video_inspection_required"
-	}
-	if inspection.Status != "header_recognized" || inspection.Kind != "video" {
-		return empty, asset, "video_format_required"
+	if !inspectionReady(item, local, readable) {
+		return empty, asset, "candidate_not_ready"
 	}
 	parentPath := path.Dir(item.Path)
 	parentItem := item
@@ -129,7 +132,8 @@ func (s *Server) videoCandidate(ctx context.Context, auth requestAuth, state sto
 	}
 	asset = store.VideoAsset{RootID: state.RootID, RootRevision: state.Revision, ParentIdentity: parent.Identity, Name: path.Base(item.Path), Path: item.Path,
 		Identity: local.Identity, Version: local.Version, ReadRevision: root.Revision, ReadParentIdentity: readParent.Identity, ReadIdentity: readable.Identity, ReadVersion: readable.Version,
-		SizeBytes: local.Size, ModifiedMS: local.ModifiedMS, MediaType: inspection.MediaType, HeaderCheckedMS: inspection.CheckedMS}
+		SizeBytes: local.Size, ModifiedMS: local.ModifiedMS, MediaType: config.RecordingMediaType(item.Path)}
+	item.ReadVersion = readable.Version
 	return item, asset, ""
 }
 
@@ -172,6 +176,10 @@ func (s *Server) registerVideo(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
+	if asset.MediaType == "" {
+		fail(w, r, "video_format_required")
+		return
+	}
 	video, created, err := s.store.RegisterVideo(ctx, auth.principal.ID, item, asset)
 	if err != nil {
 		videoStoreFailure(w, r, err)
@@ -185,17 +193,38 @@ func (s *Server) registerVideo(w http.ResponseWriter, r *http.Request) {
 }
 
 func videoStoreFailure(w http.ResponseWriter, r *http.Request, err error) {
-	code := "storage_failure"
-	if errors.Is(err, store.ErrConflict) {
-		code = "video_mapping_changed"
+	fail(w, r, videoErrorCode(err))
+}
+
+func videoErrorCode(err error) string {
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		return "video_mapping_changed"
+	case errors.Is(err, store.ErrNotFound):
+		return "not_found"
+	case errors.Is(err, store.ErrVideoOutputInUse):
+		return "video_replacement_output_in_use"
+	case errors.Is(err, store.ErrVideoPending):
+		return "video_replacement_pending"
+	case errors.Is(err, store.ErrVideoKept):
+		return "video_replacement_kept"
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return files.Code(err)
+	default:
+		return "storage_failure"
 	}
-	if errors.Is(err, store.ErrNotFound) {
-		code = "not_found"
+}
+
+func (s *Server) readBoundVideo(asset store.VideoAsset) bool {
+	return s.monitor.OnDemand(asset.RootID) && asset.Identity == asset.ReadIdentity && asset.Version == asset.ReadVersion
+}
+
+func (s *Server) currentVideoObject(root *files.Root, asset store.VideoAsset, name string) (files.Info, error) {
+	item := store.MonitorCandidate{RootID: asset.RootID, Revision: asset.RootRevision, Path: name}
+	if s.readBoundVideo(asset) {
+		return s.currentShareObject(root, item)
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		code = files.Code(err)
-	}
-	fail(w, r, code)
+	return s.monitor.Current(item)
 }
 
 // locateVideo resolves a saved parent identity before opening the leaf through
@@ -207,7 +236,16 @@ func (s *Server) locateVideo(ctx context.Context, auth requestAuth, root *files.
 	}
 	parentPath, ok := s.monitor.Directory(asset.RootID, asset.RootRevision, asset.ParentIdentity)
 	if !ok {
-		return asset, false, "video_location_unavailable"
+		if !s.monitor.OnDemand(asset.RootID) {
+			return asset, false, "video_location_unavailable"
+		}
+		parentPath = path.Dir(asset.Path)
+		if !s.readBoundVideo(asset) {
+			localParent, err := s.currentVideoObject(root, asset, parentPath)
+			if err != nil || !localParent.Directory || localParent.Identity != asset.ParentIdentity {
+				return asset, false, "video_location_unavailable"
+			}
+		}
 	}
 	name := path.Join(parentPath, asset.Name)
 	asset.Path = name
@@ -215,10 +253,17 @@ func (s *Server) locateVideo(ctx context.Context, auth requestAuth, root *files.
 	if err != nil {
 		return asset, false, files.Code(err)
 	}
+	readBound := s.readBoundVideo(asset)
 	if parent.Identity != asset.ReadParentIdentity && asset.State != "location_pending" {
+		if readBound {
+			return asset, false, "video_location_unavailable"
+		}
 		return asset, true, "video_source_mismatch"
 	}
 	asset.ReadParentIdentity = parent.Identity
+	if readBound {
+		asset.ParentIdentity = parent.Identity
+	}
 	file, readable, err := root.OpenRegular(name)
 	if err != nil {
 		if files.Code(err) == "not_found" {
@@ -227,7 +272,7 @@ func (s *Server) locateVideo(ctx context.Context, auth requestAuth, root *files.
 		return asset, false, files.Code(err)
 	}
 	defer file.Close()
-	local, err := s.monitor.Current(store.MonitorCandidate{RootID: asset.RootID, Revision: asset.RootRevision, Path: name})
+	local, err := s.currentVideoObject(root, asset, name)
 	if err != nil {
 		return asset, true, "video_location_unavailable"
 	}
@@ -292,6 +337,7 @@ func (s *Server) visibleVideo(ctx context.Context, auth requestAuth, root *files
 			view.Path, view.SizeBytes, view.MediaType = asset.Path, asset.SizeBytes, asset.MediaType
 		}
 		view.State, view.Reason = unavailableState, unavailableReason
+		view.CanManageReplacement = replacementSourceVisible(authorized, code) && s.videoManagementActive(auth, asset.RootID)
 		return view, true, ""
 	}
 	view.CanVerify = true
@@ -304,6 +350,8 @@ func (s *Server) visibleVideo(ctx context.Context, auth requestAuth, root *files
 	}
 	view = videoResponse(confirmed)
 	view.Path, view.SizeBytes, view.MediaType, view.CanVerify = asset.Path, asset.SizeBytes, asset.MediaType, true
+	view.CanManageReplacement = s.videoManagementActive(auth, asset.RootID)
+	view.CanManagePublication = s.videoSharingEnabled(asset.RootID) && (view.CanManageReplacement || s.videoSharingActive(auth, asset.RootID))
 	return view, true, ""
 }
 
@@ -363,7 +411,11 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	items, err := s.store.ListVideos(ctx, state.RootID, before, id, 100)
+	filter, ok := recordFilter(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.store.FilterVideos(ctx, state.RootID, before, id, 100, filter)
 	if err != nil {
 		fail(w, r, "storage_failure")
 		return
@@ -384,7 +436,7 @@ func (s *Server) listVideos(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, code)
 			return
 		}
-		if allowed {
+		if allowed && visibleRecordMatches(filter, view.State, view.Path) {
 			visible = append(visible, view)
 		}
 		if len(visible) == 20 {
@@ -448,6 +500,7 @@ func (s *Server) verifyVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	view := videoResponse(confirmed)
 	view.Path, view.SizeBytes, view.MediaType, view.CanVerify = asset.Path, asset.SizeBytes, asset.MediaType, true
+	view.CanManageReplacement = s.videoManagementActive(auth, asset.RootID)
 	send(w, http.StatusOK, view)
 }
 
@@ -496,6 +549,7 @@ func (s *Server) relocateVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := videoResponse(confirmed)
-	view.Path, view.SizeBytes, view.MediaType, view.CanVerify = asset.Path, asset.SizeBytes, asset.MediaType, true
+	view.Path, view.SizeBytes, view.MediaType, view.CanVerify = asset.Path, asset.SizeBytes, confirmed.Asset.MediaType, true
+	view.CanManageReplacement = s.videoManagementActive(auth, asset.RootID)
 	send(w, http.StatusOK, view)
 }

@@ -94,10 +94,16 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 		}
 		w.current = w.queue[0]
 		w.queue = w.queue[1:]
-		file, err := openDirectory(m.root, w.current)
+		root, relative := m.mountFor(w.current)
+		if root == nil {
+			delete(w.queued, w.current)
+			return 0
+		}
+		file, err := openDirectory(root, relative)
 		if err != nil {
 			delete(w.queued, w.current)
 			if !errors.Is(err, os.ErrNotExist) {
+				m.invalidateMount(w.current)
 				m.gap("directory_unavailable", false)
 			}
 			return 0

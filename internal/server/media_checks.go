@@ -1,0 +1,365 @@
+package server
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
+)
+
+const mediaLeaseDuration = 2 * time.Minute
+const mediaRangeLimit = 8 << 20
+
+type mediaCheckView struct {
+	ID              string                     `json:"id"`
+	VideoID         string                     `json:"video_id"`
+	ReplacementID   string                     `json:"replacement_id,omitempty"`
+	MappingRevision int64                      `json:"mapping_revision"`
+	State           string                     `json:"state"`
+	Attempts        int                        `json:"attempts"`
+	UpdatedMS       int64                      `json:"updated_ms"`
+	Report          *mediaReportSummary        `json:"report,omitempty"`
+	Kind            string                     `json:"kind"`
+	Profile         store.MediaEncodingProfile `json:"profile,omitzero"`
+	Assessment      *mediaAssessmentContract   `json:"assessment,omitempty"`
+}
+
+type mediaInputView struct {
+	Bytes     int64  `json:"size_bytes"`
+	Version   string `json:"version"`
+	MediaType string `json:"media_type"`
+}
+
+func mediaCheckResponse(check store.MediaCheck) mediaCheckView {
+	view := mediaCheckView{ID: check.ID, VideoID: check.VideoID, ReplacementID: check.ReplacementID, MappingRevision: check.MappingRevision,
+		State: check.State, Attempts: check.Attempts, UpdatedMS: check.UpdatedMS, Kind: check.Kind, Profile: check.Inputs.Profile}
+	if assessment := check.Inputs.Assessment; assessment != nil {
+		view.ReplacementID = ""
+		view.Assessment = &mediaAssessmentContract{assessment.RuleRevision, assessment.SkipBitrateBPS}
+	}
+	if report := check.Report; report != nil {
+		view.Report = &mediaReportSummary{report.Outcome, report.Observations, report.Evidence.FailedInput, report.Evidence.FailureCode, report.ReceivedMS}
+	}
+	return view
+}
+
+func mediaInputResponse(asset store.VideoAsset) mediaInputView {
+	return mediaInputView{asset.SizeBytes, asset.ReadVersion, asset.MediaType}
+}
+
+func mediaCheckFailure(w http.ResponseWriter, r *http.Request, err error) {
+	code := "storage_failure"
+	switch {
+	case errors.Is(err, store.ErrMediaCheckActive):
+		code = "media_check_active"
+	case errors.Is(err, store.ErrMediaLeaseLost):
+		code = "media_check_lease_lost"
+	case errors.Is(err, store.ErrMediaReportInvalid):
+		code = "media_report_invalid"
+	case errors.Is(err, store.ErrMediaReportConflict):
+		code = "media_report_conflict"
+	case errors.Is(err, store.ErrMediaOutputChanged):
+		code = "media_output_changed"
+	case errors.Is(err, store.ErrConflict):
+		code = "conflict"
+	case errors.Is(err, store.ErrNotFound):
+		code = "not_found"
+	case errors.Is(err, store.ErrQueueFull):
+		code = "queue_full"
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		code = files.Code(err)
+	}
+	fail(w, r, code)
+}
+
+func (s *Server) mediaWorker(auth requestAuth) (config.MediaVerificationWorker, bool) {
+	if s.config.MediaVerification == nil || auth.token != "" || auth.principal.Kind != "worker" {
+		return config.MediaVerificationWorker{}, false
+	}
+	current, ok := s.auth.Load().principals[auth.principal.ID]
+	expected, _ := hex.DecodeString(current.KeySHA256)
+	if !ok || !current.Enabled || current.Kind != "worker" || len(expected) != 32 || subtle.ConstantTimeCompare(auth.hash[:], expected) != 1 {
+		return config.MediaVerificationWorker{}, false
+	}
+	for _, worker := range s.config.MediaVerification.Workers {
+		if worker.PrincipalID == current.ID {
+			return worker, true
+		}
+	}
+	return config.MediaVerificationWorker{}, false
+}
+
+func (s *Server) mediaRootConfigured(rootID string) bool {
+	if s.config.MediaVerification != nil {
+		for _, worker := range s.config.MediaVerification.Workers {
+			if slices.Contains(worker.RootIDs, rootID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) mediaManagerAccess(w http.ResponseWriter, r *http.Request, rootID string) (requestAuth, store.MonitorState, bool) {
+	auth, state, ok := s.videoAccess(w, r, rootID)
+	if !ok {
+		return auth, state, false
+	}
+	if !s.videoManagementActive(auth, rootID) {
+		fail(w, r, "permission_denied")
+		return auth, state, false
+	}
+	if id := r.PathValue("id"); id != "" && !validVideoToken(id, 32) {
+		fail(w, r, "invalid_request")
+		return auth, state, false
+	}
+	if !s.mediaRootConfigured(rootID) {
+		fail(w, r, "capability_unavailable")
+		return auth, state, false
+	}
+	return auth, state, true
+}
+
+func (s *Server) queueMediaCheck(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		RootID        string `json:"root_id"`
+		ReplacementID string `json:"replacement_id"`
+		Revision      int64  `json:"mapping_revision"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	auth, state, ok := s.mediaManagerAccess(w, r, input.RootID)
+	if !ok {
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) < 8 || len(key) > 128 || input.Revision < 1 || !validVideoToken(input.ReplacementID, 32) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	source, release, code := s.loadReplacementContext(ctx, auth, state, r.PathValue("id"), input.Revision)
+	if code != "" {
+		fail(w, r, code)
+		return
+	}
+	defer release()
+	if !source.sourceReady {
+		fail(w, r, "video_location_unavailable")
+		return
+	}
+	replacement, err := s.store.LatestVideoReplacement(ctx, input.RootID, source.video.ID)
+	if errors.Is(err, store.ErrNotFound) || err == nil && (replacement.ID != input.ReplacementID || replacement.State != store.VideoReplacementPending) {
+		fail(w, r, "media_check_candidate_required")
+		return
+	}
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	output, code := s.checkedReplacementOutput(ctx, auth, source, replacement)
+	if code != "" {
+		fail(w, r, code)
+		return
+	}
+	if !s.videoManagementActive(auth, input.RootID) {
+		fail(w, r, "permission_denied")
+		return
+	}
+	check, created, err := s.store.QueueMediaCheck(ctx, auth.principal.ID, key, source.video, replacement,
+		store.MediaCheckInputs{Source: source.checkedAsset, Candidate: output}, time.Now().UnixMilli())
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	send(w, status, mediaCheckResponse(check))
+}
+
+func (s *Server) getMediaCheck(w http.ResponseWriter, r *http.Request) {
+	root := r.URL.Query().Get("root")
+	auth, _, ok := s.mediaManagerAccess(w, r, root)
+	if !ok {
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	check, err := s.store.LatestMediaCheck(ctx, auth.principal.ID, root, r.PathValue("id"), time.Now().UnixMilli())
+	if errors.Is(err, store.ErrNotFound) {
+		send(w, http.StatusOK, map[string]any{"check": nil})
+		return
+	}
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, map[string]mediaCheckView{"check": mediaCheckResponse(check)})
+}
+
+func (s *Server) cancelMediaCheck(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		RootID string `json:"root_id"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	auth, _, ok := s.mediaManagerAccess(w, r, input.RootID)
+	if !ok {
+		return
+	}
+	id := r.PathValue("check")
+	if !validVideoToken(id, 32) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	check, err := s.store.CancelMediaCheck(r.Context(), auth.principal.ID, input.RootID, r.PathValue("id"), id, time.Now().UnixMilli())
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, mediaCheckResponse(check))
+}
+
+func (s *Server) mediaOwner(check store.MediaCheck) (config.Principal, bool) {
+	principal, ok := s.owner(check.Owner)
+	return principal, ok && permitted(principal, check.RootID, "read") && permitted(principal, check.RootID, "list") &&
+		permitted(principal, check.RootID, config.VideoManage)
+}
+
+func (s *Server) mediaWorkerAccess(w http.ResponseWriter, r *http.Request) (requestAuth, config.MediaVerificationWorker, bool) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return requestAuth{}, config.MediaVerificationWorker{}, false
+	}
+	worker, ok := s.mediaWorker(auth)
+	if !ok {
+		fail(w, r, "permission_denied")
+	}
+	return auth, worker, ok
+}
+
+func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
+	auth, worker, ok := s.mediaWorkerAccess(w, r)
+	var input struct {
+		Profiles          []store.MediaEncodingProfile `json:"profiles,omitempty"`
+		Assessments       bool                         `json:"assessments,omitempty"`
+		AutomaticEncoding bool                         `json:"automatic_encoding,omitempty"`
+	}
+	if !ok || !decode(w, r, &input) {
+		return
+	}
+	if len(input.Profiles) > 16 || slices.ContainsFunc(input.Profiles, func(p store.MediaEncodingProfile) bool { return !p.Valid() }) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	var scopes []store.MediaAssessmentScope
+	if input.Assessments {
+		scopes = s.mediaAssessmentScopes(worker, input.Profiles, input.AutomaticEncoding)
+	}
+	now := time.Now()
+	limit := max(1, s.config.MediaVerification.MaxNodeLeases)
+	check, err := s.store.ClaimMediaCheck(r.Context(), worker.PrincipalID, limit,
+		now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli(), func(candidate store.MediaCheck) bool {
+			if !slices.Contains(worker.RootIDs, candidate.RootID) {
+				return false
+			}
+			if candidate.Inputs.Assessment != nil {
+				return slices.ContainsFunc(scopes, func(scope store.MediaAssessmentScope) bool { return scopeMatchesAssessment(scope, candidate) })
+			}
+			if candidate.Kind == store.MediaKindEncode && (s.mediaOutput == nil || !slices.Contains(input.Profiles, candidate.Inputs.Profile)) {
+				return false
+			}
+			_, allowed := s.mediaOwner(candidate)
+			return allowed
+		})
+	if err == nil && check.ID == "" && len(scopes) != 0 {
+		check, err = s.store.ClaimNewMediaAssessment(r.Context(), worker.PrincipalID, limit, scopes,
+			now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli())
+	}
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	if _, ok := s.mediaWorker(auth); !ok {
+		fail(w, r, "permission_denied")
+		return
+	}
+	if check.ID == "" {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if code := s.mediaTaskAccess(check); code != "" {
+		fail(w, r, code)
+		return
+	}
+	result := map[string]any{"check": mediaCheckResponse(check), "attempt_id": check.AttemptID,
+		"lease_expires_ms": check.LeaseExpiresMS, "max_range_bytes": mediaRangeLimit,
+		"source": mediaInputResponse(check.Inputs.Source)}
+	if check.Kind == store.MediaKindVerify {
+		result["candidate"] = mediaInputResponse(check.Inputs.Candidate)
+	}
+	send(w, http.StatusOK, result)
+}
+
+func (s *Server) verifyMediaLease(ctx context.Context, auth requestAuth, worker config.MediaVerificationWorker, id, attempt string) (store.MediaCheck, string) {
+	check, err := s.store.MediaCheckLease(ctx, id, worker.PrincipalID, attempt, time.Now().UnixMilli())
+	if err != nil {
+		if errors.Is(err, store.ErrMediaLeaseLost) {
+			return store.MediaCheck{}, "media_check_lease_lost"
+		}
+		if ctx.Err() != nil {
+			return store.MediaCheck{}, files.Code(ctx.Err())
+		}
+		return store.MediaCheck{}, "storage_failure"
+	}
+	if _, ok := s.mediaWorker(auth); !ok || !slices.Contains(worker.RootIDs, check.RootID) {
+		return store.MediaCheck{}, "permission_denied"
+	}
+	if code := s.mediaTaskAccess(check); code != "" {
+		return store.MediaCheck{}, code
+	}
+	return check, ""
+}
+
+func (s *Server) renewMediaCheck(w http.ResponseWriter, r *http.Request) {
+	auth, worker, ok := s.mediaWorkerAccess(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		AttemptID string `json:"attempt_id"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	id := r.PathValue("id")
+	if !validVideoToken(id, 32) || !validVideoToken(input.AttemptID, 32) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	if _, code := s.verifyMediaLease(r.Context(), auth, worker, id, input.AttemptID); code != "" {
+		fail(w, r, code)
+		return
+	}
+	now := time.Now()
+	expiry, err := s.store.RenewMediaCheck(r.Context(), id, worker.PrincipalID, input.AttemptID,
+		now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli())
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, map[string]int64{"lease_expires_ms": expiry})
+}

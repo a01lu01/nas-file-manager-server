@@ -108,14 +108,15 @@ func TestLinuxVideoCatalogRoutesTrackIdentityAndRecoverExplicitly(t *testing.T) 
 		if err := json.Unmarshal(body, &value); err != nil {
 			t.Fatal(err)
 		}
-		if value.Published || value.MediaVerification != "header_only" {
-			t.Fatal("header inspection was published", value)
+		if value.Published || value.MediaVerification != "unverified" {
+			t.Fatal("registration claimed publication or inspection", value)
 		}
 		return value
 	}
 	item := candidate(current)
-	register(item, 409)
-	inspect(item)
+	if item.Inspection != nil {
+		t.Fatal("fixture should reach registration without inspection")
+	}
 	videoID := register(item, 201)
 	if repeated := register(item, 200); repeated != videoID {
 		t.Fatal("duplicate registration changed video ID")

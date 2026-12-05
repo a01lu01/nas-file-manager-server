@@ -1,0 +1,338 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/nas"
+)
+
+func (s *Server) changeAccountGroup(ctx context.Context, session *nas.AdminSession, cfg *config.AccountManagement, account nasAccount, group string, add bool) (nasAccount, error) {
+	if slices.Contains(account.Groups, group) == add {
+		return account, nil
+	}
+	method := "delete"
+	if add {
+		method = "add"
+	}
+	if err := session.Call(ctx, "SYNO.Core.Group.Member", method, map[string]any{"group": group, "member": []string{account.Name}}, nil); err != nil {
+		return account, err
+	}
+	s.nas.RevokeIdentity(account.ID)
+	next, err := s.accountIdentity(cfg, account.Name)
+	if err != nil || next.ID != account.ID || slices.Contains(next.Groups, group) != add {
+		return account, nas.ErrUnavailable
+	}
+	return next, nil
+}
+
+func (s *Server) setNASAccountGroup(w http.ResponseWriter, r *http.Request) {
+	_, cfg, ok := s.accountAccess(w, r, "groups")
+	if !ok {
+		return
+	}
+	var input struct {
+		Group  string `json:"group"`
+		Member *bool  `json:"member"`
+		ID     string `json:"account_id"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	name := r.PathValue("name")
+	if input.Member == nil || !slices.Contains(cfg.Groups, input.Group) || !cfg.AllowsUser(name) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, stop := context.WithTimeout(r.Context(), 20*time.Second)
+	defer stop()
+	unlock, err := s.accountLocks.acquire(ctx, strings.ToLower(name))
+	if err != nil {
+		fail(w, r, "timeout")
+		return
+	}
+	defer unlock()
+	account, err := s.accountIdentity(cfg, name)
+	if err != nil || account.ID != input.ID {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	session, err := s.accountAdmin.Login(ctx)
+	if err == nil {
+		defer session.Close()
+		account, err = s.changeAccountGroup(ctx, session, cfg, account, input.Group, *input.Member)
+	}
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, account)
+}
+
+func (s *Server) setNASAccountProfile(w http.ResponseWriter, r *http.Request) {
+	auth, cfg, ok := s.accountAccess(w, r, "profile")
+	if !ok {
+		return
+	}
+	var input struct {
+		ID          string  `json:"account_id"`
+		Email       *string `json:"email,omitempty"`
+		Description *string `json:"description,omitempty"`
+		Password    string  `json:"password,omitempty"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	fields := map[string]any{}
+	if input.Email != nil {
+		if *input.Email != "" && !nas.WelcomeRecipient(*input.Email) {
+			fail(w, r, "invalid_request")
+			return
+		}
+		fields["email"] = *input.Email
+	}
+	if input.Description != nil {
+		if len(*input.Description) > 240 || containsControl(*input.Description) {
+			fail(w, r, "invalid_request")
+			return
+		}
+		fields["description"] = *input.Description
+	}
+	if input.Password != "" {
+		if !validInitialPassword(input.Password) || !s.settingsAllowed(auth) &&
+			!slices.Contains(cfg.Applications[auth.principal.ID], "credentials") {
+			fail(w, r, "permission_denied")
+			return
+		}
+		fields["password"] = input.Password
+	}
+	name := r.PathValue("name")
+	if len(fields) == 0 || !cfg.AllowsUser(name) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, stop := context.WithTimeout(r.Context(), 20*time.Second)
+	defer stop()
+	unlock, err := s.accountLocks.acquire(ctx, strings.ToLower(name))
+	if err != nil {
+		fail(w, r, "timeout")
+		return
+	}
+	defer unlock()
+	account, err := s.accountIdentity(cfg, name)
+	if err != nil || account.ID != input.ID {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	fields["name"] = account.Name
+	session, err := s.accountAdmin.Login(ctx)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	defer session.Close()
+	err = session.Call(ctx, "SYNO.Core.User", "set", fields, nil)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	s.nas.RevokeIdentity(account.ID)
+	// Only report writes read back from DSM. Initial/reset passwords are write-only.
+	if input.Password != "" {
+		if _, _, err := s.nas.VerifyViewer(ctx, account.Name, input.Password); err != nil {
+			fail(w, r, "operation_result_uncertain")
+			return
+		}
+	}
+	if input.Email != nil || input.Description != nil {
+		var got struct {
+			Users []struct {
+				Name        string `json:"name"`
+				Email       string `json:"email"`
+				Description string `json:"description"`
+			} `json:"users"`
+		}
+		if err := session.Call(ctx, "SYNO.Core.User", "get", map[string]any{"name": account.Name}, &got); err != nil ||
+			len(got.Users) != 1 || got.Users[0].Name != account.Name ||
+			input.Email != nil && got.Users[0].Email != *input.Email ||
+			input.Description != nil && got.Users[0].Description != *input.Description {
+			fail(w, r, "operation_result_uncertain")
+			return
+		}
+	}
+	send(w, http.StatusOK, account)
+}
+
+type shareAccessEntry struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Permission string `json:"permission"`
+}
+
+func shareACL(ctx context.Context, session *nas.AdminSession, share string) ([]json.RawMessage, error) {
+	var response struct {
+		Permissions []json.RawMessage `json:"permissions"`
+	}
+	if err := session.Call(ctx, "SYNO.Core.Share.Permission", "get", map[string]any{"share": share}, &response); err != nil {
+		return nil, err
+	}
+	if response.Permissions == nil || len(response.Permissions) > 1000 {
+		return nil, nas.ErrUnavailable
+	}
+	return response.Permissions, nil
+}
+
+func configuredACLSubject(cfg *config.AccountManagement, in shareAccessEntry) bool {
+	return in.Type == "user" && cfg.AllowsUser(in.Name) ||
+		in.Type == "group" && slices.Contains(cfg.Groups, in.Name)
+}
+
+func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
+	_, cfg, ok := s.accountAccess(w, r, "permissions")
+	if !ok {
+		return
+	}
+	share := r.PathValue("share")
+	if !slices.Contains(cfg.Shares, share) {
+		fail(w, r, "not_found")
+		return
+	}
+	ctx, stop := context.WithTimeout(r.Context(), 24*time.Second)
+	defer stop()
+	unlock, err := s.accountLocks.acquire(ctx, "share:"+strings.ToLower(share))
+	if err != nil {
+		fail(w, r, "timeout")
+		return
+	}
+	defer unlock()
+	var input struct {
+		Revision string           `json:"revision"`
+		Entry    shareAccessEntry `json:"entry"`
+	}
+	if r.Method == http.MethodPost {
+		if !decode(w, r, &input) {
+			return
+		}
+		if !configuredACLSubject(cfg, input.Entry) || !slices.Contains([]string{"ro", "rw", "na"}, input.Entry.Permission) ||
+			!validVideoToken(input.Revision, 64) {
+			fail(w, r, "invalid_request")
+			return
+		}
+		if input.Entry.Type == "user" {
+			if _, err := s.accountIdentity(cfg, input.Entry.Name); err != nil {
+				fail(w, r, "not_found")
+				return
+			}
+		}
+	}
+	session, err := s.accountAdmin.Login(ctx)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	defer session.Close()
+	raw, err := shareACL(ctx, session, share)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	entries, revision, err := aclRevision(raw)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	if r.Method == http.MethodPost {
+		if input.Revision != revision {
+			fail(w, r, "precondition_failed")
+			return
+		}
+		next, changed, err := changeShareACL(raw, input.Entry)
+		if err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+		if changed {
+			if err := session.Call(ctx, "SYNO.Core.Share.Permission", "set", map[string]any{"share": share, "permissions": next}, nil); err != nil {
+				accountFailure(w, r, err)
+				return
+			}
+			s.nas.RevokeManagedPermission(input.Entry.Type, input.Entry.Name)
+			current, err := shareACL(ctx, session, share)
+			if err != nil {
+				fail(w, r, "operation_result_uncertain")
+				return
+			}
+			_, expected, _ := aclRevision(next)
+			entries, revision, err = aclRevision(current)
+			if err != nil || revision != expected {
+				fail(w, r, "operation_result_uncertain")
+				return
+			}
+		}
+	}
+	visible := []shareAccessEntry{}
+	for _, item := range entries {
+		if configuredACLSubject(cfg, item) {
+			visible = append(visible, item)
+		}
+	}
+	send(w, http.StatusOK, map[string]any{"share": share, "entries": visible, "revision": revision, "scope": "shared_folder"})
+}
+
+func aclRevision(raw []json.RawMessage) ([]shareAccessEntry, string, error) {
+	entries := make([]shareAccessEntry, 0, len(raw))
+	canonical := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, value := range raw {
+		var item shareAccessEntry
+		var original map[string]json.RawMessage
+		if json.Unmarshal(value, &item) != nil || item.Name == "" || item.Type == "" || item.Permission == "" ||
+			json.Unmarshal(value, &original) != nil {
+			return nil, "", nas.ErrUnavailable
+		}
+		id := item.Type + ":" + strings.ToLower(item.Name)
+		if seen[id] {
+			return nil, "", nas.ErrUnavailable
+		}
+		seen[id] = true
+		body, err := json.Marshal(original)
+		if err != nil {
+			return nil, "", err
+		}
+		entries = append(entries, item)
+		canonical = append(canonical, string(body))
+	}
+	slices.Sort(canonical)
+	return entries, config.KeyHash(strings.Join(canonical, "\n")), nil
+}
+
+func changeShareACL(raw []json.RawMessage, change shareAccessEntry) ([]json.RawMessage, bool, error) {
+	next := slices.Clone(raw)
+	for i, value := range raw {
+		var item shareAccessEntry
+		if json.Unmarshal(value, &item) != nil {
+			return nil, false, nas.ErrUnavailable
+		}
+		if item.Type != change.Type || !strings.EqualFold(item.Name, change.Name) {
+			continue
+		}
+		if item.Permission == change.Permission {
+			return next, false, nil
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(value, &fields) != nil {
+			return nil, false, nas.ErrUnavailable
+		}
+		fields["permission"], _ = json.Marshal(change.Permission)
+		next[i], _ = json.Marshal(fields)
+		return next, true, nil
+	}
+	// Only existing backend rows can be modified in the first adapter.
+	return nil, false, errors.Join(nas.ErrManagementRejected, errors.New("permission_subject_missing"))
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
@@ -46,8 +47,13 @@ type MonitorCandidate struct {
 	StableSinceMS int64
 	State         string
 	Signal        string
+	WriteClosed   bool `json:",omitempty"`
 	ErrorCode     string
-	Inspection    *MonitorInspection `json:",omitempty"`
+	Inspection    *MonitorInspection  `json:",omitempty"`
+	Recording     *RecordingDiscovery `json:",omitempty"`
+	// ReadVersion is supplied by the caller after checking its NAS handle.
+	ReadVersion string `json:"-"`
+	MediaReady  bool   `json:",omitempty"`
 }
 
 func (s *Store) LoadMonitorState(ctx context.Context, root string) (MonitorState, error) {
@@ -70,21 +76,37 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 		return 0, err
 	}
 	defer tx.Rollback()
+	registration := policy.VideoRegistrationFor(state.RootID)
+	automatic := policy.AutomaticMediaFor(state.RootID)
 	for _, item := range items {
 		if item.RootID != state.RootID || item.Revision != state.Revision || item.ID == "" {
 			return 0, errors.New("invalid_monitor_candidate")
 		}
-		if item.State == "awaiting_verification" {
+		discover := registration != nil && eligibleRecording(item)
+		item.Recording = nil
+		item.MediaReady = false
+		if item.State != "awaiting_verification" {
+			item.Inspection = nil
+		}
+		if discover || item.State == "awaiting_verification" {
 			previous, err := scanMonitorCandidate(tx.QueryRowContext(ctx, `SELECT record_json FROM monitor_candidates WHERE id=?`, item.ID))
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return 0, err
 			}
-			if err == nil && previous.RootID == item.RootID && previous.Revision == item.Revision && previous.Identity == item.Identity &&
-				previous.Version == item.Version && previous.SizeBytes == item.SizeBytes && previous.ModifiedMS == item.ModifiedMS {
+			sameObject := previous.RootID == item.RootID && previous.Revision == item.Revision && previous.Identity == item.Identity
+			sameVersion := sameObject && previous.Version == item.Version && previous.SizeBytes == item.SizeBytes && previous.ModifiedMS == item.ModifiedMS
+			if item.State == "awaiting_verification" && sameVersion {
 				item.Inspection = previous.Inspection
 			}
-		} else {
-			item.Inspection = nil
+			if discover {
+				item.Recording = recordVideoDiscovery(state, item, previous, sameObject, sameVersion)
+			}
+			if automatic != nil && item.State == "awaiting_verification" && automatic.Includes(item.Path, item.SizeBytes) {
+				item.MediaReady, err = completedMediaObservation(ctx, tx, item, sameVersion && previous.MediaReady)
+				if err != nil {
+					return 0, err
+				}
+			}
 		}
 		body, err := json.Marshal(item)
 		if err != nil {
@@ -120,6 +142,9 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			return 0, err
 		}
 	}
+	scoped := slices.ContainsFunc(policy.Roots, func(root config.MonitorRoot) bool {
+		return root.RootID == state.RootID && len(root.WatchDirectories) != 0
+	})
 	cursorChanged := false
 	for _, change := range changes {
 		if change.ID == "" || change.RootID != state.RootID || change.Revision != state.Revision || change.RunID == "" {
@@ -141,7 +166,10 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			return 0, err
 		}
 		if count > 0 && (change.RunSequence == 0 || change.RunSequence > videoCursor.Sequence) {
-			if err = applyVideoChange(ctx, tx, change); err != nil {
+			if err = applyVideoChange(ctx, tx, change, scoped); err != nil {
+				return 0, err
+			}
+			if err = rememberAutomaticRemoval(ctx, tx, change, registration); err != nil {
 				return 0, err
 			}
 			if change.RunSequence > videoCursor.Sequence {
@@ -170,8 +198,14 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 }
 
 func (s *Store) ListMonitorCandidates(ctx context.Context, root, revision string, before int64, beforeID string, limit int) ([]MonitorCandidate, error) {
+	return s.FilterMonitorCandidates(ctx, root, revision, before, beforeID, limit, RecordFilter{})
+}
+
+func (s *Store) FilterMonitorCandidates(ctx context.Context, root, revision string, before int64, beforeID string, limit int, filter RecordFilter) ([]MonitorCandidate, error) {
+	clause, args := filter.conditions([]string{"path"}, "updated_ms")
+	args = append([]any{root, revision, before, before, before, beforeID}, args...)
 	rows, err := s.db.QueryContext(ctx, `SELECT record_json FROM monitor_candidates WHERE root_id=? AND revision=?
-	 AND (?=0 OR updated_ms<? OR (updated_ms=? AND id<?)) ORDER BY updated_ms DESC,id DESC LIMIT ?`, root, revision, before, before, before, beforeID, limit)
+     AND (?=0 OR updated_ms<? OR (updated_ms=? AND id<?))`+clause+" ORDER BY updated_ms DESC,id DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

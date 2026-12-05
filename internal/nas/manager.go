@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,7 @@ type Session struct {
 }
 
 type actor struct {
+	groups      []string
 	principal   config.Principal
 	name        string
 	password    string
@@ -123,6 +125,7 @@ func (m *Manager) LoginClient(ctx context.Context, name, password, clientID stri
 	}
 	a.password, a.expires = password, expires
 	a.principal = principal
+	a.groups = identity.Groups
 	if a.connections < 2 {
 		a.idle = append(a.idle, conn)
 		a.connections++
@@ -135,6 +138,38 @@ func (m *Manager) LoginClient(ctx context.Context, name, password, clientID stri
 	m.sessions[tokenHash(token)] = session
 	m.notifyLocked()
 	return token, session, nil
+}
+
+// VerifyViewer verifies NAS credentials for a public share without creating an
+// application session or retaining the password in the file connection pool.
+func (m *Manager) VerifyViewer(ctx context.Context, name, password string) (string, string, error) {
+	if password == "" || len(password) > 1024 {
+		return "", "", ErrUnauthorized
+	}
+	select {
+	case m.loginSlots <- struct{}{}:
+		defer func() { <-m.loginSlots }()
+	case <-ctx.Done():
+		return "", "", ctx.Err()
+	}
+	identity, err := ReadIdentity(m.config.IdentityDirectory, name)
+	if err != nil {
+		return "", "", err
+	}
+	principal := Principal(identity, m.config.Rules)
+	if len(principal.Grants) == 0 {
+		return "", "", ErrUnauthorized
+	}
+	if err := m.reserve(ctx); err != nil {
+		return "", "", err
+	}
+	defer func() { <-m.slots }()
+	conn, err := m.dial(ctx, identity.Name, password)
+	if err != nil {
+		return "", "", err
+	}
+	conn.Close()
+	return identity.Name, principal.ID, nil
 }
 
 func (m *Manager) dial(ctx context.Context, name, password string) (*connection, error) {
@@ -186,6 +221,42 @@ func (m *Manager) Logout(token string) {
 	// Accepted durable jobs can use the user's currently authenticated credential
 	// until it expires. Logout revokes this browser token immediately.
 	m.notifyLocked()
+}
+
+func (m *Manager) revokeActors(match func(string, *actor) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, account := range m.actors {
+		if match(id, account) {
+			account.password = ""
+			account.expires = time.Time{}
+			for key, session := range m.sessions {
+				if session.actor == account {
+					delete(m.sessions, key)
+				}
+			}
+		}
+	}
+	m.cleanLocked()
+	m.notifyLocked()
+}
+
+func (m *Manager) RevokeIdentity(id string) {
+	m.revokeActors(func(current string, _ *actor) bool { return id == current })
+}
+
+func (m *Manager) RevokeManagedPermission(kind, name string) {
+	m.revokeActors(func(_ string, account *actor) bool {
+		if kind == "user" {
+			return strings.EqualFold(name, account.name)
+		}
+		for _, group := range account.groups {
+			if strings.EqualFold(name, group) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (m *Manager) Principal(id string) (config.Principal, bool) {

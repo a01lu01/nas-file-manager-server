@@ -42,25 +42,42 @@ type requestAuth struct {
 }
 
 type Server struct {
-	config         config.Config
-	configPath     string
-	roots          map[string]*files.Root
-	delegates      map[string]*files.Root
-	store          *store.Store
-	nas            *nas.Manager
-	monitor        *monitor.Controller
-	auth           atomic.Pointer[credentials]
-	mux            *http.ServeMux
-	handler        http.Handler
-	jobContext     context.Context
-	stopJobs       context.CancelFunc
-	jobWorkers     sync.WaitGroup
-	jobWake        chan struct{}
-	activeMutex    sync.Mutex
-	activeJobs     map[string]context.CancelFunc
-	rootSlots      map[string]chan struct{}
-	uploadLocks    lockSet
-	inspectionSlot chan struct{}
+	config           config.Config
+	configPath       string
+	baseConfig       config.Config
+	settingsRevision string
+	applicationMu    sync.Mutex
+	credentialBase   []config.Principal
+	roots            map[string]*files.Root
+	delegates        map[string]*files.Root
+	store            *store.Store
+	nas              *nas.Manager
+	accountAdmin     *nas.DSMAdministration
+	accountLocks     lockSet
+	sendWelcome      func(context.Context, config.WelcomeMail, string, string, string, []string) error
+	monitor          *monitor.Controller
+	auth             atomic.Pointer[credentials]
+	mux              *http.ServeMux
+	handler          http.Handler
+	jobContext       context.Context
+	stopJobs         context.CancelFunc
+	jobWorkers       sync.WaitGroup
+	jobWake          chan struct{}
+	activeMutex      sync.Mutex
+	activeJobs       map[string]context.CancelFunc
+	rootSlots        map[string]chan struct{}
+	uploadLocks      lockSet
+	inspectionSlot   chan struct{}
+	mediaReaders     chan struct{}
+	mediaOutput      *files.Root
+	videoShareKey    []byte
+	deferredKey      []byte
+	videoStreams     chan struct{}
+	autoVideoWake    map[string]chan struct{}
+	autoVideoSlot    chan struct{}
+	galleryQueue     galleryQueue
+	coverCache       galleryCoverCache
+	watchPruned      atomic.Int64
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -68,7 +85,10 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, err
 	}
 	c = c.Snapshot()
-	s := &Server{config: c, configPath: configPath, roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1)}
+	s := &Server{config: c, baseConfig: c, configPath: configPath, roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1)}
+	if c.MediaVerification != nil {
+		s.mediaReaders = make(chan struct{}, max(1, c.MediaVerification.MaxReadStreams))
+	}
 	for _, root := range c.Roots {
 		if root.Backend == "nas_smb" {
 			continue
@@ -98,9 +118,64 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, errors.New("database_unavailable")
 	}
 	s.store = db
-	s.setCredentials(c.Principals)
+	if len(s.delegates) > 0 {
+		s.deferredKey, err = db.DeferredUploadKey(context.Background())
+		if err != nil {
+			s.Close()
+			return nil, errors.New("upload_delegation_unavailable")
+		}
+	}
+	settings, raw, err := readConfiguredSettings(context.Background(), db)
+	if err == nil {
+		c, err = c.ApplySettings(settings)
+	}
+	if err != nil {
+		s.Close()
+		return nil, errors.New("settings_unavailable")
+	}
+	s.config, s.settingsRevision = c, config.KeyHash(raw)
+	if c.VideoSharing != nil {
+		s.videoShareKey, err = db.VideoShareKey(context.Background())
+		if err != nil {
+			s.Close()
+			return nil, errors.New("video_sharing_unavailable")
+		}
+		streams := c.VideoSharing.MaxStreams
+		if streams == 0 {
+			streams = 2
+		}
+		s.videoStreams = make(chan struct{}, streams)
+	}
+	if c.MediaVerification != nil && c.MediaVerification.OutputStorage != nil {
+		s.mediaOutput, err = openMediaOutputStorage(c.DataDirectory)
+		if err != nil {
+			s.Close()
+			return nil, errors.New("media_output_storage_unavailable")
+		}
+	}
+	s.credentialBase = slices.Clone(c.Principals)
+	registered, _, err := s.readApplicationRegistry(context.Background())
+	if err == nil {
+		var principals []config.Principal
+		principals, err = s.mergedApplicationPrincipals(s.credentialBase, registered)
+		if err == nil {
+			s.setCredentials(principals)
+		}
+	}
+	if err != nil {
+		s.Close()
+		return nil, errors.New("application_registry_unavailable")
+	}
 	if c.NAS != nil {
 		s.nas = nas.New(*c.NAS)
+	}
+	if settings := s.managementSettings(); settings != nil {
+		s.accountAdmin, err = nas.NewDSMAdministration(*settings)
+		if err != nil {
+			s.Close()
+			return nil, errors.New("nas_management_unavailable")
+		}
+		s.sendWelcome = nas.SendWelcome
 	}
 	s.monitor, err = monitor.New(c.FileMonitoring, db)
 	if err != nil {
@@ -111,6 +186,8 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/session", s.session)
 	s.mux.HandleFunc("POST /api/v1/session/logout", s.logout)
 	s.mux.HandleFunc("GET /api/v1/service", s.serviceInfo)
+	s.mux.HandleFunc("GET /api/v1/deployment-binding", s.deploymentBinding)
+	s.mux.HandleFunc("GET /.well-known/nas-file-manager", s.deploymentBinding)
 	s.mux.HandleFunc("POST /api/v1/client-sessions", s.createClientSession)
 	s.mux.HandleFunc("POST /api/v1/client-sessions/revoke", s.revokeClientSession)
 	s.mux.HandleFunc("POST /api/v1/directories", s.createDirectory)
@@ -119,12 +196,37 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/capabilities", s.capabilities)
 	s.mux.HandleFunc("GET /api/v1/openapi.json", s.specification)
 	s.mux.HandleFunc("GET /api/v1/roots", s.listRoots)
+	s.mux.HandleFunc("GET /api/v1/galleries", s.listGalleries)
+	s.mux.HandleFunc("GET /api/v1/galleries/{id}/entries", s.galleryEntries)
+	s.mux.HandleFunc("GET /api/v1/gallery-albums", s.galleryAlbums)
+	s.mux.HandleFunc("GET /api/v1/galleries/{id}/albums/{album}/cover", s.galleryCover)
+	s.mux.HandleFunc("POST /api/v1/galleries/{id}/scan", s.requestGalleryScan)
+	s.mux.HandleFunc("POST /api/v1/galleries/{id}/albums/{album}/reading", s.saveGalleryReading)
 	s.mux.HandleFunc("GET /api/v1/files", s.listFiles)
 	s.mux.HandleFunc("GET /api/v1/files/stat", s.statFile)
 	s.mux.HandleFunc("GET /api/v1/files/content", s.readFile)
+	s.mux.HandleFunc("GET /api/v1/shares", s.listManagedShares)
+	s.mux.HandleFunc("GET /api/v1/files/share", s.fileShareOptions)
+	s.mux.HandleFunc("POST /api/v1/files/share", s.shareFile)
+	s.mux.HandleFunc("POST /api/v1/folder-shares/revoke", s.revokeFolderShare)
+	s.mux.HandleFunc("POST /api/v1/image-shares/revoke", s.revokeImageShare)
 	s.mux.HandleFunc("POST /api/v1/admin/reload", s.reload)
+	s.mux.HandleFunc("GET /api/v1/admin/settings", s.getSettings)
+	s.mux.HandleFunc("GET /api/v1/nas/accounts/capabilities", s.accountCapabilities)
+	s.mux.HandleFunc("GET /api/v1/nas/accounts", s.listNASAccounts)
+	s.mux.HandleFunc("POST /api/v1/nas/accounts", s.createNASAccount)
+	s.mux.HandleFunc("GET /api/v1/nas/account-openings", s.getAccountOpening)
+	s.mux.HandleFunc("GET /api/v1/nas/accounts/{name}", s.getNASAccount)
+	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/group", s.setNASAccountGroup)
+	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/profile", s.setNASAccountProfile)
+	s.mux.HandleFunc("GET /api/v1/nas/shares/{share}/permissions", s.nasSharePermissions)
+	s.mux.HandleFunc("POST /api/v1/nas/shares/{share}/permissions", s.nasSharePermissions)
+	s.mux.HandleFunc("POST /api/v1/admin/settings", s.saveSettings)
+	s.mux.HandleFunc("GET /api/v1/admin/applications", s.listApplications)
+	s.mux.HandleFunc("POST /api/v1/admin/applications", s.saveApplication)
 	s.mux.HandleFunc("POST /api/v1/file-deletions", s.submitDeletion)
 	s.mux.HandleFunc("POST /api/v1/file-copies", s.submitCopy)
+	s.mux.HandleFunc("POST /api/v1/file-moves", s.submitMove)
 	s.mux.HandleFunc("GET /api/v1/jobs", s.listJobs)
 	s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
 	s.mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
@@ -141,17 +243,53 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/videos/{id}", s.getVideo)
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/verify", s.verifyVideo)
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/relocate", s.relocateVideo)
+	s.mux.HandleFunc("GET /api/v1/videos/{id}/publication", s.getVideoPublication)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/publication", s.publishVideo)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/share", s.createVideoShare)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/share/revoke", s.revokeVideoShare)
+	s.mux.HandleFunc("GET /s/{token}", s.serveVideoShare)
+	s.mux.HandleFunc("POST /s/{token}/access", s.openShareEntrance)
+	s.mux.HandleFunc("POST /api/v1/shares/{id}/access", s.changeShareAccess)
+	s.mux.HandleFunc("GET /play/{token}", s.serveVideoPlayback)
+	s.mux.HandleFunc("GET /folder-content/{token}", s.serveFolderContent)
+	s.mux.HandleFunc("GET /image-content/{token}", s.serveImageBytes)
+	s.mux.HandleFunc("GET /share-player.js", serveSharePlayer)
+	s.mux.HandleFunc("GET /share-statistics.js", serveShareStatisticsJS)
+	s.mux.HandleFunc("POST /s/{token}/progress", s.saveWatchingProgress)
+	s.mux.HandleFunc("GET /api/v1/shares/{id}/statistics", s.getShareStatistics)
+	s.mux.HandleFunc("GET /api/v1/videos/{id}/replacement", s.getVideoReplacement)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement", s.proposeVideoReplacement)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement/keep", s.keepVideoVersion)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement/reopen", s.reopenVideoReplacement)
+	s.mux.HandleFunc("GET /api/v1/videos/{id}/replacement/checks", s.getMediaCheck)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement/checks", s.queueMediaCheck)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement/checks/{check}/cancel", s.cancelMediaCheck)
+	s.mux.HandleFunc("POST /api/v1/videos/{id}/encoding/checks", s.queueMediaEncoding)
+	s.mux.HandleFunc("POST /api/v1/media-checks/claim", s.claimMediaCheck)
+	s.mux.HandleFunc("GET /api/v1/media-tasks", s.listAutomaticMedia)
+	s.mux.HandleFunc("GET /api/v1/media-tasks/{id}/preview", s.previewAutomaticMedia)
+	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/review", s.decideAutomaticMedia)
+	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/renew", s.renewMediaCheck)
+	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/report", s.reportMediaCheck)
+	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/output", s.reserveMediaOutput)
+	s.mux.HandleFunc("GET /api/v1/media-checks/{id}/output", s.getMediaOutput)
+	s.mux.HandleFunc("PUT /api/v1/media-checks/{id}/output/content", s.writeMediaOutput)
+	s.mux.HandleFunc("GET /api/v1/media-checks/{id}/output/content", s.readMediaOutput)
+	s.mux.HandleFunc("GET /api/v1/media-checks/{id}/inputs/{input}", s.readMediaCheckInput)
 	s.mux.HandleFunc("GET /api/v1/uploads/{id}", s.getUpload)
 	s.mux.HandleFunc("PUT /api/v1/uploads/{id}/content", s.writeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/complete", s.completeUpload)
 	s.mux.HandleFunc("POST /api/v1/uploads/{id}/cancel", s.cancelUpload)
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads", s.registerProtocolUpload)
+	s.mux.HandleFunc("POST /api/v1/protocol-uploads/deferred", s.issueDeferredUpload)
+	s.mux.HandleFunc("POST /api/v1/protocol-uploads/deferred/complete", s.completeDeferredUpload)
 	s.mux.HandleFunc("GET /api/v1/protocol-uploads", s.listProtocolUploads)
 	s.mux.HandleFunc("GET /api/v1/protocol-uploads/{id}", s.getProtocolUpload)
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads/{id}/complete", s.completeProtocolUpload)
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads/{id}/cancel", s.cancelProtocolUpload)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
-	s.mux.Handle("/", webui.Handler())
+	revision := strings.TrimPrefix(BuildRevision, "snapshot-")
+	s.mux.Handle("/", webui.Handler(Version+"+"+revision[:min(len(revision), 12)]))
 	s.handler = s.mux
 	if c.PublicURL != "" {
 		public, _ := url.Parse(c.PublicURL)
@@ -159,12 +297,14 @@ func New(c config.Config, configPath string) (*Server, error) {
 		if base != "" {
 			prefixed := http.NewServeMux()
 			prefixed.Handle(base+"/", http.StripPrefix(base, s.mux))
+			prefixed.HandleFunc("GET /.well-known/nas-file-manager", s.deploymentBinding)
 			prefixed.HandleFunc("GET /healthz", s.health)
 			prefixed.HandleFunc("GET /readyz", s.ready)
 			s.handler = prefixed
 		}
 	}
 	s.startJobs()
+	s.startAutomaticVideoReplacements()
 	return s, nil
 }
 
@@ -177,12 +317,15 @@ func (s *Server) setCredentials(principals []config.Principal) {
 }
 
 func (s *Server) Close() error {
-	if s.monitor != nil {
-		s.monitor.Close()
-	}
 	if s.stopJobs != nil {
 		s.stopJobs()
 		s.jobWorkers.Wait()
+	}
+	if s.monitor != nil {
+		s.monitor.Close()
+	}
+	if s.accountAdmin != nil {
+		s.accountAdmin.Close()
 	}
 	if s.nas != nil {
 		s.nas.Close()
@@ -192,6 +335,9 @@ func (s *Server) Close() error {
 	}
 	for _, root := range s.delegates {
 		root.Close()
+	}
+	if s.mediaOutput != nil {
+		s.mediaOutput.Close()
 	}
 	if s.store != nil {
 		return s.store.Close()
@@ -262,14 +408,18 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusForbidden
 	case "not_found", "job_record_unavailable":
 		status = http.StatusNotFound
-	case "invalid_request", "invalid_path", "request_interrupted":
+	case "invalid_request", "invalid_path", "request_interrupted", "invalid_share_address":
 		status = http.StatusBadRequest
-	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable":
+	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "operation_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable", "video_replacement_output_in_use", "video_replacement_pending", "video_replacement_kept", "video_replacement_output_unavailable":
 		status = http.StatusConflict
-	case "unsupported_file_type", "capability_unavailable", "video_format_required":
+	case "unsupported_file_type", "capability_unavailable", "nas_management_rejected", "video_format_required", "video_replacement_mp4_required", "media_report_invalid":
 		status = http.StatusUnprocessableEntity
 	case "precondition_failed":
 		status = http.StatusPreconditionFailed
+	case "media_check_lease_lost", "media_check_active", "media_check_candidate_required", "media_check_owner_unavailable", "media_report_conflict", "media_output_changed", "media_output_not_ready", "video_publication_unavailable":
+		status = http.StatusConflict
+	case "media_check_invalid_range":
+		status = http.StatusRequestedRangeNotSatisfiable
 	case "event_cursor_expired":
 		status = http.StatusGone
 	case "too_large":
@@ -427,49 +577,20 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capabilities := []string{}
-	if auth.principal.Kind != "worker" {
-		for _, grant := range auth.principal.Grants {
-			root, exists := s.definition(grant.RootID)
-			if !exists {
-				continue
-			}
-			if permitted(auth.principal, grant.RootID, "list") {
-				capabilities = append(capabilities, "files.list")
-			}
-			if permitted(auth.principal, grant.RootID, "read") {
-				capabilities = append(capabilities, "files.stat", "files.range")
-				if _, enabled := s.monitor.Status(grant.RootID); enabled {
-					capabilities = append(capabilities, "files.monitoring", "files.header_inspection")
-					if permitted(auth.principal, grant.RootID, "list") {
-						capabilities = append(capabilities, "files.monitoring_changes", "videos.catalog")
-					}
-				}
-				if s.store.UploadEventsEnabled(grant.RootID) {
-					capabilities = append(capabilities, "events.uploads")
-				}
-			}
-			if root.ReadOnly {
-				continue
-			}
-			if permitted(auth.principal, grant.RootID, "upload") {
-				capabilities = append(capabilities, "uploads.http")
-				if auth.token != "" && s.delegates[grant.RootID] != nil {
-					if permitted(auth.principal, grant.RootID, "upload_finalize") {
-						capabilities = append(capabilities, "uploads.smb_finalize", "uploads.webdav_finalize")
-					}
-					if permitted(auth.principal, grant.RootID, "upload_cleanup") {
-						capabilities = append(capabilities, "uploads.protocol_cleanup")
-					}
-				}
-			}
-			if permitted(auth.principal, grant.RootID, "jobs") {
-				if permitted(auth.principal, grant.RootID, "delete") {
-					capabilities = append(capabilities, "jobs.delete")
-				}
-				if permitted(auth.principal, grant.RootID, "copy") {
-					capabilities = append(capabilities, "jobs.copy")
-				}
-			}
+	for _, grant := range auth.principal.Grants {
+		if root, exists := s.definition(grant.RootID); exists {
+			capabilities = append(capabilities, s.rootCapabilities(auth, root)...)
+		}
+	}
+	if worker, ok := s.mediaWorker(auth); ok {
+		capabilities = append(capabilities, "media.verification.worker", "media.verification.report")
+		if slices.ContainsFunc(worker.RootIDs, func(root string) bool {
+			return s.config.FileMonitoring.AutomaticMediaFor(root) != nil
+		}) {
+			capabilities = append(capabilities, "media.assessment.worker")
+		}
+		if s.mediaOutput != nil {
+			capabilities = append(capabilities, "media.verification.output", "media.automatic_encoding.worker")
 		}
 	}
 	if auth.principal.Kind == "administrator" {
@@ -492,19 +613,41 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 		for _, grant := range auth.principal.Grants {
 			if grant.RootID == root.ID {
 				_, monitored := s.monitor.Status(root.ID)
-				roots = append(roots, map[string]any{"monitoring": monitored, "id": root.ID, "label": root.Label, "backend": root.Backend,
-					"read_only": root.ReadOnly, "permissions": grant.Permissions, "revision": rootRevision(s.roots[root.ID])})
+				item := map[string]any{"monitoring": monitored, "id": root.ID, "label": root.Label, "backend": root.Backend,
+					"read_only": root.ReadOnly, "permissions": grant.Permissions, "revision": rootRevision(s.roots[root.ID]),
+					"video_sharing": s.videoSharingActive(auth, root.ID), "video_publishing": s.videoManagementActive(auth, root.ID),
+					"capabilities": s.rootCapabilities(auth, root)}
+				if auth.clientID != "" && s.config.ClientDiscovery != nil {
+					item["protocol_mappings"] = s.config.ClientDiscovery.RootMappings(root)
+				}
+				roots = append(roots, item)
 			}
 		}
 	}
-	send(w, http.StatusOK, map[string]any{"roots": roots})
+	reply := map[string]any{"roots": roots}
+	if len(s.config.Volumes) != 0 {
+		volumes := make([]config.Volume, 0, len(s.config.Volumes))
+		for _, definition := range s.config.Volumes {
+			volume := config.Volume{ID: definition.ID, Label: definition.Label}
+			for _, location := range definition.Locations {
+				if permitted(auth.principal, location.RootID, "list") {
+					volume.Locations = append(volume.Locations, location)
+				}
+			}
+			if len(volume.Locations) != 0 {
+				volumes = append(volumes, volume)
+			}
+		}
+		reply["volumes"] = volumes
+	}
+	send(w, http.StatusOK, reply)
 }
 
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
 	r = r.WithContext(ctx)
-	root, _, release, ok := s.authorizedRoot(w, r, "list")
+	root, auth, release, ok := s.authorizedRoot(w, r, "list")
 	if !ok {
 		return
 	}
@@ -531,7 +674,22 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	if more && len(items) > 0 {
 		next = items[len(items)-1].Name
 	}
-	send(w, http.StatusOK, map[string]any{"items": items, "next_after": next, "more": more, "ordering": "filename_codepoint"})
+	reply := map[string]any{"items": items, "next_after": next, "more": more, "ordering": "filename_codepoint"}
+	if r.URL.Query().Get("video_mappings") == "1" && s.videoSharingActive(auth, root.Config.ID) && s.videoManagementActive(auth, root.Config.ID) {
+		bindings, err := mappingBindings(ctx, s.store, root, items)
+		if err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		result := make(map[string]store.VideoBinding, len(bindings))
+		for _, item := range items {
+			if binding, ok := bindings[readObject(item)]; ok {
+				result[item.Name] = binding
+			}
+		}
+		reply["video_mappings"] = result
+	}
+	send(w, http.StatusOK, reply)
 }
 
 func (s *Server) statFile(w http.ResponseWriter, r *http.Request) {
@@ -606,7 +764,7 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	current := s.config
+	current := s.baseConfig
 	current.Principals = nil
 	comparison := c
 	comparison.Principals = nil
@@ -614,7 +772,20 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "restart_required")
 		return
 	}
-	s.setCredentials(c.Principals)
+	s.applicationMu.Lock()
+	defer s.applicationMu.Unlock()
+	managed, _, err := s.readApplicationRegistry(r.Context())
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	principals, err := s.mergedApplicationPrincipals(c.Principals, managed)
+	if err != nil {
+		fail(w, r, "invalid_request")
+		return
+	}
+	s.credentialBase = slices.Clone(c.Principals)
+	s.setCredentials(principals)
 	send(w, http.StatusOK, map[string]any{"reloaded": true})
 }
 

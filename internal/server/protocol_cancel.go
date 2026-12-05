@@ -20,6 +20,18 @@ func (s *Server) cancelProtocolUpload(w http.ResponseWriter, r *http.Request) {
 		send(w, http.StatusOK, protocolView(u, local))
 		return
 	}
+	if u.Deferred {
+		if !s.active(auth, u.RootID, "upload") {
+			fail(w, r, "permission_denied")
+			return
+		}
+		if err := s.cancelDeferred(&u, local); err != nil {
+			fail(w, r, "upload_result_uncertain")
+			return
+		}
+		send(w, http.StatusOK, protocolView(u, local))
+		return
+	}
 	// A publication may have succeeded before its response was lost. Completing
 	// its ACL verification takes precedence over cancellation of temporary data.
 	if u.FinalPath != "" && u.DataIdentity != "" {

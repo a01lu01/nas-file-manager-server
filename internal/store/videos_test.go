@@ -40,6 +40,7 @@ func newVideoFixture(t *testing.T) *videoFixture {
 	}
 	f.asset = VideoAsset{RootID: f.item.RootID, RootRevision: f.item.Revision, ParentIdentity: "parent-id", Name: "one.mov", Path: f.item.Path, Identity: f.item.Identity, Version: f.item.Version,
 		ReadRevision: "read-root", ReadParentIdentity: "read-parent", ReadIdentity: "read-object", ReadVersion: "read-version", SizeBytes: 20, ModifiedMS: 10, MediaType: "video/quicktime", HeaderCheckedMS: inspection.CheckedMS}
+	f.item.ReadVersion = f.asset.ReadVersion
 	return f
 }
 
@@ -321,11 +322,12 @@ func TestSchemaSixUpgradePreservesInspectionAndServiceIdentity(t *testing.T) {
 	if err != nil || item.Inspection == nil || db.InstanceID != instance {
 		t.Fatal(item, err)
 	}
+	item.ReadVersion = f.asset.ReadVersion
 	if _, created, err := db.RegisterVideo(context.Background(), "owner", item, f.asset); err != nil || !created {
 		t.Fatal(created, err)
 	}
 	var schema int
-	if err := db.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil || schema != 7 {
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil || schema != schemaVersion {
 		t.Fatal(schema, err)
 	}
 }

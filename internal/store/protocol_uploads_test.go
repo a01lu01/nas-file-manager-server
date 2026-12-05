@@ -82,7 +82,7 @@ func TestSchemaTwoMigrationPreservesHTTPUploads(t *testing.T) {
 	}
 	var schema int
 	db.db.QueryRow("PRAGMA user_version").Scan(&schema)
-	if schema != 7 {
+	if schema != schemaVersion {
 		t.Fatal(schema)
 	}
 	if _, err = db.ListProtocolUploads(context.Background(), "oa"); err != nil {

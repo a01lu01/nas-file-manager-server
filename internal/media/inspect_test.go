@@ -52,6 +52,39 @@ func TestInspectionRecognizesHeadersWithoutReadingWholeFiles(t *testing.T) {
 	}
 }
 
+func TestInspectionRecognizesAVCMP4WithoutMP4Brand(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		brands   string
+		boxSize  uint32
+		wantType string
+		wantKind string
+	}{
+		{"AVC recording", "avc1\x00\x00\x00\x00avc1isom\x00\x00\x00\x00\x00\x00\x00\x00", 32, "video/mp4", "video"},
+		{"AVC compatible brand", "isom\x00\x00\x00\x00isomavc1", 24, "video/mp4", "video"},
+		{"generic ISO media", "isom\x00\x00\x00\x00isom", 20, "", ""},
+		{"minor version is not a brand", "isomavc1isom", 20, "", ""},
+		{"brand outside file type box", "isom\x00\x00\x00\x00isomavc1", 20, "", ""},
+		{"truncated file type box", "avc1\x00\x00\x00\x00avc1", 24, "", ""},
+		{"AVIF remains an image", "avif\x00\x00\x00\x00avc1", 20, "image/avif", "image"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			header := append(make([]byte, 8), test.brands...)
+			binary.BigEndian.PutUint32(header, test.boxSize)
+			copy(header[4:8], "ftyp")
+			result, err := Inspect(context.Background(), bytes.NewReader(header))
+			wantStatus := "header_recognized"
+			if test.wantType == "" {
+				wantStatus = "unrecognized"
+			}
+			if err != nil || result.Status != wantStatus || result.MediaType != test.wantType ||
+				result.Kind != test.wantKind || result.BytesRead != int64(len(header)) {
+				t.Fatalf("got %+v, %v", result, err)
+			}
+		})
+	}
+}
+
 type emptyReader struct{}
 
 func (emptyReader) Read([]byte) (int, error) { return 0, nil }

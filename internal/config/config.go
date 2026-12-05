@@ -17,6 +17,7 @@ import (
 )
 
 type Config struct {
+	ClientDiscovery   *ClientDiscovery   `json:"client_discovery,omitempty"`
 	ListenAddress     string             `json:"listen_address"`
 	DataDirectory     string             `json:"data_directory"`
 	ConcurrentJobs    int                `json:"concurrent_jobs"`
@@ -24,16 +25,32 @@ type Config struct {
 	MaxUploadBytes    int64              `json:"max_upload_bytes"`
 	MaxActiveUploads  int                `json:"max_active_uploads"`
 	Roots             []Root             `json:"roots"`
+	Volumes           []Volume           `json:"volumes,omitempty"`
+	Galleries         []Gallery          `json:"galleries,omitempty"`
 	Principals        []Principal        `json:"principals"`
 	NAS               *NAS               `json:"nas,omitempty"`
+	ShareBaseURL      string             `json:"share_base_url,omitempty"`
 	PublicURL         string             `json:"public_url,omitempty"`
 	UploadDelegations []UploadDelegation `json:"upload_delegations,omitempty"`
 	UploadEvents      *UploadEvents      `json:"upload_events,omitempty"`
 	FileMonitoring    *FileMonitoring    `json:"file_monitoring,omitempty"`
+	MediaVerification *MediaVerification `json:"media_verification,omitempty"`
+	VideoSharing      *VideoSharing      `json:"video_sharing,omitempty"`
+	Administration    *Administration    `json:"administration,omitempty"`
 }
 
 type MonitorRoot struct {
-	RootID string `json:"root_id"`
+	RootID            string             `json:"root_id"`
+	Path              string             `json:"path"`
+	OnDemand          bool               `json:"on_demand,omitempty"`
+	WatchDirectories  []WatchDirectory   `json:"watch_directories,omitempty"`
+	VideoRegistration *VideoRegistration `json:"video_registration,omitempty"`
+	AutomaticMedia    *AutomaticMedia    `json:"automatic_media,omitempty"`
+}
+
+// WatchDirectory maps a read-only container mount to a relative SMB directory.
+type WatchDirectory struct {
+	Prefix string `json:"prefix"`
 	Path   string `json:"path"`
 }
 
@@ -127,6 +144,7 @@ type Principal struct {
 
 func (c Config) Snapshot() Config {
 	copy := c
+	copy.ClientDiscovery = c.ClientDiscovery.snapshot()
 	copy.Roots = slices.Clone(c.Roots)
 	for i := range copy.Roots {
 		if c.Roots[i].SMB != nil {
@@ -134,12 +152,68 @@ func (c Config) Snapshot() Config {
 			copy.Roots[i].SMB = &root
 		}
 	}
+	if c.Administration != nil {
+		policy := *c.Administration
+		policy.Users = slices.Clone(policy.Users)
+		policy.MonitorMounts = slices.Clone(policy.MonitorMounts)
+		if manager := policy.Accounts; manager != nil {
+			accounts := *manager
+			accounts.Groups = slices.Clone(accounts.Groups)
+			accounts.Shares = slices.Clone(accounts.Shares)
+			accounts.Applications = make(map[string][]string, len(manager.Applications))
+			for id, rights := range manager.Applications {
+				accounts.Applications[id] = slices.Clone(rights)
+			}
+			if manager.WelcomeMail != nil {
+				welcome := *manager.WelcomeMail
+				accounts.WelcomeMail = &welcome
+			}
+			policy.Accounts = &accounts
+		}
+		copy.Administration = &policy
+	}
+	copy.Galleries = slices.Clone(c.Galleries)
+	copy.Volumes = slices.Clone(c.Volumes)
+	for i := range copy.Volumes {
+		copy.Volumes[i].Locations = slices.Clone(c.Volumes[i].Locations)
+	}
 	copy.Principals = slices.Clone(c.Principals)
 	copy.UploadDelegations = slices.Clone(c.UploadDelegations)
 	if c.FileMonitoring != nil {
 		policy := *c.FileMonitoring
 		policy.Roots = slices.Clone(policy.Roots)
+		for i := range policy.Roots {
+			policy.Roots[i].WatchDirectories = slices.Clone(policy.Roots[i].WatchDirectories)
+			if registration := policy.Roots[i].VideoRegistration; registration != nil {
+				snapshot := *registration
+				snapshot.OutputSuffixes = slices.Clone(registration.OutputSuffixes)
+				snapshot.OutputDirectories = slices.Clone(registration.OutputDirectories)
+				snapshot.AutomaticReplacements = slices.Clone(registration.AutomaticReplacements)
+				policy.Roots[i].VideoRegistration = &snapshot
+			}
+			if automatic := policy.Roots[i].AutomaticMedia; automatic != nil {
+				snapshot := *automatic
+				policy.Roots[i].AutomaticMedia = &snapshot
+			}
+		}
 		copy.FileMonitoring = &policy
+	}
+	if c.MediaVerification != nil {
+		policy := *c.MediaVerification
+		if policy.OutputStorage != nil {
+			storage := *policy.OutputStorage
+			policy.OutputStorage = &storage
+		}
+		policy.Workers = slices.Clone(policy.Workers)
+		for index := range policy.Workers {
+			policy.Workers[index].RootIDs = slices.Clone(policy.Workers[index].RootIDs)
+		}
+		copy.MediaVerification = &policy
+	}
+	if c.VideoSharing != nil {
+		policy := *c.VideoSharing
+		policy.RootIDs = slices.Clone(policy.RootIDs)
+		copy.VideoSharing = &policy
 	}
 	if c.UploadEvents != nil {
 		events := *c.UploadEvents
@@ -172,10 +246,20 @@ var validBasePath = regexp.MustCompile(`^/([a-zA-Z0-9_-]+/)*$`)
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-var permissions = map[string]bool{
-	"list": true, "read": true, "upload": true, "delete": true,
-	"copy": true, "jobs": true,
-	"upload_finalize": true, "upload_cleanup": true,
+const VideoManage = "video_manage"
+
+var rootPermissions = []string{
+	"list", "read", "upload", "copy", "move", "delete", "jobs", "upload_finalize", "upload_cleanup", VideoManage, VideoShare,
+}
+
+func OrderedRootPermissions(granted map[string]bool) []string {
+	var result []string
+	for _, permission := range rootPermissions {
+		if granted[permission] {
+			result = append(result, permission)
+		}
+	}
+	return result
 }
 
 func ValidID(id string) bool { return validID.MatchString(id) }
@@ -226,6 +310,9 @@ func (c Config) Validate() error {
 			return errors.New("config_invalid_public_url")
 		}
 	}
+	if err := c.validateShareBaseURL(); err != nil {
+		return err
+	}
 	if _, _, err := net.SplitHostPort(c.ListenAddress); err != nil {
 		return errors.New("config_invalid_listen_address")
 	}
@@ -267,6 +354,18 @@ func (c Config) Validate() error {
 		}
 		rootIDs[root.ID], paths[path] = true, true
 	}
+	if err := c.validateClientDiscovery(nasRoots); err != nil {
+		return err
+	}
+	if err := validateGalleries(c.Galleries, rootIDs); err != nil {
+		return err
+	}
+	if err := c.validateAdministration(nasRoots); err != nil {
+		return err
+	}
+	if err := validateVolumes(c.Volumes, rootIDs); err != nil {
+		return err
+	}
 	if c.NAS != nil {
 		if _, _, err := net.SplitHostPort(c.NAS.Server); err != nil || c.PublicURL == "" || !filepath.IsAbs(c.NAS.IdentityDirectory) || c.NAS.SessionMinutes < 5 || c.NAS.SessionMinutes > 480 || c.NAS.MaxSessions < 1 || c.NAS.MaxSessions > 128 || c.NAS.MaxConnections < 1 || c.NAS.MaxConnections > 16 {
 			return errors.New("config_invalid_nas_limits")
@@ -285,7 +384,7 @@ func (c Config) Validate() error {
 					return errors.New("config_invalid_nas_rule")
 				}
 				for _, permission := range grant.Permissions {
-					if !permissions[permission] {
+					if !slices.Contains(rootPermissions, permission) {
 						return errors.New("config_invalid_nas_rule")
 					}
 				}
@@ -319,22 +418,56 @@ func (c Config) Validate() error {
 		seen := map[string]bool{}
 		var locations []string
 		for _, item := range policy.Roots {
-			location := filepath.Clean(item.Path)
-			if !rootIDs[item.RootID] || seen[item.RootID] || !filepath.IsAbs(location) || location == "/" || within(location, c.DataDirectory) || within(c.DataDirectory, location) {
+			if !rootIDs[item.RootID] || seen[item.RootID] {
 				return errors.New("config_invalid_file_monitoring")
 			}
-			for _, previous := range locations {
-				if within(previous, location) || within(location, previous) {
-					return errors.New("config_overlapping_monitor_roots")
-				}
+			if err := item.VideoRegistration.validate(); err != nil {
+				return err
 			}
+			if err := c.validateAutomaticReplacements(item); err != nil {
+				return err
+			}
+			seen[item.RootID] = true
+			if item.OnDemand {
+				if item.Path != "" || len(item.WatchDirectories) > min(16, policy.MaxDirectories) ||
+					len(item.WatchDirectories) != 0 && (!nasRoots[item.RootID] || item.VideoRegistration == nil) {
+					return errors.New("config_invalid_file_monitoring")
+				}
+				var prefixes []string
+				for _, watch := range item.WatchDirectories {
+					if !validVideoDirectory(watch.Prefix) || watch.Prefix == "." {
+						return errors.New("config_invalid_file_monitoring")
+					}
+					for _, previous := range prefixes {
+						if withinPrefix(previous, watch.Prefix) || withinPrefix(watch.Prefix, previous) {
+							return errors.New("config_overlapping_monitor_roots")
+						}
+					}
+					prefixes = append(prefixes, watch.Prefix)
+					location := filepath.Clean(watch.Path)
+					for localRoot := range paths {
+						if within(localRoot, location) || within(location, localRoot) {
+							return errors.New("config_overlapping_monitor_roots")
+						}
+					}
+					if err := addMonitorLocation(location, c.DataDirectory, &locations); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if len(item.WatchDirectories) != 0 {
+				return errors.New("config_invalid_file_monitoring")
+			}
+			location := filepath.Clean(item.Path)
 			for _, root := range c.Roots {
 				if root.ID == item.RootID && root.Backend == "delegated_local" && filepath.Clean(root.Path) != location {
 					return errors.New("config_invalid_file_monitoring")
 				}
 			}
-			seen[item.RootID] = true
-			locations = append(locations, location)
+			if err := addMonitorLocation(location, c.DataDirectory, &locations); err != nil {
+				return err
+			}
 		}
 	}
 	delegatedRoots := map[string]bool{}
@@ -377,13 +510,29 @@ func (c Config) Validate() error {
 			granted[grant.RootID] = true
 			seen := map[string]bool{}
 			for _, permission := range grant.Permissions {
-				if !permissions[permission] || seen[permission] {
+				if !slices.Contains(rootPermissions, permission) || seen[permission] || permission == VideoManage && principal.Kind != "administrator" {
 					return errors.New("config_invalid_permission")
 				}
 				seen[permission] = true
 			}
 		}
 	}
+	if err := c.validateVideoSharing(); err != nil {
+		return err
+	}
+	return c.validateMediaVerification()
+}
+
+func addMonitorLocation(location, data string, locations *[]string) error {
+	if !filepath.IsAbs(location) || location == "/" || within(location, data) || within(data, location) {
+		return errors.New("config_invalid_file_monitoring")
+	}
+	for _, previous := range *locations {
+		if within(previous, location) || within(location, previous) {
+			return errors.New("config_overlapping_monitor_roots")
+		}
+	}
+	*locations = append(*locations, location)
 	return nil
 }
 

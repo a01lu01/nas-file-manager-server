@@ -51,7 +51,10 @@
     "roots": [
       {
         "root_id": "shared",
-        "path": "/srv/nfm-monitor/shared"
+        "path": "/srv/nfm-monitor/shared",
+        "video_registration": {
+          "output_suffixes": ["_压缩", "-压缩", "-1", "_1"]
+        }
       }
     ],
     "max_directories": 2048,

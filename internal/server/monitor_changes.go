@@ -38,10 +38,14 @@ func (s *Server) monitoringChanges(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	filter, ok := recordFilter(w, r)
+	if !ok {
+		return
+	}
 	maximum, days, _ := s.monitor.HistoryPolicy(state.RootID)
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	page, err := s.store.ListMonitorChanges(ctx, state.RootID, state.Revision, before, 100, config.FileMonitoring{MaxChanges: maximum, ChangeRetentionDays: days})
+	page, err := s.store.FilterMonitorChanges(ctx, state.RootID, state.Revision, before, 100, config.FileMonitoring{MaxChanges: maximum, ChangeRetentionDays: days}, filter)
 	if err != nil {
 		fail(w, r, "storage_failure")
 		return

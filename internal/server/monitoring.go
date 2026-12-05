@@ -4,9 +4,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
@@ -106,6 +108,7 @@ type candidateView struct {
 	VideoID         string          `json:"video_id,omitempty"`
 	VideoRevision   int64           `json:"video_revision,omitempty"`
 	VideoState      string          `json:"video_state,omitempty"`
+	RecordingID     string          `json:"recording_id,omitempty"`
 }
 
 func parseMonitorCursor(value string) (int64, string, bool) {
@@ -131,6 +134,36 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	purpose := r.URL.Query().Get("purpose")
+	if purpose != "" && purpose != "video_replacement" {
+		fail(w, r, "invalid_request")
+		return
+	}
+	forReplacement := purpose == "video_replacement"
+	outputID := r.URL.Query().Get("recording_output_id")
+	if outputID != "" {
+		if forReplacement || !validVideoToken(outputID, 64) {
+			fail(w, r, "invalid_request")
+			return
+		}
+		if !s.active(auth, state.RootID, "list") {
+			fail(w, r, "permission_denied")
+			return
+		}
+	}
+	videoID := r.URL.Query().Get("video_id")
+	if videoID != "" && (!forReplacement || !validVideoToken(videoID, 32)) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	if forReplacement && !s.videoManagementActive(auth, state.RootID) {
+		fail(w, r, "permission_denied")
+		return
+	}
+	filter, ok := recordFilter(w, r)
+	if !ok {
+		return
+	}
 	before, id, ok := parseMonitorCursor(r.URL.Query().Get("before"))
 	if !ok {
 		fail(w, r, "invalid_request")
@@ -138,17 +171,28 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	items, err := s.store.ListMonitorCandidates(ctx, state.RootID, state.Revision, before, id, 100)
-	if err != nil {
-		fail(w, r, "storage_failure")
-		return
-	}
 	root, release, err := s.openRoot(ctx, auth.principal, state.RootID)
 	if err != nil {
 		fail(w, r, files.Code(err))
 		return
 	}
 	defer release()
+	var items []store.MonitorCandidate
+	if outputID == "" {
+		items, err = s.store.FilterMonitorCandidates(ctx, state.RootID, state.Revision, before, id, 100, filter)
+		if err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+	} else {
+		var code string
+		items, code = s.recordingSources(ctx, root, state, outputID, before, id)
+		if code != "" {
+			fail(w, r, code)
+			return
+		}
+	}
+	discoveryEnabled := s.config.FileMonitoring.VideoRegistrationFor(state.RootID) != nil
 	visible := []candidateView{}
 	next := ""
 	more := false
@@ -162,6 +206,19 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next = strconv.FormatInt(item.ObservedMS, 10) + ":" + item.ID
+		if forReplacement && config.RecordingExtension(item.Path) != ".mp4" {
+			continue
+		}
+		if videoID != "" {
+			kept, err := s.store.WasVideoOutputKept(ctx, videoID, item)
+			if err != nil {
+				fail(w, r, videoErrorCode(err))
+				return
+			}
+			if kept {
+				continue
+			}
+		}
 		if _, err := files.Path(item.Path, false); err != nil {
 			continue
 		}
@@ -179,6 +236,11 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		file.Close()
+		inspected := currentInspection(item, observed, info)
+		settled := inspectionReady(item, observed, info)
+		if forReplacement && !settled {
+			continue
+		}
 		current := item.State
 		reason := item.ErrorCode
 		if info.Size != item.SizeBytes || info.ModifiedMS != item.ModifiedMS || observed.Version != item.Version {
@@ -203,8 +265,8 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 				uploader = "current_account"
 			}
 		}
-		view := candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader, Inspection: currentInspection(item, observed, info), InspectionReady: inspectionReady(item, observed, info)}
-		if view.InspectionReady && view.Inspection != nil && view.Inspection.Kind == "video" && permitted(auth.principal, state.RootID, "list") {
+		view := candidateView{ID: item.ID, Path: item.Path, State: current, Size: info.Size, ModifiedMS: info.ModifiedMS, ObservedMS: item.ObservedMS, Signal: item.Signal, Reason: reason, Version: info.Version, Uploader: uploader, Inspection: inspected, InspectionReady: settled}
+		if settled && config.RecordingExtension(item.Path) != "" && permitted(auth.principal, state.RootID, "list") {
 			video, err := s.store.VideoForObject(ctx, state.RootID, state.Revision, item.Identity, item.Version)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				fail(w, r, "storage_failure")
@@ -213,6 +275,29 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 			if err == nil && video.Asset.ReadRevision == root.Revision && video.Asset.ReadIdentity == info.Identity && video.Asset.ReadVersion == info.Version {
 				view.VideoID, view.VideoRevision, view.VideoState = video.ID, video.MappingRevision, video.Asset.State
 			}
+		}
+		if view.VideoID == "" && discoveryEnabled && item.Recording != nil && permitted(auth.principal, state.RootID, "list") &&
+			observed.Version == item.Version && observed.Size == info.Size && observed.ModifiedMS == info.ModifiedMS {
+			view.RecordingID = item.Recording.ID
+		}
+		if outputID != "" && view.RecordingID == "" && view.VideoID == "" {
+			continue
+		}
+		if forReplacement {
+			if view.VideoID != "" {
+				continue
+			}
+			if _, err := videoParent(root, path.Dir(item.Path)); err != nil {
+				code := files.Code(err)
+				if code != "not_found" && code != "permission_denied" && code != "unsupported_file_type" {
+					fail(w, r, code)
+					return
+				}
+				continue
+			}
+		}
+		if !visibleRecordMatches(filter, view.State, view.Path) {
+			continue
 		}
 		visible = append(visible, view)
 		if len(visible) == 20 {
@@ -225,6 +310,11 @@ func (s *Server) monitoringCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	if !more {
 		next = ""
+	}
+	if (forReplacement && !s.videoManagementActive(auth, state.RootID)) ||
+		(outputID != "" && (!s.active(auth, state.RootID, "read") || !s.active(auth, state.RootID, "list"))) {
+		fail(w, r, "permission_denied")
+		return
 	}
 	send(w, http.StatusOK, map[string]any{"candidates": visible, "next_before": next, "more": more})
 }

@@ -11,11 +11,17 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"path"
+	"strings"
 )
 
-const InspectionRevision = 1
+const InspectionRevision = 2
 const MaxInspectionBytes = 64 << 10
 const MaxInspectionReads = 128
+
+func IsMP4Candidate(name, mediaType string) bool {
+	return mediaType == "video/mp4" && strings.EqualFold(path.Ext(name), ".mp4")
+}
 
 var errBudget = errors.New("inspection_budget")
 
@@ -111,17 +117,27 @@ func Inspect(ctx context.Context, source io.Reader) (Result, error) {
 }
 
 func mediaType(data []byte) (string, string) {
-	// QuickTime commonly uses the same leading ftyp box as MP4. Only the
-	// observed brand is classified here, without traversing media containers.
-	if len(data) >= 16 && bytes.Equal(data[4:8], []byte("ftyp")) &&
-		binary.BigEndian.Uint32(data[:4]) >= 16 && binary.BigEndian.Uint32(data[:4]) <= uint32(len(data)) && binary.BigEndian.Uint32(data[:4])%4 == 0 {
-		switch string(data[8:12]) {
-		case "qt  ":
-			return "video/quicktime", "video"
-		case "heic", "heix", "hevc", "hevx", "mif1", "msf1":
-			return "image/heif", "image"
-		case "avif", "avis":
-			return "image/avif", "image"
+	// Inspect the leading file type box within the existing prefix budget.
+	if len(data) >= 16 && bytes.Equal(data[4:8], []byte("ftyp")) {
+		size := binary.BigEndian.Uint32(data[:4])
+		if size >= 16 && size <= uint32(len(data)) && size%4 == 0 {
+			switch string(data[8:12]) {
+			case "qt  ":
+				return "video/quicktime", "video"
+			case "heic", "heix", "hevc", "hevx", "mif1", "msf1":
+				return "image/heif", "image"
+			case "avif", "avis":
+				return "image/avif", "image"
+			case "avc1":
+				return "video/mp4", "video"
+			case "isom", "iso2":
+				// A generic ISO media brand alone does not establish video.
+				for offset := uint32(16); offset < size; offset += 4 {
+					if string(data[offset:offset+4]) == "avc1" {
+						return "video/mp4", "video"
+					}
+				}
+			}
 		}
 	}
 	contentType := http.DetectContentType(data)

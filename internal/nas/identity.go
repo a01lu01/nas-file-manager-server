@@ -110,13 +110,7 @@ func Principal(identity Identity, rules []config.NASRule) config.Principal {
 	nameHash := sha256.Sum256([]byte(identity.Name))
 	principal := config.Principal{ID: "nas-" + identity.UID + "-" + hex.EncodeToString(nameHash[:8]), Kind: "application", Enabled: true}
 	for _, root := range order {
-		grant := config.Grant{RootID: root}
-		for _, permission := range []string{"list", "read", "upload", "copy", "delete", "jobs", "upload_finalize", "upload_cleanup"} {
-			if permissions[root][permission] {
-				grant.Permissions = append(grant.Permissions, permission)
-			}
-		}
-		principal.Grants = append(principal.Grants, grant)
+		principal.Grants = append(principal.Grants, config.Grant{RootID: root, Permissions: config.OrderedRootPermissions(permissions[root])})
 	}
 	return principal
 }

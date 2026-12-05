@@ -113,10 +113,39 @@ func TestSchemaFiveUpgradePreservesMonitoringAndInstance(t *testing.T) {
 		t.Fatal(loaded, err)
 	}
 	var schema int
-	if err = s.db.QueryRow(`PRAGMA user_version`).Scan(&schema); err != nil || schema != 7 {
+	if err = s.db.QueryRow(`PRAGMA user_version`).Scan(&schema); err != nil || schema != schemaVersion {
 		t.Fatal(schema, err)
 	}
 	page, err := s.ListMonitorChanges(ctx, "root", "revision", 0, 10, policy)
+	if err != nil || len(page.Changes) != 0 {
+		t.Fatal(page, err)
+	}
+}
+
+func TestChangeFiltersUseStoredPathsAndEvents(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	policy := config.FileMonitoring{MaxCandidates: 10, MaxChanges: 10, ChangeRetentionDays: 7}
+	state := MonitorState{RootID: "root", Revision: "revision", RunID: "run"}
+	now := time.Now().UnixMilli()
+	changes := []MonitorChange{
+		{ID: "one", RootID: state.RootID, Revision: state.Revision, RunID: state.RunID, Kind: "renamed", OldPath: "course/中文%_old.mov", NewPath: "course/new.mov", ObservedMS: now},
+		{ID: "two", RootID: state.RootID, Revision: state.Revision, RunID: state.RunID, Kind: "created", NewPath: "course-other/other.mov", ObservedMS: now},
+	}
+	if _, err := db.SaveMonitorBatch(ctx, state, nil, changes, policy); err != nil {
+		t.Fatal(err)
+	}
+	filter := RecordFilter{Query: "中文%_", Directory: "course", State: "renamed", FromMS: now - 1, UntilMS: now + 1}
+	page, err := db.FilterMonitorChanges(ctx, state.RootID, state.Revision, 0, 10, policy, filter)
+	if err != nil || len(page.Changes) != 1 || page.Changes[0].ID != "one" {
+		t.Fatal(page, err)
+	}
+	filter.State = "created"
+	page, err = db.FilterMonitorChanges(ctx, state.RootID, state.Revision, 0, 10, policy, filter)
 	if err != nil || len(page.Changes) != 0 {
 		t.Fatal(page, err)
 	}

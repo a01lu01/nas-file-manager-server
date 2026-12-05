@@ -169,57 +169,71 @@ func (r *Root) OpenRegularWithFlags(name string, flags int) (File, Info, error) 
 }
 
 func (r *Root) List(ctx context.Context, name, after string, limit int) ([]Info, bool, error) {
-	if err := r.Check(name); err != nil {
-		return nil, false, err
-	}
-	dir, err := r.FS.Open(name)
-	if err != nil {
-		return nil, false, err
-	}
-	defer dir.Close()
-	// Keep only the smallest page candidates while incrementally enumerating the directory.
+	return r.ListMatching(ctx, name, after, limit, nil, strings.Compare)
+}
+
+func (r *Root) ListMatching(ctx context.Context, name, after string, limit int,
+	include func(string, bool) bool, compare func(string, string) int) ([]Info, bool, error) {
 	items := []Info{}
 	more := false
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		entries, readErr := dir.ReadDir(128)
-		for _, entry := range entries {
-			if entry.Name() <= after || strings.HasPrefix(entry.Name(), UploadPrefix) || generatedPrivateName(entry.Name()) || (name == "." && entry.Name() == InternalDirectory) {
-				continue
-			}
-			if entry.Type()&os.ModeSymlink != 0 {
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return nil, false, err
-			}
-			if !info.Mode().IsRegular() && !info.IsDir() {
-				continue
-			}
-			if !r.sameDevice(info) {
-				continue
-			}
-			items = append(items, Describe(info))
-		}
-		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	err := r.VisitDirectory(ctx, name, func(name string, directory bool) bool {
+		return (after == "" || compare(name, after) > 0) && (include == nil || include(name, directory))
+	}, func(batch []Info) {
+		items = append(items, batch...)
+		sort.Slice(items, func(i, j int) bool { return compare(items[i].Name, items[j].Name) < 0 })
 		if len(items) > limit {
 			items = items[:limit]
 			more = true
 		}
-		if readErr != nil {
-			if errors.Is(readErr, fs.ErrNotExist) {
-				return nil, false, readErr
-			}
-			if !errors.Is(readErr, io.EOF) {
-				return nil, false, readErr
-			}
-			break
-		}
+	})
+	if err != nil {
+		return nil, false, err
 	}
 	return items, more, nil
+}
+
+// VisitDirectory visits one directory in bounded batches without imposing an order.
+func (r *Root) VisitDirectory(ctx context.Context, name string,
+	include func(string, bool) bool, visit func([]Info)) error {
+	if err := r.Check(name); err != nil {
+		return err
+	}
+	dir, err := r.FS.Open(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, readErr := dir.ReadDir(128)
+		batch := make([]Info, 0, len(entries))
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), UploadPrefix) || generatedPrivateName(entry.Name()) ||
+				(name == "." && entry.Name() == InternalDirectory) || entry.Type()&os.ModeSymlink != 0 ||
+				(include != nil && !include(entry.Name(), entry.IsDir())) {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if (!info.Mode().IsRegular() && !info.IsDir()) || !r.sameDevice(info) {
+				continue
+			}
+			batch = append(batch, Describe(info))
+		}
+		if len(batch) > 0 {
+			visit(batch)
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
 }
 
 func (r *Root) PrepareInternal(kind, id string, parent ...string) (string, error) {

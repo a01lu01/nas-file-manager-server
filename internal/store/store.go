@@ -19,6 +19,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+const schemaVersion = 19
+
 var ErrConflict = errors.New("idempotency_conflict")
 var ErrQueueFull = errors.New("queue_full")
 var ErrNotFound = errors.New("not_found")
@@ -120,7 +122,7 @@ func (s *Store) initialize() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil {
 		return err
 	}
-	if schema > 7 {
+	if schema > schemaVersion {
 		return errors.New("database_version_unsupported")
 	}
 	_, err := s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -251,6 +253,96 @@ func (s *Store) initialize() error {
 			s.db.Exec("ROLLBACK")
 			return err
 		}
+	}
+	if schema < 8 {
+		_, err = s.db.Exec(`BEGIN;
+		 CREATE INDEX IF NOT EXISTS video_asset_read_object ON video_assets(root_id,read_revision,read_identity);
+		 CREATE TABLE IF NOT EXISTS video_replacements(
+		  sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,video_id TEXT NOT NULL,
+		  source_asset_id TEXT NOT NULL,published_asset_id TEXT NOT NULL,mapping_revision INTEGER NOT NULL,
+		  root_id TEXT NOT NULL,root_revision TEXT NOT NULL,output_identity TEXT NOT NULL,output_version TEXT NOT NULL,
+		  output_read_revision TEXT NOT NULL,output_read_identity TEXT NOT NULL,output_json TEXT NOT NULL,
+		  state TEXT NOT NULL CHECK(state IN ('pending_media_check','kept_current')),
+		  proposed_by TEXT NOT NULL,kept_by TEXT NOT NULL DEFAULT '',created_ms INTEGER NOT NULL,decided_ms INTEGER NOT NULL DEFAULT 0,
+		  UNIQUE(video_id,root_revision,output_identity,output_version));
+		 CREATE INDEX IF NOT EXISTS video_replacements_latest ON video_replacements(video_id,sequence DESC);
+		 CREATE UNIQUE INDEX IF NOT EXISTS video_replacements_pending ON video_replacements(video_id) WHERE state='pending_media_check';
+		 CREATE UNIQUE INDEX IF NOT EXISTS video_replacements_local_output ON video_replacements(root_id,root_revision,output_identity) WHERE state='pending_media_check';
+		 CREATE UNIQUE INDEX IF NOT EXISTS video_replacements_read_output ON video_replacements(root_id,output_read_revision,output_read_identity) WHERE state='pending_media_check';
+		 PRAGMA user_version=8; COMMIT;`)
+		if err != nil {
+			s.db.Exec("ROLLBACK")
+			return err
+		}
+	}
+	if schema < 9 {
+		_, err = s.db.Exec(`BEGIN;
+		 CREATE TABLE IF NOT EXISTS video_replacement_reopens(
+		  kept_id TEXT PRIMARY KEY,reopened_id TEXT NOT NULL UNIQUE,record_json TEXT NOT NULL);
+		 PRAGMA user_version=9; COMMIT;`)
+		if err != nil {
+			s.db.Exec("ROLLBACK")
+			return err
+		}
+	}
+	if schema < 11 {
+		if err := s.migrateMediaChecks(); err != nil {
+			return err
+		}
+	}
+	if schema < 12 {
+		if err := s.migrateMediaOutputs(); err != nil {
+			return err
+		}
+	}
+	if schema < 13 {
+		if err := s.migrateVideoSharing(); err != nil {
+			return err
+		}
+	}
+	if schema < 14 {
+		if err := s.migrateFolderShares(); err != nil {
+			return err
+		}
+	}
+	if schema < 15 {
+		if err := s.migrateMediaAssessments(); err != nil {
+			return err
+		}
+	}
+	if schema < 16 {
+		if err := s.migrateImageShares(); err != nil {
+			return err
+		}
+	}
+	if schema < 17 {
+		if err := s.migrateShareLinks(); err != nil {
+			return err
+		}
+	}
+	if schema < 18 {
+		if err := s.migrateGalleryCatalog(); err != nil {
+			return err
+		}
+	}
+	if schema < 19 {
+		if err := s.migrateShareStatistics(); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS video_asset_path ON video_assets(root_id,root_revision,path);
+	 CREATE INDEX IF NOT EXISTS video_asset_path_stem ON video_assets(root_id,root_revision,substr(path,1,length(path)-4))
+	  WHERE lower(substr(path,-4)) IN ('.mov','.mp4');
+	 CREATE INDEX IF NOT EXISTS monitor_recording_stems
+	 ON monitor_candidates(root_id,revision,substr(path,1,length(path)-4))
+	 WHERE lower(substr(path,-4)) IN ('.mov','.mp4');
+	 CREATE TABLE IF NOT EXISTS video_automatic_removals (
+	  video_id TEXT PRIMARY KEY, root_id TEXT NOT NULL, root_revision TEXT NOT NULL,
+	  asset_id TEXT NOT NULL, publication_id TEXT NOT NULL, source_path TEXT NOT NULL,
+	  event_id TEXT NOT NULL, observed_ms INTEGER NOT NULL
+	 );
+	 CREATE INDEX IF NOT EXISTS video_automatic_removals_root ON video_automatic_removals(root_id,root_revision,video_id)`); err != nil {
+		return err
 	}
 	// Running writes need object verification after a process restart. Queued intents remain queued.
 	_, err = s.db.Exec("UPDATE jobs SET state='needs_verification',error_code='process_interrupted',updated_ms=? WHERE state IN ('running','stopping')", time.Now().UnixMilli())

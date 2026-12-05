@@ -12,6 +12,7 @@ import (
 // public view so that local identities and ACL snapshots stay on the NAS.
 type ProtocolUpload struct {
 	ID                      string
+	Deferred                bool `json:",omitempty"`
 	Owner                   string
 	ClientID                string
 	RootID                  string

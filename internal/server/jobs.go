@@ -44,6 +44,7 @@ type jobResult struct {
 
 func (s *Server) submitDeletion(w http.ResponseWriter, r *http.Request) { s.submitJob(w, r, "delete") }
 func (s *Server) submitCopy(w http.ResponseWriter, r *http.Request)     { s.submitJob(w, r, "copy") }
+func (s *Server) submitMove(w http.ResponseWriter, r *http.Request)     { s.submitJob(w, r, "move") }
 
 func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) {
 	auth, ok := s.authenticate(w, r)
@@ -68,7 +69,11 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "invalid_request")
 		return
 	}
-	if kind == "copy" {
+	if kind == "move" && definition.Backend != "nas_smb" {
+		fail(w, r, "capability_unavailable")
+		return
+	}
+	if kind == "copy" || kind == "move" {
 		parent, err := files.Path(request.TargetParent, true)
 		if err != nil {
 			fail(w, r, "invalid_path")
@@ -83,6 +88,10 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 			request.TargetName = path.Base(request.Source)
 		}
 		if _, err := files.Path(request.TargetName, false); err != nil || strings.Contains(request.TargetName, "/") {
+			fail(w, r, "invalid_path")
+			return
+		}
+		if kind == "move" && !validNativeMove(request) {
 			fail(w, r, "invalid_path")
 			return
 		}
@@ -171,6 +180,11 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startJobs() {
 	s.jobContext, s.stopJobs = context.WithCancel(context.Background())
+	if len(s.config.Galleries) > 0 {
+		s.galleryQueue.requests = make(chan galleryScan, 16)
+		s.galleryQueue.status = make(map[galleryQueueKey]galleryQueueState)
+		s.jobWorkers.Go(s.galleryScanLoop)
+	}
 	s.jobWake = make(chan struct{}, s.config.ConcurrentJobs)
 	s.activeJobs = map[string]context.CancelFunc{}
 	s.rootSlots = map[string]chan struct{}{}
@@ -279,6 +293,8 @@ func (s *Server) executeJob(job store.Job) {
 			err = x.delete()
 		case "copy":
 			err = x.copy()
+		case "move":
+			err = x.move()
 		default:
 			err = files.ErrUnsupported
 		}
@@ -291,7 +307,8 @@ func (x *execution) check() error {
 		return err
 	}
 	principal, ok := x.server.owner(x.job.Owner)
-	if !ok || principal.Kind == "worker" || !permitted(principal, x.request.RootID, x.job.Kind) || x.root.Config.ReadOnly {
+	if !ok || principal.Kind == "worker" || !permitted(principal, x.request.RootID, "jobs") ||
+		!permitted(principal, x.request.RootID, x.job.Kind) || x.root.Config.ReadOnly {
 		return os.ErrPermission
 	}
 	if time.Since(x.lastPoll) >= time.Second {
@@ -342,7 +359,7 @@ func (x *execution) finish(err error) {
 		if x.result.StagedPath != "" && !x.result.RemainingRestored {
 			x.job.State = "needs_verification"
 		}
-		if x.result.Phase == "publish_pending" {
+		if x.result.Phase == "publish_pending" || x.result.Phase == "move_pending" {
 			x.job.State = "needs_verification"
 		}
 		if errors.Is(err, errRootMappingChanged) {

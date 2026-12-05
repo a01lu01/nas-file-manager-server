@@ -1,0 +1,365 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/nas"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
+)
+
+type nasAccount struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Groups []string `json:"groups"`
+}
+
+func (s *Server) managementSettings() *config.AccountManagement {
+	if s.config.Administration == nil {
+		return nil
+	}
+	return s.config.Administration.Accounts
+}
+
+func (s *Server) accountAccess(w http.ResponseWriter, r *http.Request, operation string) (requestAuth, *config.AccountManagement, bool) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return auth, nil, false
+	}
+	cfg := s.managementSettings()
+	if auth.principal.Kind == "worker" || (!s.settingsAllowed(auth) &&
+		(cfg == nil || !auth.usesApplicationKey() || !slices.Contains(cfg.Applications[auth.principal.ID], operation))) {
+		fail(w, r, "permission_denied")
+		return auth, nil, false
+	}
+	if cfg == nil || s.accountAdmin == nil {
+		fail(w, r, "capability_unavailable")
+		return auth, nil, false
+	}
+	return auth, cfg, true
+}
+
+func (s *Server) accountCapabilities(w http.ResponseWriter, r *http.Request) {
+	auth, cfg, ok := s.accountAccess(w, r, "read")
+	if !ok {
+		return
+	}
+	rights := cfg.Applications[auth.principal.ID]
+	if s.settingsAllowed(auth) {
+		rights = []string{"read", "create", "groups", "permissions", "profile", "credentials"}
+	}
+	send(w, http.StatusOK, map[string]any{"backend": "synology_dsm", "user_prefix": cfg.UsersPrefix,
+		"operations": rights, "groups": cfg.Groups, "shares": cfg.Shares, "welcome_mail": cfg.WelcomeMail != nil,
+		"welcome_mail_includes_password": cfg.WelcomeMail != nil && cfg.WelcomeMail.ShowPassword})
+}
+
+func accountFailure(w http.ResponseWriter, r *http.Request, err error) {
+	code := "nas_management_unavailable"
+	switch {
+	case errors.Is(err, nas.ErrUnauthorized):
+		code = "permission_denied"
+	case errors.Is(err, nas.ErrManagementRejected):
+		code = "nas_management_rejected"
+	}
+	fail(w, r, code)
+}
+
+func (s *Server) accountIdentity(cfg *config.AccountManagement, name string) (nasAccount, error) {
+	if !cfg.AllowsUser(name) {
+		return nasAccount{}, nas.ErrUnauthorized
+	}
+	identity, err := nas.ReadIdentity(s.config.NAS.IdentityDirectory, name)
+	if err != nil {
+		return nasAccount{}, err
+	}
+	if slices.ContainsFunc(identity.Groups, func(group string) bool { return strings.EqualFold(group, "administrators") }) {
+		return nasAccount{}, nas.ErrUnauthorized
+	}
+	groups := slices.Clone(identity.Groups)
+	slices.Sort(groups)
+	return nasAccount{ID: nas.Principal(identity, nil).ID, Name: identity.Name, Groups: groups}, nil
+}
+
+func (s *Server) getNASAccount(w http.ResponseWriter, r *http.Request) {
+	_, cfg, ok := s.accountAccess(w, r, "read")
+	if !ok {
+		return
+	}
+	account, err := s.accountIdentity(cfg, r.PathValue("name"))
+	if err != nil {
+		fail(w, r, "not_found")
+		return
+	}
+	send(w, http.StatusOK, account)
+}
+
+func (s *Server) listNASAccounts(w http.ResponseWriter, r *http.Request) {
+	_, cfg, ok := s.accountAccess(w, r, "read")
+	if !ok {
+		return
+	}
+	offset := 0
+	query := r.URL.Query()
+	if query.Get("offset") != "" {
+		var err error
+		offset, err = strconv.Atoi(query.Get("offset"))
+		if err != nil || offset < 0 || offset > 100000 {
+			fail(w, r, "invalid_request")
+			return
+		}
+	}
+	keyword := strings.ToLower(query.Get("q"))
+	if len(keyword) > 128 || containsControl(keyword) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, stop := context.WithTimeout(r.Context(), 15*time.Second)
+	defer stop()
+	session, err := s.accountAdmin.Login(ctx)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	defer session.Close()
+	const limit = 50
+	var list struct {
+		Users []struct {
+			Name string `json:"name"`
+		} `json:"users"`
+		Total int `json:"total"`
+	}
+	if err := session.Call(ctx, "SYNO.Core.User", "list", map[string]any{"type": "local", "offset": offset, "limit": limit}, &list); err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	if list.Users == nil || len(list.Users) > limit {
+		accountFailure(w, r, nas.ErrUnavailable)
+		return
+	}
+	items := []nasAccount{}
+	for _, row := range list.Users {
+		if strings.Contains(strings.ToLower(row.Name), keyword) {
+			if account, err := s.accountIdentity(cfg, row.Name); err == nil {
+				items = append(items, account)
+			}
+		}
+	}
+	page := map[string]any{"items": items}
+	if next := offset + len(list.Users); next > offset && (next < list.Total || len(list.Users) == limit && list.Total == 0) {
+		page["next_offset"] = next
+	}
+	send(w, http.StatusOK, page)
+}
+
+type accountOpening struct {
+	ID       string      `json:"id"`
+	State    string      `json:"state"`
+	Username string      `json:"username"`
+	Account  *nasAccount `json:"account,omitempty"`
+	Mail     string      `json:"mail"`
+	At       int64       `json:"created_ms"`
+	Reason   string      `json:"error_code,omitempty"`
+}
+
+type accountOpeningRecord struct {
+	accountOpening
+	RequestHash string `json:"request_hash"`
+}
+
+func (s *Server) saveAccountOpening(key, previous string, record accountOpeningRecord) (string, error) {
+	value, err := json.Marshal(record)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ok, err := s.store.WriteMetadata(ctx, key, previous, string(value))
+	if err == nil && !ok {
+		err = store.ErrConflict
+	}
+	return string(value), err
+}
+
+func openingKey(principal, key string) string {
+	return "account_opening/" + config.KeyHash(principal+"\x00"+key)
+}
+
+func accountKey(r *http.Request) string {
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) < 8 || len(key) > 128 || containsControl(key) {
+		return ""
+	}
+	return key
+}
+
+func (s *Server) getAccountOpening(w http.ResponseWriter, r *http.Request) {
+	auth, _, ok := s.accountAccess(w, r, "create")
+	if !ok {
+		return
+	}
+	key := accountKey(r)
+	if key == "" {
+		fail(w, r, "invalid_request")
+		return
+	}
+	raw, err := s.store.ReadMetadata(r.Context(), openingKey(auth.principal.ID, key))
+	var record accountOpeningRecord
+	if err != nil || raw == "" || json.Unmarshal([]byte(raw), &record) != nil {
+		fail(w, r, "not_found")
+		return
+	}
+	send(w, http.StatusOK, record.accountOpening)
+}
+
+type accountOpeningInput struct {
+	Name        string   `json:"username"`
+	Password    string   `json:"password"`
+	Email       string   `json:"email,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Groups      []string `json:"groups,omitempty"`
+}
+
+func validInitialPassword(value string) bool {
+	return value != "" && len(value) <= 256 && !containsControl(value)
+}
+
+func allowedGroups(cfg *config.AccountManagement, input []string) bool {
+	if len(input) > len(cfg.Groups) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, group := range input {
+		if seen[group] || !slices.Contains(cfg.Groups, group) {
+			return false
+		}
+		seen[group] = true
+	}
+	return true
+}
+
+func (s *Server) createNASAccount(w http.ResponseWriter, r *http.Request) {
+	auth, cfg, ok := s.accountAccess(w, r, "create")
+	if !ok {
+		return
+	}
+	var input accountOpeningInput
+	if !decode(w, r, &input) {
+		return
+	}
+	key := accountKey(r)
+	if key == "" || !cfg.AllowsUser(input.Name) || !validInitialPassword(input.Password) ||
+		input.Email != "" && !nas.WelcomeRecipient(input.Email) || len(input.Description) > 240 || containsControl(input.Description) ||
+		!allowedGroups(cfg, input.Groups) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	if len(input.Groups) > 0 && !s.settingsAllowed(auth) && !slices.Contains(cfg.Applications[auth.principal.ID], "groups") {
+		fail(w, r, "permission_denied")
+		return
+	}
+	ctx, stop := context.WithTimeout(r.Context(), 35*time.Second)
+	defer stop()
+	unlock, err := s.accountLocks.acquire(ctx, strings.ToLower(input.Name))
+	if err != nil {
+		fail(w, r, "timeout")
+		return
+	}
+	defer unlock()
+	slices.Sort(input.Groups)
+	fingerprintInput := input
+	fingerprintInput.Password = ""
+	fingerprint, _ := json.Marshal(fingerprintInput)
+	fingerprintHash := config.KeyHash(string(fingerprint))
+	recordKey := openingKey(auth.principal.ID, key)
+	raw, err := s.store.ReadMetadata(ctx, recordKey)
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	if raw != "" {
+		var prior accountOpeningRecord
+		if json.Unmarshal([]byte(raw), &prior) != nil || prior.RequestHash != fingerprintHash {
+			fail(w, r, "idempotency_conflict")
+			return
+		}
+		send(w, http.StatusOK, prior.accountOpening)
+		return
+	}
+	if _, err := nas.ReadIdentity(s.config.NAS.IdentityDirectory, input.Name); err == nil {
+		fail(w, r, "conflict")
+		return
+	} else if !errors.Is(err, nas.ErrUnauthorized) {
+		accountFailure(w, r, err)
+		return
+	}
+	session, err := s.accountAdmin.Login(ctx)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	defer session.Close()
+	record := accountOpeningRecord{accountOpening: accountOpening{ID: store.ID(), Username: input.Name,
+		State: "needs_verification", Mail: "not_sent", At: time.Now().UnixMilli()}, RequestHash: fingerprintHash}
+	raw, err = s.saveAccountOpening(recordKey, "", record)
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	err = session.Call(ctx, "SYNO.Core.User", "create", map[string]any{"name": input.Name, "password": input.Password,
+		"email": input.Email, "description": input.Description, "notify": false}, nil)
+	if err != nil {
+		if errors.Is(err, nas.ErrManagementRejected) || errors.Is(err, nas.ErrUnauthorized) {
+			record.State, record.Reason = "failed", "nas_management_rejected"
+		}
+		s.finishAccountOpening(w, r, recordKey, raw, record, http.StatusOK)
+		return
+	}
+	account, err := s.accountIdentity(cfg, input.Name)
+	if err != nil {
+		s.finishAccountOpening(w, r, recordKey, raw, record, http.StatusOK)
+		return
+	}
+	record.Account = &account
+	for _, group := range input.Groups {
+		if slices.Contains(account.Groups, group) {
+			continue
+		}
+		next, err := s.changeAccountGroup(ctx, session, cfg, account, group, true)
+		if err != nil {
+			record.State, record.Reason = "partial", "nas_membership_unverified"
+			s.finishAccountOpening(w, r, recordKey, raw, record, http.StatusCreated)
+			return
+		}
+		account = next
+	}
+	record.State = "completed"
+	if cfg.WelcomeMail != nil && input.Email != "" {
+		record.Mail = "sending"
+		raw, err = s.saveAccountOpening(recordKey, raw, record)
+		if err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		if err := s.sendWelcome(ctx, *cfg.WelcomeMail, input.Email, account.Name, input.Password, account.Groups); err != nil {
+			record.Mail = "needs_verification"
+		} else {
+			record.Mail = "sent"
+		}
+	}
+	s.finishAccountOpening(w, r, recordKey, raw, record, http.StatusCreated)
+}
+
+func (s *Server) finishAccountOpening(w http.ResponseWriter, r *http.Request, key, raw string, record accountOpeningRecord, status int) {
+	if _, err := s.saveAccountOpening(key, raw, record); err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	send(w, status, record.accountOpening)
+}

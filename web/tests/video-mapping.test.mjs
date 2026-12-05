@@ -9,6 +9,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { VideoRegistration } from './src/VideoRegistration';
 import { VideoMappings } from './src/VideoMappings';
+import { VideoReplacementSummary } from './src/VideoReplacement';
 import { translator } from './src/i18n';
 export function registration(language, video, ready, videoID) {
   return renderToStaticMarkup(React.createElement(VideoRegistration, {
@@ -19,10 +20,17 @@ export function registration(language, video, ready, videoID) {
 export function catalog(language, roots) {
   return renderToStaticMarkup(React.createElement(VideoMappings, { language, roots, t:translator(language) }));
 }
+export function replacement(language, state, output_path, stale_mapping, source_ready) {
+  return renderToStaticMarkup(React.createElement(VideoReplacementSummary, {
+    t:translator(language),
+    detail:{ mapping_revision:1, source_path:'资料/original.mov', source_ready,
+      replacement:state ? { id:'replacement', state, output_path, stale_mapping, created_ms:1 } : null },
+  }));
+}
 export { translator };
 `;
 const built = await build({ stdin: { contents: entry, resolveDir: new URL('..', import.meta.url).pathname, loader: 'tsx' }, bundle:true, write:false, format:'esm', platform:'browser', define:{'process.env.NODE_ENV':'"production"'} });
-const { registration, catalog, translator } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const { registration, catalog, replacement, translator } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
 test('video states, recovery reasons and parameters have three-language text', () => {
   const keys = new Set([...source.matchAll(/^  (video_\w+|videos):/gm)].map(match => match[1]));
@@ -34,7 +42,7 @@ test('video states, recovery reasons and parameters have three-language text', (
   }
 });
 
-test('registration requires an inspected video and exposes stable IDs without truncation', () => {
+test('registration requires a settled video and exposes stable IDs without truncation', () => {
   const id = 'e'.repeat(32);
   for (const language of ['en','zh-CN','zh-HK']) {
     const t = translator(language);
@@ -53,5 +61,56 @@ test('catalog root selection follows available monitored read-and-list roots', (
     assert.ok(catalog(language,[{id:'blocked',label:'Blocked',monitoring:true,permissions:['read']}]).includes(t('video_catalog_disabled')));
     const rendered = catalog(language,[{id:'ready',label:'NAS Folder',monitoring:true,permissions:['read','list']}]);
     assert.ok(rendered.includes('NAS Folder') && rendered.includes(t('video_catalog_hint')));
+  }
+});
+
+test('replacement labels distinguish a candidate from a playback switch in all languages', () => {
+  for (const language of ['en','zh-CN','zh-HK']) {
+    const t = translator(language);
+    const empty = replacement(language, null);
+    assert.ok(empty.includes(t('video_replacement_no_candidate')));
+    assert.ok(empty.includes(t('video_replacement_original_file')));
+    assert.ok(!empty.includes(t('video_replacement_pending_file')));
+    assert.ok(!empty.includes(t('video_replacement_previous_file')));
+    const pending = replacement(language, 'pending_media_check', '资料/long-name.mp4', true);
+    assert.ok(pending.includes(t('video_replacement_state_pending_media_check')));
+    assert.ok(pending.includes(t('video_replacement_pending_description')));
+    assert.ok(pending.includes(t('video_replacement_pending_file')));
+    assert.ok(!pending.includes(t('video_replacement_previous_file')));
+    assert.ok(pending.includes(t('video_replacement_stale')));
+    assert.ok(pending.includes('long-name.mp4'));
+    const hidden = replacement(language, 'pending_media_check', undefined, false);
+    assert.ok(hidden.includes(t('video_replacement_output_unavailable')));
+    const kept = replacement(language, 'kept_current', '仍可核对.mp4', true);
+    assert.ok(kept.includes(t('video_replacement_state_kept_current')));
+    assert.ok(kept.includes(t('video_replacement_closed_description')));
+    assert.ok(kept.includes(t('video_replacement_original_file')) && kept.includes('original.mov'));
+    assert.ok(kept.includes(t('video_replacement_previous_file')));
+    assert.ok(kept.includes('仍可核对.mp4'));
+    assert.ok(!kept.includes(t('video_replacement_state_pending_media_check')));
+    const keptWithoutAccess = replacement(language, 'kept_current', undefined, false);
+    assert.ok(keptWithoutAccess.includes(t('video_replacement_output_unavailable')));
+    assert.ok(!keptWithoutAccess.includes('.mp4'));
+  }
+});
+
+test('dismissing the window, closing a candidate and confirming the closure have distinct labels', () => {
+  for (const language of ['en','zh-CN','zh-HK']) {
+    const t = translator(language);
+    assert.equal(new Set(['video_replacement_close_window','video_replacement_keep','video_replacement_keep_confirm','video_replacement_reopen'].map(key => t(key))).size, 4);
+  }
+});
+
+test('a missing original explains recovery and preserves the pending MP4 details', () => {
+  for (const language of ['en', 'zh-CN', 'zh-HK']) {
+    const t = translator(language);
+    const missing = replacement(language, 'pending_media_check', '资料/candidate.mp4', true, false);
+    assert.ok(missing.includes(t('video_replacement_source_unavailable')));
+    assert.ok(missing.includes(t('video_replacement_source_unavailable_hint')));
+    assert.ok(missing.includes(t('video_replacement_pending_file')) && missing.includes('candidate.mp4'));
+    assert.ok(!missing.includes(t('video_replacement_pending_description')));
+    const restored = replacement(language, 'pending_media_check', '资料/candidate.mp4', true, true);
+    assert.ok(restored.includes(t('video_replacement_pending_description')));
+    assert.ok(!restored.includes(t('video_replacement_source_unavailable_hint')));
   }
 });

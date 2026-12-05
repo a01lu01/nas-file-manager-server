@@ -6,6 +6,8 @@ import type { Language, Translate } from './i18n';
 import { MonitorChanges } from './MonitorChanges';
 import { HeaderInspection, type Inspection } from './HeaderInspection';
 import { VideoRegistration } from './VideoRegistration';
+import { emptyRecordFilter, exportRecords, RecordFilters, recordPage } from './RecordFilters';
+import { VideoMappings } from './VideoMappings';
 
 interface MonitorStatus {
   state: string;
@@ -45,9 +47,10 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
   const [selectedRoot, setRoot] = useState('');
   const selected = available.find(item => item.id === selectedRoot) ?? available[0];
   const root = selected?.id ?? '';
-  const [selectedView, setView] = useState<'files' | 'changes'>('files');
+  const [selectedView, setView] = useState<'files' | 'changes' | 'videos'>('files');
   const view = selected?.permissions.includes('list') ? selectedView : 'files';
   const [revision, setRevision] = useState(0);
+  const [filter, setFilter] = useState(emptyRecordFilter);
   const [status, setStatus] = useState<MonitorStatus>();
   const [page, setPage] = useState<CandidatePage>({ candidates: [], next_before: '', more: false });
   const [busy, setBusy] = useState(false);
@@ -62,19 +65,19 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
     const suffix = query({ root });
     Promise.all([
       request<MonitorStatus>(`file-monitoring?${suffix}`, { signal: controller.signal }),
-      view === 'files' ? request<CandidatePage>(`file-monitoring/candidates?${suffix}`, { signal: controller.signal }) : Promise.resolve({ candidates: [], next_before: '', more: false }),
+      view === 'files' ? recordPage<CandidatePage>('file-monitoring/candidates', root, filter, value => value.candidates, controller.signal) : Promise.resolve({ candidates: [], next_before: '', more: false }),
     ]).then(([status, page]) => {
       if (!controller.signal.aborted) { setStatus(status); setPage(page); }
     }).catch(error => { if (!controller.signal.aborted) setError(reason(error)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => { controller.abort(); extra.current?.abort(); };
-  }, [root, revision, view]);
+  }, [root, revision, view, filter]);
   async function loadMore() {
     if (busy || !page.more) return;
     const controller = new AbortController(); extra.current = controller;
     setBusy(true); setError('');
     try {
-      const next = await request<CandidatePage>(`file-monitoring/candidates?${query({ root, before: page.next_before })}`, { signal: controller.signal });
+      const next = await recordPage<CandidatePage>('file-monitoring/candidates', root, filter, value => value.candidates, controller.signal, page.next_before);
       if (!controller.signal.aborted) setPage(previous => {
         const known = new Set(previous.candidates.map(item => item.id));
         return { ...next, candidates: [...previous.candidates, ...next.candidates.filter(item => !known.has(item.id))] };
@@ -109,9 +112,14 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
     <div className="monitor-tabs" role="group" aria-label={t('monitor_views')}>
       <button className={view === 'files' ? 'active' : ''} aria-pressed={view === 'files'} onClick={() => setView('files')}>{t('monitor_latest')}</button>
       <button className={view === 'changes' ? 'active' : ''} aria-pressed={view === 'changes'} disabled={!selected?.permissions.includes('list')} onClick={() => setView('changes')}>{t('monitor_changes')}</button>
+      {selected?.permissions.includes('list') ? <button className={view === 'videos' ? 'active' : ''} aria-pressed={view === 'videos'} onClick={() => setView('videos')}>{t('videos')}</button> : null}
     </div>
-    {view === 'changes' ? <MonitorChanges root={root} revision={revision} t={t} language={language} /> : <>
-      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}<HeaderInspection root={root} id={item.id} version={item.version} state={item.state} ready={item.inspection_ready} inspection={item.inspection} disabled={busy} t={t} language={language} onInspected={inspection => setPage(previous => ({ ...previous, candidates: previous.candidates.map(candidate => candidate.id === item.id && candidate.version === item.version ? { ...candidate, inspection } : candidate) }))} /><VideoRegistration root={root} id={item.id} version={item.version} ready={item.inspection_ready} video={item.inspection?.kind === 'video' && item.inspection.status === 'header_recognized' && Boolean(selected?.permissions.includes('list'))} videoID={item.video_id} revision={item.video_revision} disabled={busy} t={t} onRegistered={(video_id, video_revision, video_state) => setPage(previous => ({ ...previous, candidates: previous.candidates.map(candidate => candidate.id === item.id && candidate.version === item.version ? { ...candidate, video_id, video_revision, video_state } : candidate) }))} /></td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
+    {view === 'changes' ? <MonitorChanges root={root} revision={revision} t={t} language={language} /> : view === 'videos' ? <VideoMappings roots={selected ? [selected] : []} embedded refresh={revision} t={t} language={language} /> : <>
+      <RecordFilters scope={root} value={filter} states={['writing', 'awaiting_verification', 'confirmed_upload'].map(value => ({ value, label: t(`monitor_${value}`) }))}
+        onChange={setFilter} t={t} onExport={signal => exportRecords<CandidatePage, Candidate>('file-monitoring/candidates', root, filter, result => result.candidates,
+          [t('monitor_path'), t('monitor_status'), t('size'), t('monitor_observed')],
+          item => [item.path, t(`monitor_${item.state}`), item.size_bytes, new Date(item.observed_ms).toISOString()], signal)} />
+      {page.candidates.length ? <div className="file-table-wrap"><table className="file-table monitor-table"><thead><tr><th className="monitor-path">{t('monitor_path')}</th><th>{t('monitor_status')}</th><th className="column-size">{t('size')}</th><th className="column-date">{t('monitor_observed')}</th></tr></thead><tbody>{page.candidates.map(item => <tr key={item.id}><td className="monitor-path">{item.path}{item.reason ? <p className="muted">{t(`monitor_${item.reason}`)}</p> : item.state === 'confirmed_upload' ? <p className="muted">{t('monitor_submission_hint')}</p> : null}<HeaderInspection root={root} id={item.id} version={item.version} state={item.state} ready={item.inspection_ready} inspection={item.inspection} disabled={busy} t={t} language={language} onInspected={inspection => setPage(previous => ({ ...previous, candidates: previous.candidates.map(candidate => candidate.id === item.id && candidate.version === item.version ? { ...candidate, inspection } : candidate) }))} /><VideoRegistration root={root} id={item.id} version={item.version} ready={item.inspection_ready} video={/[^/]+\.(?:mov|mp4)$/i.test(item.path) && Boolean(selected?.permissions.includes('list'))} videoID={item.video_id} revision={item.video_revision} disabled={busy} t={t} onRegistered={(video_id, video_revision, video_state) => setPage(previous => ({ ...previous, candidates: previous.candidates.map(candidate => candidate.id === item.id && candidate.version === item.version ? { ...candidate, video_id, video_revision, video_state } : candidate) }))} /></td><td>{t(`monitor_${item.state}`)}</td><td className="column-size">{bytes(item.size_bytes)}</td><td className="column-date">{date.format(item.observed_ms)}</td></tr>)}</tbody></table></div> : <Empty loading={busy}>{t(busy ? 'loading' : 'monitor_empty')}</Empty>}
       {page.more ? <div className="load-more"><button className="button" disabled={busy} onClick={loadMore}>{t('loadMore')}</button></div> : null}
     </>}
   </section>;

@@ -3,12 +3,60 @@ export interface Root {
   label: string;
   read_only: boolean;
   permissions: string[];
+  capabilities?: string[];
   monitoring?: boolean;
+  video_sharing?: boolean;
+  video_publishing?: boolean;
 }
+export interface VolumeLocation { root_id: string; path: string }
+export interface Volume { id: string; label: string; locations: VolumeLocation[] }
+export interface FileLocations { roots: Root[]; volumes?: Volume[] }
 export interface Entry { name: string; directory: boolean; size: number; modified_ms: number; version: string }
-export interface Listing { items: Entry[]; more: boolean; next_after: string }
+export interface FileVideoBinding { video_id: string; mapping_revision: number; current: boolean; published: boolean }
+export interface Listing { items: Entry[]; more: boolean; next_after: string; video_mappings?: Record<string, FileVideoBinding> }
+export interface ShareLink {
+  id: string; url: string; expires_ms: number;
+  access_mode?: ShareAccessMode; passcode_required?: boolean; allow_download?: boolean;
+}
+export interface FileShareChoice {
+  video_id: string;
+  path: string;
+  mapping_revision: number;
+  source_ready: boolean;
+  current: boolean;
+  bound: boolean;
+  published: boolean;
+  encoding_check_id?: string;
+  using_encoding?: boolean;
+  share?: ShareLink;
+}
+export type ShareKind = 'video' | 'folder' | 'image' | 'office';
+export const shareOffice = /\.(?:docx?|xlsx?|pptx?)$/i;
+export const shareImage = /\.(?:jpe?g|png|gif|webp|avif)$/i;
+export function shareRevokeEndpoint(kind: ShareKind, videoID?: string) {
+  return kind === 'video' ? 'videos/' + videoID + '/share/revoke' : (kind === 'office' ? 'image' : kind) + '-shares/revoke';
+}
+export interface FileShareOptions { kind: ShareKind; choices?: FileShareChoice[]; share?: ShareLink }
+export interface SharedFile extends ShareLink { kind: ShareKind; video_id?: string; mapping_revision?: number }
+export type ShareAccessMode = 'anonymous' | 'registered' | 'account';
+export interface ManagedShare {
+  id: string;
+  kind: ShareKind;
+  status: 'active' | 'expired' | 'revoked';
+  root_id: string;
+  video_id?: string;
+  name?: string;
+  path?: string;
+  url?: string;
+  created_ms: number;
+  expires_ms: number;
+  access_mode?: ShareAccessMode;
+  passcode_required?: boolean;
+  allow_download?: boolean;
+}
+export interface ManagedSharePage { items: ManagedShare[]; next_after?: string }
 export interface Job {
-  id: string; kind: 'copy' | 'delete'; state: string; error_code?: string; updated_ms: number;
+  id: string; kind: 'copy' | 'move' | 'delete'; state: string; error_code?: string; updated_ms: number;
   confirmed_items: number; confirmed_bytes: number;
   request: { root_id: string; source_path: string; target_parent?: string; target_name?: string };
   result?: { phase?: string; target_path?: string; active_bytes?: number; active_size?: number };
@@ -29,13 +77,41 @@ export interface VideoMapping {
   media_type?: string;
   created_ms: number;
   updated_ms: number;
-  media_verification: 'header_only';
+  media_verification: 'unverified' | 'header_only';
   published: boolean;
   can_verify: boolean;
+  can_manage_replacement?: boolean;
+  can_manage_publication?: boolean;
+}
+export interface VideoPublication {
+  mapping_revision: number;
+  published?: "original" | "encoded";
+  can_publish: boolean;
+  can_share: boolean;
+  encoding_check_id?: string;
+  share: { id: string; url: string; expires_ms: number } | null;
+}
+export interface VideoReplacement {
+  id: string;
+  state: 'pending_media_check' | 'kept_current';
+  stale_mapping: boolean;
+  output_path?: string;
+  output_size_bytes?: number;
+  created_ms: number;
+  decided_ms?: number;
+  can_reopen?: boolean;
+}
+export interface VideoReplacementDetail {
+  mapping_revision: number;
+  source_path: string;
+  source_ready?: boolean;
+  replacement: VideoReplacement | null;
 }
 export class APIError extends Error {
   constructor(public code: string) { super(code); }
 }
+
+export const API_PREFIX = './api/v1/';
 
 export async function request<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -43,7 +119,7 @@ export async function request<T>(endpoint: string, init: RequestInit = {}): Prom
   if (init.body && typeof init.body === 'string') headers.set('Content-Type', 'application/json');
   let response: Response;
   try {
-    response = await fetch(`./api/v1/${endpoint}`, { ...init, headers, credentials: 'same-origin', redirect: 'error' });
+    response = await fetch(API_PREFIX + endpoint, { ...init, headers, credentials: 'same-origin', redirect: 'error' });
   } catch (error) {
     if (init.signal?.aborted) throw error;
     throw new APIError('network_error');

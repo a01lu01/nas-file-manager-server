@@ -4,7 +4,7 @@ import { type Entry, type Root, type Listing, join, parentOf, query, reason, req
 import { Breadcrumb, Empty, ErrorMessage } from './components';
 import type { Translate } from './i18n';
 
-export function FolderPicker({ root, initialPath, sources, onChoose, t, busy }: { root: Root; initialPath: string; sources: string[]; onChoose: (path: string) => void; t: Translate; busy: boolean }) {
+export function FolderPicker({ root, initialPath, sources, onChoose, t, busy, action = 'copy' }: { action?: 'copy' | 'move'; root: Root; initialPath: string; sources: string[]; onChoose: (path: string) => void; t: Translate; busy: boolean }) {
   const [path, setPath] = useState(initialPath);
   const [items, setItems] = useState<Entry[]>([]);
   const [cursor, setCursor] = useState('');
@@ -29,6 +29,6 @@ export function FolderPicker({ root, initialPath, sources, onChoose, t, busy }: 
       {!loading && !items.some(item => item.directory) ? <Empty>{t('empty')}</Empty> : null}
       {more ? <button disabled={loading} onClick={() => setAfter(cursor)}>{t('loadMore')}</button> : null}
     </div>
-    <div className="modal-actions"><button className="primary" disabled={invalid || busy || loading || !!error} onClick={() => onChoose(path)}>{t(busy ? 'busy' : 'copyHere')}</button></div>
+    <div className="modal-actions"><button className="primary" disabled={invalid || busy || loading || !!error} onClick={() => onChoose(path)}>{t(busy ? 'busy' : action === 'move' ? 'moveHere' : 'copyHere')}</button></div>
   </>;
 }

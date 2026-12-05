@@ -17,10 +17,29 @@ export function Modal({ title, children, onClose, busy = false, t }: { title: st
   </dialog>;
 }
 
-export function Breadcrumb({ root, path, navigate, t }: { root: string; path: string; navigate: (path: string) => void; t: Translate }) {
+export function Breadcrumb({ root, path, navigate, onHome, disabled, t }: {
+  root: string;
+  path: string;
+  navigate: (path: string) => void;
+  onHome?: () => void;
+  disabled?: boolean;
+  t: Translate;
+}) {
   const segments = path === '.' ? [] : path.split('/');
-  return <nav className="breadcrumb" aria-label={t('localFolder')}><button title={root || t('root')} onClick={() => navigate('.')}><Home size={17} /><span>{root || t('root')}</span></button>
-    {segments.map((segment, index) => <span className="crumb" key={index}><ChevronRight size={15} /><button aria-current={index === segments.length - 1 ? 'page' : undefined} onClick={() => navigate(segments.slice(0, index + 1).join('/'))}>{segment}</button></span>)}
+  const rootLabel = root || t('root');
+  return <nav className="breadcrumb" aria-label={t('localFolder')}>
+    {onHome ? <button type="button" disabled={disabled} onClick={onHome}><Home size={17} /><span>{t('files')}</span></button> : null}
+    <span className="crumb">
+      {onHome ? <ChevronRight size={15} aria-hidden="true" /> : null}
+      <button type="button" title={rootLabel} disabled={disabled} aria-current={path === '.' ? 'page' : undefined} onClick={() => navigate('.')}>
+        {onHome ? null : <Home size={17} />}<span>{rootLabel}</span>
+      </button>
+    </span>
+    {segments.map((segment, index) => <span className="crumb" key={index}>
+      <ChevronRight size={15} aria-hidden="true" />
+      <button type="button" disabled={disabled} aria-current={index === segments.length - 1 ? 'page' : undefined}
+        onClick={() => navigate(segments.slice(0, index + 1).join('/'))}>{segment}</button>
+    </span>)}
   </nav>;
 }
 

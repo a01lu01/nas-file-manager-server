@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Trash2, Upload as UploadIcon, RotateCw, ChevronDown } from 'lucide-react';
+import { Copy, Move, Trash2, Upload as UploadIcon, RotateCw, ChevronDown } from 'lucide-react';
 import { bytes, post, reason, request, type Job, type Upload } from './api';
 import { Empty, ErrorMessage } from './components';
 import type { Language, Translate } from './i18n';
@@ -43,10 +43,10 @@ export function Tasks({ t, language }: { t: Translate; language: Language }) {
     {!all.length ? <Empty loading={loading}>{t(loading ? 'loading' : 'noTasks')}</Empty> : <div className="task-list">{all.map(({ kind, value }) => {
       const job = kind === 'job' ? value as Job : undefined;
       const upload = kind === 'upload' ? value as Upload : undefined;
-      const Icon = job ? job.kind === 'copy' ? Copy : Trash2 : UploadIcon;
+      const Icon = job ? { copy: Copy, move: Move, delete: Trash2 }[job.kind] : UploadIcon;
       const active = job ? activeJobs.includes(job.state) : activeUploads.includes(value.state);
       const endpoint = `${job ? 'jobs' : 'uploads'}/${value.id}/cancel`;
-      return <article className="task-row" key={value.id}><div className="task-icon"><Icon size={21} /></div><div className="task-body"><div className="task-heading"><strong>{t(job ? job.kind === 'copy' ? 'typeCopy' : 'typeDelete' : 'typeUpload')}</strong><span className={`status status-${value.state}`}>{t(value.state)}</span></div>
+      return <article className="task-row" key={value.id}><div className="task-icon"><Icon size={21} /></div><div className="task-body"><div className="task-heading"><strong>{t(job ? { copy: 'typeCopy', move: 'typeMove', delete: 'typeDelete' }[job.kind] : 'typeUpload')}</strong><span className={`status status-${value.state}`}>{t(value.state)}</span></div>
         <p className="task-path">{job ? job.request.source_path : upload!.path}</p>
         <div className="muted">{job ? t('progress', { count: job.confirmed_items, bytes: bytes(job.confirmed_bytes) }) : bytes(upload!.expected_size)}<span className="dot">·</span>{new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(value.updated_ms)}</div>
         {value.error_code ? <p className="task-error">{t(value.error_code)}</p> : null}

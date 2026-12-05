@@ -5,14 +5,20 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "npm run check && vite build && node scripts/record-build.mjs",
+    "build": "npm run doc:build && npm run check && vite build && node scripts/record-build.mjs",
     "dev": "vite --host 127.0.0.1",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "doc:build": "npm run build --workspace=@nfm/doc-preview"
   },
   "dependencies": {
     "lucide-react": "0.468.0",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "@nfm/doc-preview": "file:packages/doc-preview",
+    "docx-preview": "0.4.0",
+    "jszip": "3.10.1",
+    "@aiden0z/pptx-renderer": "1.2.3",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/react": "18.3.18",
@@ -20,5 +26,8 @@
     "@vitejs/plugin-react": "4.4.1",
     "typescript": "5.8.3",
     "vite": "6.3.5"
-  }
+  },
+  "workspaces": [
+    "packages/doc-preview"
+  ]
 }

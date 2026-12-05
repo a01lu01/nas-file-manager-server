@@ -1,0 +1,283 @@
+{
+  "at": "2026-09-23T05:28:45.921Z",
+  "environment": "darwin/arm64 Node v24.14.0",
+  "note": "Five fresh Node Workers per fixture and engine; no DOM, image decode, phone performance or process-memory assertion.",
+  "engines": {
+    "D": {
+      "worker": "doc.worker-IVKAA4Mm.js",
+      "sha256": "c58bcfe6324cdd7b79078a703be4615c0cf8a373640be07612cd770453cddd21",
+      "samples": [
+        {
+          "fixture": "independent-test01.doc",
+          "bytes": 22528,
+          "medianParseMs": 4.28,
+          "medianStartupAndParseMs": 16.4,
+          "runs": [
+            {
+              "parseMs": 4.277417,
+              "startupAndParseMs": 17.923291999999996,
+              "images": 0
+            },
+            {
+              "parseMs": 3.782499999999999,
+              "startupAndParseMs": 16.08625,
+              "images": 0
+            },
+            {
+              "parseMs": 4.553917000000013,
+              "startupAndParseMs": 16.402708000000004,
+              "images": 0
+            },
+            {
+              "parseMs": 4.114708999999991,
+              "startupAndParseMs": 15.980457999999999,
+              "images": 0
+            },
+            {
+              "parseMs": 4.371166000000002,
+              "startupAndParseMs": 16.897709000000006,
+              "images": 0
+            }
+          ]
+        },
+        {
+          "fixture": "independent-test15.doc",
+          "bytes": 27136,
+          "medianParseMs": 5.08,
+          "medianStartupAndParseMs": 15.86,
+          "runs": [
+            {
+              "parseMs": 5.555749999999989,
+              "startupAndParseMs": 17.557500000000005,
+              "images": 0
+            },
+            {
+              "parseMs": 5.37866600000001,
+              "startupAndParseMs": 16.750541999999996,
+              "images": 0
+            },
+            {
+              "parseMs": 5.007374999999996,
+              "startupAndParseMs": 15.79929100000001,
+              "images": 0
+            },
+            {
+              "parseMs": 5.076583999999997,
+              "startupAndParseMs": 15.864959000000027,
+              "images": 0
+            },
+            {
+              "parseMs": 4.913250000000005,
+              "startupAndParseMs": 15.771999999999991,
+              "images": 0
+            }
+          ]
+        },
+        {
+          "fixture": "word-shaded-table.doc",
+          "bytes": 20992,
+          "medianParseMs": 3.29,
+          "medianStartupAndParseMs": 13.78,
+          "runs": [
+            {
+              "parseMs": 3.1601670000000013,
+              "startupAndParseMs": 13.783957999999984,
+              "images": 0
+            },
+            {
+              "parseMs": 3.2856669999999895,
+              "startupAndParseMs": 13.916708,
+              "images": 0
+            },
+            {
+              "parseMs": 3.2958750000000236,
+              "startupAndParseMs": 13.75637500000002,
+              "images": 0
+            },
+            {
+              "parseMs": 3.2177919999999745,
+              "startupAndParseMs": 13.61854199999999,
+              "images": 0
+            },
+            {
+              "parseMs": 3.416500000000042,
+              "startupAndParseMs": 13.839749999999981,
+              "images": 0
+            }
+          ]
+        },
+        {
+          "fixture": "detailed-sample.doc",
+          "bytes": 29184,
+          "medianParseMs": 6.3,
+          "medianStartupAndParseMs": 16.79,
+          "runs": [
+            {
+              "parseMs": 6.412624999999991,
+              "startupAndParseMs": 16.90949999999998,
+              "images": 1
+            },
+            {
+              "parseMs": 6.303249999999991,
+              "startupAndParseMs": 16.788999999999987,
+              "images": 1
+            },
+            {
+              "parseMs": 6.297124999999994,
+              "startupAndParseMs": 16.95820900000001,
+              "images": 1
+            },
+            {
+              "parseMs": 6.258707999999956,
+              "startupAndParseMs": 16.69608400000004,
+              "images": 1
+            },
+            {
+              "parseMs": 6.202958000000024,
+              "startupAndParseMs": 16.56895800000001,
+              "images": 1
+            }
+          ]
+        }
+      ]
+    },
+    "E": {
+      "worker": "reader.worker-D-OkVJgn.js",
+      "sha256": "ac252a1e799fe57b25c0efd968bba4bb00fe3fbbe07e2031d8cc57dc955e77b1",
+      "samples": [
+        {
+          "fixture": "independent-test01.doc",
+          "bytes": 22528,
+          "medianParseMs": 3.19,
+          "medianStartupAndParseMs": 13.97,
+          "runs": [
+            {
+              "parseMs": 3.271208999999999,
+              "startupAndParseMs": 14.236458000000027,
+              "images": 0
+            },
+            {
+              "parseMs": 3.1935419999999795,
+              "startupAndParseMs": 14.043457999999987,
+              "images": 0
+            },
+            {
+              "parseMs": 3.1986249999999927,
+              "startupAndParseMs": 13.946208000000013,
+              "images": 0
+            },
+            {
+              "parseMs": 2.8333749999999895,
+              "startupAndParseMs": 13.746375,
+              "images": 0
+            },
+            {
+              "parseMs": 3.184041000000036,
+              "startupAndParseMs": 13.972541000000035,
+              "images": 0
+            }
+          ]
+        },
+        {
+          "fixture": "independent-test15.doc",
+          "bytes": 27136,
+          "medianParseMs": 4.56,
+          "medianStartupAndParseMs": 15.48,
+          "runs": [
+            {
+              "parseMs": 4.768750000000011,
+              "startupAndParseMs": 15.787041999999985,
+              "images": 0
+            },
+            {
+              "parseMs": 4.601916000000074,
+              "startupAndParseMs": 15.650624999999991,
+              "images": 0
+            },
+            {
+              "parseMs": 4.129083000000037,
+              "startupAndParseMs": 15.05720800000006,
+              "images": 0
+            },
+            {
+              "parseMs": 4.564499999999953,
+              "startupAndParseMs": 15.476125000000025,
+              "images": 0
+            },
+            {
+              "parseMs": 4.168124999999918,
+              "startupAndParseMs": 15.222208000000023,
+              "images": 0
+            }
+          ]
+        },
+        {
+          "fixture": "word-shaded-table.doc",
+          "bytes": 20992,
+          "medianParseMs": 2.73,
+          "medianStartupAndParseMs": 13.75,
+          "runs": [
+            {
+              "parseMs": 2.700290999999993,
+              "startupAndParseMs": 13.592750000000024,
+              "images": 0
+            },
+            {
+              "parseMs": 2.734207999999967,
+              "startupAndParseMs": 13.749042000000031,
+              "images": 0
+            },
+            {
+              "parseMs": 3.100999999999999,
+              "startupAndParseMs": 14.155291999999918,
+              "images": 0
+            },
+            {
+              "parseMs": 2.95733400000006,
+              "startupAndParseMs": 13.886875000000032,
+              "images": 0
+            },
+            {
+              "parseMs": 2.7170830000000024,
+              "startupAndParseMs": 13.600957999999991,
+              "images": 0
+            }
+          ]
+        },
+        {
+          "fixture": "detailed-sample.doc",
+          "bytes": 29184,
+          "medianParseMs": 5.05,
+          "medianStartupAndParseMs": 15.96,
+          "runs": [
+            {
+              "parseMs": 5.149334000000067,
+              "startupAndParseMs": 15.961500000000001,
+              "images": 1
+            },
+            {
+              "parseMs": 4.99208299999998,
+              "startupAndParseMs": 16.01633300000003,
+              "images": 1
+            },
+            {
+              "parseMs": 5.054457999999954,
+              "startupAndParseMs": 15.902082999999948,
+              "images": 1
+            },
+            {
+              "parseMs": 4.9535829999999805,
+              "startupAndParseMs": 15.910124999999994,
+              "images": 1
+            },
+            {
+              "parseMs": 5.046832999999992,
+              "startupAndParseMs": 16.078249999999912,
+              "images": 1
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

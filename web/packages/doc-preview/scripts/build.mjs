@@ -1,0 +1,10 @@
+import { build } from 'esbuild';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('../', import.meta.url));
+await build({ absWorkingDir: root, entryPoints: ['src/index.ts'], outfile: 'dist/index.js', bundle: true, format: 'esm', target: 'es2022', minify: true });
+await build({ absWorkingDir: root, entryPoints: ['src/reader.worker.ts'], outfile: 'dist/reader.worker.js', bundle: true, format: 'esm', target: 'es2022', minify: true });
+fs.copyFileSync(root + 'src/style.css', root + 'dist/style.css');
+execFileSync(process.execPath, [fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-p', root + 'tsconfig.json'], { stdio: 'inherit' });
+if (fs.statSync(root + 'dist/reader.worker.js').size >= 100 * 1024) throw Error('Worker exceeds 100 KiB');

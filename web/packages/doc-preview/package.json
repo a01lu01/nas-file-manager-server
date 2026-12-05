@@ -1,0 +1,11 @@
+{
+  "name": "@nfm/doc-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": { "types": "./dist/types/index.d.ts", "import": "./dist/index.js" }, "./style.css": "./dist/style.css" },
+  "files": ["dist", "provenance", "src/vendor/jsdoc/LICENSE", "README.md"],
+  "sideEffects": ["**/*.css"],
+  "scripts": { "build": "node scripts/build.mjs" },
+  "devDependencies": { "esbuild": "0.25.12", "typescript": "5.8.3" }
+}

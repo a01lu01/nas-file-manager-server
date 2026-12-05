@@ -1,0 +1,339 @@
+import type { Volume } from '../api';
+
+export type SettingsSectionId = 'storage' | 'galleries' | 'monitoring' | 'media' | 'accounts';
+export type ConfigSectionId = Exclude<SettingsSectionId, 'accounts'>;
+
+export interface Watch {
+  mount_id: string;
+  directory: string;
+}
+
+export interface Gallery {
+  id: string;
+  label: string;
+  root_id: string;
+  directory: string;
+}
+
+export interface DirectoryRule {
+  source_directory: string;
+  output_directory: string;
+}
+
+export interface Registration {
+  output_suffixes?: string[];
+  output_directories?: DirectoryRule[];
+  automatic_replacements?: DirectoryRule[];
+}
+
+export interface SettingsValues {
+  share_base_url?: string;
+  registration?: Record<string, Registration>;
+  galleries?: Gallery[];
+  volumes?: Volume[];
+  watches?: Watch[];
+  dispatch?: Record<string, string>;
+}
+
+export interface SettingsResponse {
+  revision: string;
+  needs_restart: boolean;
+  account_management?: boolean;
+  settings: SettingsValues;
+  share_address?: { candidate: string; active: string };
+  volumes: Volume[] | null;
+  galleries: Gallery[] | null;
+  watches: Watch[];
+  roots: { id: string; label: string }[];
+  monitor_mounts: { id: string; root_id: string; prefix: string }[];
+  media_defaults: Record<string, string>;
+  registration_defaults: Record<string, Registration>;
+}
+
+export interface ValidationIssue {
+  section: ConfigSectionId;
+  fieldId: string;
+  messageKey: string;
+}
+
+export interface DirtySummary {
+  sections: ConfigSectionId[];
+  count: number;
+  hasChanges: boolean;
+  galleryEdited: boolean;
+}
+
+export function availableSections(config: SettingsResponse): SettingsSectionId[] {
+  const sections: SettingsSectionId[] = ['storage', 'galleries', 'monitoring'];
+  if (Object.keys(config.media_defaults).length > 0) sections.push('media');
+  if (config.account_management) sections.push('accounts');
+  return sections;
+}
+
+export function effectiveSettings(config: SettingsResponse, edited: SettingsValues) {
+  const volumes = edited.volumes ?? config.volumes ?? [];
+  const galleries = edited.galleries ?? config.galleries ?? [];
+  const watches = edited.watches ?? config.watches ?? [];
+
+  const registration: Record<string, Registration> = {};
+  for (const [root, defaults] of Object.entries(config.registration_defaults)) {
+    registration[root] = edited.registration?.[root]
+      ?? config.settings.registration?.[root]
+      ?? defaults;
+  }
+
+  const dispatch: Record<string, string> = {};
+  for (const [root, mode] of Object.entries(config.media_defaults)) {
+    dispatch[root] = edited.dispatch?.[root]
+      ?? config.settings.dispatch?.[root]
+      ?? mode;
+  }
+
+  const shareBaseUrl = edited.share_base_url
+    ?? config.settings.share_base_url
+    ?? config.share_address?.candidate
+    ?? '';
+
+  return { shareBaseUrl, volumes, galleries, watches, registration, dispatch };
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return '[' + value.map(stableJson).join(',') + ']';
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return '{' + entries.map(([key, entry]) => JSON.stringify(key) + ':' + stableJson(entry)).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function normalizeRegistration(rule: Registration | undefined): Registration {
+  return {
+    output_suffixes: rule?.output_suffixes ?? [],
+    output_directories: rule?.output_directories ?? [],
+    automatic_replacements: rule?.automatic_replacements ?? [],
+  };
+}
+
+export function registrationSummary(rule: Registration): { suffixes: number; manual: number; automatic: number } {
+  return {
+    suffixes: rule.output_suffixes?.length ?? 0,
+    manual: rule.output_directories?.length ?? 0,
+    automatic: rule.automatic_replacements?.length ?? 0,
+  };
+}
+
+export function dirtySummary(config: SettingsResponse, edited: SettingsValues): DirtySummary {
+  const sections = new Set<ConfigSectionId>();
+  let count = 0;
+
+  const baseShareUrl = config.settings.share_base_url ?? config.share_address?.candidate ?? '';
+  const shareChanged = edited.share_base_url !== undefined && edited.share_base_url !== baseShareUrl;
+  if (shareChanged) {
+    sections.add('storage');
+    count += 1;
+  }
+
+  const baseVolumes = config.volumes ?? [];
+  const volumesChanged = edited.volumes !== undefined && stableJson(edited.volumes) !== stableJson(baseVolumes);
+  if (volumesChanged) {
+    sections.add('storage');
+    count += 1;
+  }
+
+  const baseGalleries = config.galleries ?? [];
+  const galleryEdited = edited.galleries !== undefined && stableJson(edited.galleries) !== stableJson(baseGalleries);
+  if (galleryEdited) {
+    sections.add('galleries');
+    count += 1;
+  }
+
+  const watchesChanged = edited.watches !== undefined && stableJson(edited.watches) !== stableJson(config.watches);
+  if (watchesChanged) {
+    sections.add('monitoring');
+    count += 1;
+  }
+
+  let registrationChanged = false;
+  if (edited.registration) {
+    for (const [root, defaults] of Object.entries(config.registration_defaults)) {
+      if (edited.registration[root] === undefined) continue;
+      const baseline = config.settings.registration?.[root] ?? defaults;
+      if (stableJson(normalizeRegistration(edited.registration[root])) !== stableJson(normalizeRegistration(baseline))) {
+        registrationChanged = true;
+        break;
+      }
+    }
+  }
+  if (registrationChanged) {
+    sections.add('monitoring');
+    count += 1;
+  }
+
+  let dispatchChanged = false;
+  if (edited.dispatch) {
+    for (const [root, mode] of Object.entries(config.media_defaults)) {
+      if (edited.dispatch[root] === undefined) continue;
+      const baseline = config.settings.dispatch?.[root] ?? mode;
+      if (edited.dispatch[root] !== baseline) {
+        dispatchChanged = true;
+        break;
+      }
+    }
+  }
+  if (dispatchChanged) {
+    sections.add('media');
+    count += 1;
+  }
+
+  return {
+    sections: Array.from(sections),
+    count,
+    hasChanges: count > 0,
+    galleryEdited,
+  };
+}
+
+export function buildSavePayload(config: SettingsResponse, edited: SettingsValues): SettingsValues {
+  const payload: SettingsValues = { ...config.settings };
+
+  if (edited.share_base_url !== undefined) {
+    payload.share_base_url = edited.share_base_url;
+  }
+  if (edited.volumes !== undefined) {
+    payload.volumes = edited.volumes.map(volume => ({
+      id: volume.id,
+      label: volume.label,
+      locations: volume.locations.map(location => ({
+        root_id: location.root_id,
+        path: location.path,
+      })),
+    }));
+  }
+  if (edited.galleries !== undefined) {
+    payload.galleries = edited.galleries.map(gallery => ({
+      id: gallery.id,
+      label: gallery.label,
+      root_id: gallery.root_id,
+      directory: gallery.directory,
+    }));
+  }
+  if (edited.watches !== undefined) {
+    payload.watches = edited.watches.map(watch => ({
+      mount_id: watch.mount_id,
+      directory: watch.directory,
+    }));
+  }
+
+  const mergedRegistration = { ...config.settings.registration, ...edited.registration };
+  if (Object.keys(mergedRegistration).length > 0) {
+    payload.registration = {};
+    for (const [root, rule] of Object.entries(mergedRegistration)) {
+      payload.registration[root] = {
+        output_suffixes: [...(rule.output_suffixes ?? [])],
+        output_directories: (rule.output_directories ?? []).map(entry => ({
+          source_directory: entry.source_directory,
+          output_directory: entry.output_directory,
+        })),
+        automatic_replacements: (rule.automatic_replacements ?? []).map(entry => ({
+          source_directory: entry.source_directory,
+          output_directory: entry.output_directory,
+        })),
+      };
+    }
+  }
+
+  const mergedDispatch = { ...config.settings.dispatch, ...edited.dispatch };
+  if (Object.keys(mergedDispatch).length > 0) {
+    payload.dispatch = { ...mergedDispatch };
+  }
+
+  return payload;
+}
+
+export function validateSettings(config: SettingsResponse, edited: SettingsValues): ValidationIssue | null {
+  if (edited.share_base_url !== undefined && edited.share_base_url !== '') {
+    let validHttps = false;
+    try {
+      const parsed = new URL(edited.share_base_url);
+      validHttps = parsed.protocol === 'https:';
+    } catch {
+      validHttps = false;
+    }
+    if (!validHttps) {
+      return { section: 'storage', fieldId: 'share-base-url', messageKey: 'invalid_share_address' };
+    }
+  }
+
+  if (edited.volumes !== undefined) {
+    for (let i = 0; i < edited.volumes.length; i++) {
+      const volume = edited.volumes[i];
+      if (!volume.id.trim()) {
+        return { section: 'storage', fieldId: `volume-${i}-id`, messageKey: 'settingsFieldRequired' };
+      }
+      if (!volume.label.trim()) {
+        return { section: 'storage', fieldId: `volume-${i}-label`, messageKey: 'settingsFieldRequired' };
+      }
+      for (let j = 0; j < volume.locations.length; j++) {
+        if (!volume.locations[j].root_id) {
+          return { section: 'storage', fieldId: `volume-${i}-loc-${j}-root`, messageKey: 'settingsFieldRequired' };
+        }
+      }
+    }
+  }
+
+  if (edited.galleries !== undefined) {
+    for (let i = 0; i < edited.galleries.length; i++) {
+      const gallery = edited.galleries[i];
+      if (!gallery.id.trim()) {
+        return { section: 'galleries', fieldId: `gallery-${i}-id`, messageKey: 'settingsFieldRequired' };
+      }
+      if (!gallery.label.trim()) {
+        return { section: 'galleries', fieldId: `gallery-${i}-label`, messageKey: 'settingsFieldRequired' };
+      }
+      if (!gallery.root_id) {
+        return { section: 'galleries', fieldId: `gallery-${i}-root`, messageKey: 'settingsFieldRequired' };
+      }
+    }
+  }
+
+  if (edited.watches !== undefined) {
+    for (let i = 0; i < edited.watches.length; i++) {
+      if (!edited.watches[i].mount_id) {
+        return { section: 'monitoring', fieldId: `watch-${i}-mount`, messageKey: 'settingsFieldRequired' };
+      }
+    }
+  }
+
+  if (edited.registration) {
+    for (const [root, rule] of Object.entries(edited.registration)) {
+      const suffixes = rule.output_suffixes ?? [];
+      for (let i = 0; i < suffixes.length; i++) {
+        if (!suffixes[i].trim()) {
+          return { section: 'monitoring', fieldId: `reg-${root}-suffix-${i}`, messageKey: 'settingsFieldRequired' };
+        }
+      }
+      for (const key of ['output_directories', 'automatic_replacements'] as const) {
+        const rules = rule[key] ?? [];
+        for (let i = 0; i < rules.length; i++) {
+          if (!rules[i].source_directory.trim()) {
+            return { section: 'monitoring', fieldId: `reg-${root}-${key}-${i}-src`, messageKey: 'settingsFieldRequired' };
+          }
+          if (!rules[i].output_directory.trim()) {
+            return { section: 'monitoring', fieldId: `reg-${root}-${key}-${i}-out`, messageKey: 'settingsFieldRequired' };
+          }
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export function createStableKeyFactory() {
+  let seq = 0;
+  return (prefix: string) => `${prefix}-${++seq}`;
+}

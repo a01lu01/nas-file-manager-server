@@ -1,0 +1,508 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { FolderLock, Search, ShieldCheck, UserCog, UserPlus, Users, X } from 'lucide-react';
+import { post, query, reason, request } from './api';
+import { Empty, ErrorMessage, Modal } from './components';
+import type { Translate } from './i18n';
+
+interface Account { id: string; name: string; groups: string[] }
+interface Capabilities { user_prefix: string; groups?: string[]; shares?: string[]; welcome_mail: boolean; welcome_mail_includes_password: boolean }
+interface AccountPage { items: Account[]; next_offset?: number }
+interface Opening { state: string; account?: Account; mail: string; error_code?: string }
+interface ACLEntry { name: string; type: 'user' | 'group'; permission: string }
+interface ACL { revision: string; entries: ACLEntry[] }
+
+export default function NasAccounts({ t }: { t: Translate }) {
+  const [capabilities, setCapabilities] = useState<Capabilities>();
+  const [page, setPage] = useState<AccountPage>();
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [search, setSearch] = useState('');
+  const [term, setTerm] = useState('');
+  const [create, setCreate] = useState(false);
+  const [edit, setEdit] = useState<Account>();
+  const [share, setShare] = useState('');
+  const [opening, setOpening] = useState<Opening>();
+
+  useEffect(() => {
+    const operation = new AbortController();
+    request<Capabilities>('nas/accounts/capabilities', { signal: operation.signal })
+      .then(value => { if (!operation.signal.aborted) setCapabilities(value); })
+      .catch(value => { if (!operation.signal.aborted) setError(reason(value)); });
+    return () => operation.abort();
+  }, []);
+
+  const available = capabilities != null;
+  useEffect(() => {
+    if (!available) return;
+    const operation = new AbortController();
+    request<AccountPage>('nas/accounts?' + query({ q: term, offset: String(offset) }), { signal: operation.signal })
+      .then(value => { if (!operation.signal.aborted) setPage(value); })
+      .catch(value => { if (!operation.signal.aborted) { setPage(undefined); setError(reason(value)); } });
+    return () => operation.abort();
+  }, [available, term, offset, reload]);
+
+  function refresh() {
+    setError('');
+    setPage(undefined);
+    setReload(value => value + 1);
+  }
+
+  return (
+    <div className="settings-stack">
+      <div className="settings-inline-hint">
+        <ShieldCheck size={16} aria-hidden="true" />
+        <span>{t('settingsAccountsHint')}</span>
+      </div>
+
+      {error ? <ErrorMessage code={error} t={t} /> : null}
+
+      {capabilities ? (
+        <>
+          <section className="settings-card">
+            <div className="settings-card-header">
+              <div className="settings-card-title">
+                <Users size={18} aria-hidden="true" />
+                <div>
+                  <h3>{t('nasAccounts')}</h3>
+                </div>
+              </div>
+              <button
+                className="primary"
+                type="button"
+                onClick={() => {
+                  setOpening(undefined);
+                  setCreate(true);
+                }}
+              >
+                <UserPlus size={16} aria-hidden="true" />
+                {t('nasAccountCreate')}
+              </button>
+            </div>
+
+            <div className="settings-card-body">
+              <form
+                className="settings-account-toolbar"
+                onSubmit={event => {
+                  event.preventDefault();
+                  setTerm(search.trim());
+                  setOffset(0);
+                  refresh();
+                }}
+              >
+                <div className="search settings-account-search">
+                  <Search size={16} aria-hidden="true" />
+                  <input
+                    aria-label={t('search')}
+                    placeholder={t('settingsSearchAccounts')}
+                    value={search}
+                    onChange={event => setSearch(event.target.value)}
+                  />
+                  {search ? (
+                    <button
+                      type="button"
+                      className="icon-button settings-search-clear"
+                      aria-label={t('clearSelection')}
+                      onClick={() => {
+                        setSearch('');
+                        if (term) {
+                          setTerm('');
+                          setOffset(0);
+                          refresh();
+                        }
+                      }}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+                <button className="button" type="submit">{t('search')}</button>
+              </form>
+
+              {opening ? (
+                <p className="notice settings-item-notice" role="status">
+                  {t('nasOpening_' + opening.state)} · {t('nasMail_' + opening.mail)}
+                </p>
+              ) : null}
+
+              {page?.items.length ? (
+                <ul className="settings-account-list">
+                  {page.items.map(account => (
+                    <li className="settings-account-row" key={account.id}>
+                      <div className="settings-account-info">
+                        <span className="settings-avatar" aria-hidden="true">
+                          {(account.name[0] || '?').toUpperCase()}
+                        </span>
+                        <div className="settings-account-meta">
+                          <strong>{account.name}</strong>
+                          {account.groups.length > 0 ? (
+                            <div className="settings-badge-row">
+                              {account.groups.map(group => (
+                                <span className="settings-badge" key={group}>{group}</span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button type="button" className="button" onClick={() => setEdit(account)}>
+                        <UserCog size={15} aria-hidden="true" />
+                        {t('nasAccountEdit')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : error ? null : (
+                <Empty loading={!page}>{t(page ? 'noMatch' : 'loading')}</Empty>
+              )}
+
+              {offset || page?.next_offset ? (
+                <div className="settings-pager">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={!offset}
+                    onClick={() => {
+                      setOffset(0);
+                      refresh();
+                    }}
+                  >
+                    {t('nasFirstPage')}
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={!page?.next_offset}
+                    onClick={() => {
+                      setOffset(page?.next_offset ?? 0);
+                      refresh();
+                    }}
+                  >
+                    {t('loadMore')}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </section>
+
+          {capabilities.shares?.length ? (
+            <section className="settings-card">
+              <div className="settings-card-header">
+                <div className="settings-card-title">
+                  <FolderLock size={18} aria-hidden="true" />
+                  <div>
+                    <h3>
+                      {t('nasSharePermissions')}
+                      <span className="settings-count-pill">{capabilities.shares.length}</span>
+                    </h3>
+                    <p className="settings-card-desc">{t('settingsSharesHint')}</p>
+                  </div>
+                </div>
+              </div>
+              <div className="settings-card-body">
+                <ul className="settings-share-perm-grid">
+                  {capabilities.shares.map(name => (
+                    <li className="settings-share-perm-item" key={name}>
+                      <div className="settings-share-perm-name">
+                        <FolderLock size={16} aria-hidden="true" />
+                        <span>{name}</span>
+                      </div>
+                      <button type="button" className="button" onClick={() => setShare(name)}>
+                        {t('settingsManagePermissions')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          ) : null}
+
+          {create ? (
+            <OpenAccount
+              capabilities={capabilities}
+              t={t}
+              close={() => setCreate(false)}
+              done={result => {
+                setOpening(result);
+                setCreate(false);
+                refresh();
+              }}
+            />
+          ) : null}
+          {edit ? (
+            <EditAccount
+              initial={edit}
+              groups={capabilities.groups ?? []}
+              t={t}
+              close={() => {
+                setEdit(undefined);
+                refresh();
+              }}
+            />
+          ) : null}
+          {share ? <SharePermissions key={share} name={share} t={t} close={() => setShare('')} /> : null}
+        </>
+      ) : error ? null : (
+        <Empty loading>{t('loading')}</Empty>
+      )}
+    </div>
+  );
+}
+
+function OpenAccount({ capabilities, t, close, done }: { capabilities: Capabilities; t: Translate; close: () => void; done: (value: Opening) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const key = useRef('');
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || key.current) return;
+    const fields = new FormData(event.currentTarget);
+    key.current = crypto.randomUUID();
+    setBusy(true);
+    setError('');
+    try {
+      const value = await post<Opening>(
+        'nas/accounts',
+        {
+          username: fields.get('username'),
+          password: fields.get('password'),
+          email: fields.get('email'),
+          description: fields.get('description'),
+          groups: fields.getAll('group'),
+        },
+        undefined,
+        key.current,
+      );
+      done(value);
+    } catch (failure) {
+      setError(reason(failure));
+      if (['permission_denied', 'invalid_request', 'conflict'].includes(reason(failure))) key.current = '';
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function lookup() {
+    if (busy || !key.current) return;
+    setBusy(true);
+    setError('');
+    try {
+      done(await request<Opening>('nas/account-openings', { headers: { 'Idempotency-Key': key.current } }));
+    } catch (failure) {
+      setError(reason(failure));
+      if (reason(failure) === 'not_found') key.current = '';
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={t('nasAccountCreate')} t={t} busy={busy} onClose={close}>
+      <form className="settings-modal-form" onSubmit={submit}>
+        <label className="settings-field">
+          <span>{t('username')}</span>
+          <input name="username" required maxLength={64} autoComplete="off" placeholder={capabilities.user_prefix} />
+        </label>
+        <label className="settings-field">
+          <span>{t('password')}</span>
+          <input name="password" type="password" required maxLength={256} autoComplete="new-password" />
+        </label>
+        <div className="settings-grid-two">
+          <label className="settings-field">
+            <span>{t('nasEmail')}</span>
+            <input name="email" type="email" maxLength={254} />
+          </label>
+          <label className="settings-field">
+            <span>{t('nasDescription')}</span>
+            <input name="description" maxLength={240} />
+          </label>
+        </div>
+
+        {capabilities.groups?.length ? (
+          <div className="settings-modal-group">
+            <span className="settings-modal-label">{t('nasGroups')}</span>
+            <div className="settings-check-grid">
+              {capabilities.groups.map(group => (
+                <label className="settings-check-chip" key={group}>
+                  <input name="group" type="checkbox" value={group} />
+                  <span>{group}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {capabilities.welcome_mail ? (
+          <p className="muted">{t(capabilities.welcome_mail_includes_password ? 'nasWelcomeWithPassword' : 'nasWelcome')}</p>
+        ) : null}
+
+        {error ? <ErrorMessage t={t} code={error} /> : null}
+
+        <div className="modal-actions">
+          <button type="button" className="button" disabled={busy} onClick={close}>{t('cancel')}</button>
+          {key.current ? (
+            <button type="button" className="primary" disabled={busy} onClick={() => { void lookup(); }}>
+              {t('nasOpeningLookup')}
+            </button>
+          ) : (
+            <button className="primary" disabled={busy}>{t(busy ? 'busy' : 'create')}</button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditAccount({ initial, groups, t, close }: { initial: Account; groups: string[]; t: Translate; close: () => void }) {
+  const [account, setAccount] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const base = 'nas/accounts/' + encodeURIComponent(account.name);
+
+  async function update(endpoint: string, values: Record<string, unknown>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      setAccount(await post<Account>(base + endpoint, { account_id: account.id, ...values }));
+      setSaved(true);
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={account.name} t={t} busy={busy} onClose={close}>
+      <div className="settings-modal-form">
+        {groups.length ? (
+          <div className="settings-modal-group">
+            <span className="settings-modal-label">{t('nasGroups')}</span>
+            <div className="settings-check-grid">
+              {groups.map(group => (
+                <label className="settings-check-chip" key={group}>
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={account.groups.includes(group)}
+                    onChange={event => {
+                      void update('/group', { group, member: event.target.checked });
+                    }}
+                  />
+                  <span>{group}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <form
+          className="settings-modal-form"
+          onSubmit={event => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const fields = new FormData(form);
+            const changes = Object.fromEntries(Array.from(fields).filter(([, value]) => value !== ''));
+            form.reset();
+            if (Object.keys(changes).length) void update('/profile', changes);
+          }}
+        >
+          <div className="settings-grid-two">
+            <label className="settings-field">
+              <span>{t('nasEmail')}</span>
+              <input name="email" type="email" maxLength={254} />
+            </label>
+            <label className="settings-field">
+              <span>{t('nasDescription')}</span>
+              <input name="description" maxLength={240} />
+            </label>
+          </div>
+          <label className="settings-field">
+            <span>{t('nasNewPassword')}</span>
+            <input name="password" type="password" autoComplete="new-password" maxLength={256} />
+          </label>
+          {error ? <ErrorMessage t={t} code={error} /> : null}
+          {saved ? <p className="notice settings-item-notice" role="status">{t('settingsSaved')}</p> : null}
+          <div className="modal-actions">
+            <button type="button" className="button" disabled={busy} onClick={close}>{t('close')}</button>
+            <button className="primary" disabled={busy}>{t(busy ? 'busy' : 'save')}</button>
+          </div>
+        </form>
+      </div>
+    </Modal>
+  );
+}
+
+function SharePermissions({ name, t, close }: { name: string; t: Translate; close: () => void }) {
+  const [value, setValue] = useState<ACL>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<{ entry: ACLEntry; permission: string }>();
+  const endpoint = 'nas/shares/' + encodeURIComponent(name) + '/permissions';
+
+  useEffect(() => {
+    const task = new AbortController();
+    request<ACL>(endpoint, { signal: task.signal })
+      .then(result => { if (!task.signal.aborted) setValue(result); })
+      .catch(failure => { if (!task.signal.aborted) setError(reason(failure)); });
+    return () => task.abort();
+  }, [endpoint]);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!value || !selected || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setValue(await post<ACL>(endpoint, { revision: value.revision, entry: { ...selected.entry, permission: selected.permission } }));
+      setSelected(undefined);
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={t('nasSharePermissions') + ' · ' + name} t={t} busy={busy} onClose={close}>
+      {error ? <ErrorMessage t={t} code={error} /> : null}
+      {value ? (
+        <form onSubmit={save}>
+          {value.entries.length ? (
+            <ul className="settings-acl-list">
+              {value.entries.map(entry => (
+                <li key={entry.type + ':' + entry.name} className="settings-acl-row">
+                  <div className="settings-acl-subject">
+                    <strong>{entry.name}</strong>
+                    <span className="settings-badge">{t('nasSubject_' + entry.type)}</span>
+                  </div>
+                  <select
+                    aria-label={entry.name}
+                    disabled={busy}
+                    value={selected?.entry === entry ? selected.permission : entry.permission}
+                    onChange={event => setSelected({ entry, permission: event.target.value })}
+                  >
+                    <option value="ro">{t('nasPermission_ro')}</option>
+                    <option value="rw">{t('nasPermission_rw')}</option>
+                    <option value="na">{t('nasPermission_na')}</option>
+                  </select>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty>{t('noMatch')}</Empty>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="button" disabled={busy} onClick={close}>{t('close')}</button>
+            <button className="primary" disabled={busy || !selected}>{t(busy ? 'busy' : 'save')}</button>
+          </div>
+        </form>
+      ) : error ? null : (
+        <Empty loading>{t('loading')}</Empty>
+      )}
+    </Modal>
+  );
+}

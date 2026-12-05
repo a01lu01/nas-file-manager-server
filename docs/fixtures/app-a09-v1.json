@@ -1,0 +1,147 @@
+{
+  "fixture_version": 1,
+  "service_response": {
+    "api_version": 1,
+    "version": "0.1.0-dev",
+    "instance_id": "000000000000000000000000000000a9",
+    "service": "nfm-server",
+    "base_url": "https://nas.example.test:5301/nfm-dev/",
+    "client_sessions": true,
+    "trust_required": "verified_nas_deployment_binding"
+  },
+  "client_session_request": {
+    "instance_id": "000000000000000000000000000000a9",
+    "client_id": "app-fixture-a09",
+    "username": "fixture-user",
+    "password": "local-mock-only"
+  },
+  "client_session_response": {
+    "access_token": "nfm-session.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "token_type": "Bearer",
+    "instance_id": "000000000000000000000000000000a9",
+    "client_id": "app-fixture-a09",
+    "username": "fixture-user",
+    "expires_ms": 1893456000000
+  },
+  "identity_response": {
+    "username": "fixture-user",
+    "principal_id": "nas-1500",
+    "nas_user": true,
+    "settings": false
+  },
+  "capabilities_response": {
+    "api_version": 1,
+    "version": "0.1.0-dev",
+    "instance_id": "000000000000000000000000000000a9",
+    "identity_model": "nas_user_smb",
+    "nas_user_authentication": true,
+    "capabilities": [
+      "files.list",
+      "files.range",
+      "files.stat",
+      "jobs.copy",
+      "jobs.delete",
+      "uploads.http",
+      "uploads.protocol_cleanup",
+      "uploads.smb_finalize",
+      "uploads.webdav_finalize"
+    ]
+  },
+  "roots_response": {
+    "roots": [
+      {
+        "id": "fixture-write",
+        "label": "测试写入目录",
+        "backend": "nas_smb",
+        "read_only": false,
+        "permissions": [
+          "list",
+          "read",
+          "upload",
+          "copy",
+          "delete",
+          "jobs",
+          "upload_finalize",
+          "upload_cleanup"
+        ],
+        "revision": "",
+        "monitoring": false,
+        "video_sharing": false,
+        "video_publishing": false
+      },
+      {
+        "id": "fixture-archive",
+        "label": "测试只读目录",
+        "backend": "nas_smb",
+        "read_only": true,
+        "permissions": [
+          "list",
+          "read",
+          "video_manage",
+          "video_share"
+        ],
+        "revision": "",
+        "monitoring": true,
+        "video_sharing": true,
+        "video_publishing": true
+      }
+    ],
+    "volumes": [
+      {
+        "id": "fixture-volume",
+        "label": "测试卷",
+        "locations": [
+          {
+            "root_id": "fixture-write",
+            "path": "测试写入目录"
+          },
+          {
+            "root_id": "fixture-archive",
+            "path": "测试只读目录"
+          }
+        ]
+      }
+    ]
+  },
+  "revoke_response": {
+    "revoked": true
+  },
+  "error_examples": [
+    {
+      "status": 400,
+      "body": {
+        "error": {
+          "code": "invalid_request"
+        },
+        "request_id": "fixture-0"
+      }
+    },
+    {
+      "status": 401,
+      "body": {
+        "error": {
+          "code": "unauthorized"
+        },
+        "request_id": "fixture-1"
+      }
+    },
+    {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "permission_denied"
+        },
+        "request_id": "fixture-2"
+      }
+    },
+    {
+      "status": 412,
+      "body": {
+        "error": {
+          "code": "precondition_failed"
+        },
+        "request_id": "fixture-3"
+      }
+    }
+  ]
+}

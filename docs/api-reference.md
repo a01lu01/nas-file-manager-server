@@ -77,7 +77,7 @@ API 版本为 `v1`，服务开发版本为 `0.1.0-dev`。机器定义随 `intern
 
 ## 5. 服务与后续媒体接口
 
-当前主体为管理员显式授权的服务应用。普通 NAS 用户会话、App 原协议上传代办和媒体租约／任务专属数据入口按各自阶段实现。媒体节点目前可进行 Key 认证和能力查询，任务接口在 D13 接通后联调。
+媒体核验默认关闭。启用后，管理主体可以明确送检，专门配置的节点可领取、续约、按范围读取绑定的两份媒体及回传报告。接口、配置、状态与续读条件见[换版核验任务接口](media-verification-api.md)。
 
 完整接口字段、状态和 HTTP 响应以同时交付的 OpenAPI 及实际版本为准。
 
@@ -95,6 +95,33 @@ API 版本为 `v1`，服务开发版本为 `0.1.0-dev`。机器定义随 `intern
 
 `POST /api/v1/file-monitoring/candidates/{id}/inspect` 使用 `root_id` 及列表中的 `version` 对稳定候选执行手动格式初检。返回 `inspection` 和是否复用同版本结果的 `cached`。最多读取 64 KiB／128 次，全局 1 个消费者、5 秒操作预算，缓存命中继续验证实际 NAS 权限和元数据。结果保存文件头识别及部分图片尺寸，完整媒体检查和准入随后接入媒体节点。完整字段以当前 OpenAPI 为准。
 
+## 文件页分享
+
+- `GET /api/v1/files?root=…&path=…&video_mappings=1` 在同一分页返回有权分享和发布的用户可见的映射状态。当前文件身份和版本须与登记一致。
+- `GET /api/v1/files/share` 使用 `root`、`path`、`kind` 和 `version` 查询文件或文件夹的分享选项。同目录尾缀、配置的跨目录对应关系及已保留的换版候选会返回可核对的录像映射。每个对象使用当前 NAS 会话核对读取权限。
+- `POST /api/v1/files/share` 使用 `root_id`、`path`、`kind`。视频提交列表中的 `version`，换版给出明确的 `video_id` 和 `mapping_revision`，选择媒体机成品时给出 `encoding_check_id`。结果包含链接、有效期和视频修订。核验和事务检查通过后提交发布及链接。
+- 指定 `rules` 时，使用 `expires_ms`（Unix 毫秒）和 `access_mode`，并可设置 `passcode` 和 `allow_download`。提交需带 8 至 128 字符的 `Idempotency-Key`，重试沿用相同请求正文和标识。响应返回实际到期时间、访问方式、是否需要提取码和是否允许下载。
+- 新分享地址使用 `/s/<短码>`，客户端直接使用响应中的 `url`。已发出的长链接继续适用原分享记录的有效期、撤销和访问规则。测试播放器原生控件时，可在分享页 URL 后附加 `controls=native` 查询参数。
+- `GET /api/v1/shares` 支持跨目录列出当前账号创建的单视频及文件夹分享。`kind` 和 `status` 可选，`after` 沿用响应的 `next_after`。列表含创建时间、到期时间和状态，现有读取权限有效时返回名称及相对路径，处于有效期且可读取时返回可复制链接。
+- `POST /api/v1/folder-shares/revoke` 使用 `root_id` 和 `share_id` 撤销自己的文件夹分享。视频继续使用既有撤销接口。
+- 公开 `/s/{token}` 根据目标打开播放器或动态文件夹。录像 Range 带有固定版本的标签。版本切换后，旧视频流请求返回 `412`，播放页通过同一链接获取当前流地址。目录内容与读取权限在分页和实际播放时核对。
+- 公开分享在授权成功后展示当前播放文件名。文件夹的 dir 和 file 均相对所分享的目录，使用 after 或 before 分页；从播放页返回会保留原分页和条目位置。
+
 ## 稳定视频登记与位置跟踪
 
-`POST /api/v1/videos` 登记已初检的视频候选，`GET /api/v1/videos` 及按 ID 查询返回当前授权映射。`POST /api/v1/videos/{id}/verify` 核对已知源位置，`POST /api/v1/videos/{id}/relocate` 显式恢复同一源版本的新位置。修订防止迟到的确认覆盖新位置，记录独立于候选与历史保留。OpenAPI 当前为 39 条路径，初始资产为 `header_only`、发布指针为空。[稳定视频映射](video-mapping.md)
+`POST /api/v1/videos` 登记已初检的视频候选，`GET /api/v1/videos` 及按 ID 查询返回当前授权映射。`POST /api/v1/videos/{id}/verify` 核对已知源位置，`POST /api/v1/videos/{id}/relocate` 显式恢复同一源版本的新位置。修订防止迟到的确认覆盖新位置，记录独立于监测候选与历史保留。初始资产为 `header_only`、发布指针为空。
+
+具有同根 `video_manage`、读取和列表授权的管理主体，可使用 `GET/POST /api/v1/videos/{id}/replacement` 查询和保存候选，或通过 `POST /api/v1/videos/{id}/replacement/keep` 保留当前版。初次保存返回 201；仍有效的同版本重复提交返回 200。若初检记录已淘汰，使用 GET 读取保留的决定。过期映射、已被占用的文件或普通提交此前已关闭的同版本候选均返回稳定冲突代码。
+
+以 `POST /api/v1/videos/{id}/replacement/reopen` 显式恢复最近一次关闭的候选。再次核对原源资产、映射修订、成品对象及权限，保留旧决定，返回新候选 ID。旧决定的请求不能作用于新候选。当前 OpenAPI 共 51 条路径。[稳定视频映射](video-mapping.md)
+
+
+## 管理与分享
+
+- `GET /api/v1/admin/settings` 和 `POST /api/v1/admin/settings` 读取或提交带修订的卷、监测、录像关联、图库及媒体派发配置，重启生效。可用根及挂载由部署环境预先配置。
+- `GET /api/v1/admin/applications` 和 `POST /api/v1/admin/applications` 管理委托根的应用和密钥。将返回的新密钥复制给调用端。[应用授权](api-center.md)
+- `POST /api/v1/files/share` 支持 `image`、`folder` 和 `video`。图片绑定当前文件版本，`POST /api/v1/image-shares/revoke` 撤销调用者的图片分享。`POST /api/v1/shares/{id}/access` 带 `kind` 和 `mode` 修改访问方式，允许 `anonymous`、`registered`、`account`。
+- `GET /api/v1/media-tasks?root=...` 列出有权核查的自动任务。成品 Range 入口为 `GET /api/v1/media-tasks/{id}/preview?root=...`，`POST /api/v1/media-tasks/{id}/review` 使用 `root_id` 和 `decision` 记录 `approved` 或 `rework`。
+- `GET /api/v1/galleries` 列出调用者可访问的可选图库。用 `GET /api/v1/galleries/{id}/entries` 按需列目录，`cover=1` 获取当前目录的首张符合条件的图片。文件继续用已有内容入口读取。
+- `GET /api/v1/gallery-albums` 分页读取已授权相册。可指定 `gallery`、`sort=name|added|updated|recent|progress`、`direction=asc|desc` 及 `favorite=1`。加载下一页时使用响应的 `next_after`，并沿用筛选条件。整理状态以 `statuses` 返回。
+- `POST /api/v1/galleries/{id}/scan` 请求后台重扫调用者可访问的指定图库。`POST /api/v1/galleries/{id}/albums/{album}/reading` 保存 `favorite`、当前 `image` 和从 1 起算的 `page`。相册图片仍按文件名自然升序获取。

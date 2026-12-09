@@ -1,0 +1,102 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/nas"
+)
+
+func dsmAccountState(ctx context.Context, session *nas.AdminSession, name string) (string, error) {
+	var result struct {
+		Users []struct {
+			Name    string `json:"name"`
+			Expired string `json:"expired"`
+		} `json:"users"`
+	}
+	err := session.Call(ctx, "SYNO.Core.User", "get", map[string]any{"name": name, "additional": []string{"expired"}}, &result)
+	if err != nil {
+		return "", err
+	}
+	if len(result.Users) != 1 || !strings.EqualFold(result.Users[0].Name, name) || result.Users[0].Expired == "" {
+		return "", nas.ErrUnavailable
+	}
+	return result.Users[0].Expired, nil
+}
+
+func displayNASAccountState(expiry string) string {
+	switch expiry {
+	case "normal":
+		return "enabled"
+	case "now":
+		return "disabled"
+	case "":
+		return ""
+	default:
+		return "scheduled"
+	}
+}
+
+func (s *Server) setNASAccountState(w http.ResponseWriter, r *http.Request) {
+	_, cfg, ok := s.accountAccess(w, r, "state")
+	if !ok {
+		return
+	}
+	var input struct {
+		ID      string `json:"account_id"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	name := r.PathValue("name")
+	if input.Enabled == nil || !cfg.AllowsUser(name) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	unlock, err := s.accountLocks.acquire(ctx, strings.ToLower(name))
+	if err != nil {
+		fail(w, r, "timeout")
+		return
+	}
+	defer unlock()
+	account, err := s.accountIdentity(cfg, name)
+	if err != nil || account.ID != input.ID {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	session, err := s.accountAdmin.Login(ctx)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	defer session.Close()
+	current, err := dsmAccountState(ctx, session, account.Name)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	expiry := "now"
+	if *input.Enabled {
+		expiry = "normal"
+	}
+	if current != expiry {
+		if err := session.Call(ctx, "SYNO.Core.User", "set", map[string]any{"name": account.Name, "expired": expiry}, nil); err != nil {
+			s.nas.RevokeIdentity(account.ID)
+			fail(w, r, "operation_result_uncertain")
+			return
+		}
+		s.nas.RevokeIdentity(account.ID)
+		confirmed, err := dsmAccountState(ctx, session, account.Name)
+		if err != nil || confirmed != expiry {
+			fail(w, r, "operation_result_uncertain")
+			return
+		}
+	}
+	account.State = displayNASAccountState(expiry)
+	send(w, http.StatusOK, account)
+}

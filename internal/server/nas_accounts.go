@@ -19,6 +19,7 @@ type nasAccount struct {
 	ID     string   `json:"id"`
 	Name   string   `json:"name"`
 	Groups []string `json:"groups"`
+	State  string   `json:"state,omitempty"`
 }
 
 func (s *Server) managementSettings() *config.AccountManagement {
@@ -53,9 +54,15 @@ func (s *Server) accountCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	rights := cfg.Applications[auth.principal.ID]
 	if s.settingsAllowed(auth) {
-		rights = []string{"read", "create", "groups", "permissions", "profile", "credentials"}
+		rights = []string{"read", "create", "groups", "permissions", "profile", "credentials", "state"}
 	}
-	send(w, http.StatusOK, map[string]any{"backend": "synology_dsm", "user_prefix": cfg.UsersPrefix,
+	var aclRoots []map[string]string
+	for _, root := range s.config.Roots {
+		if s.aclAllowed(auth.principal, auth.name, root.ID) {
+			aclRoots = append(aclRoots, map[string]string{"id": root.ID, "label": s.taskRootLabel(root.ID)})
+		}
+	}
+	send(w, http.StatusOK, map[string]any{"acl_roots": aclRoots, "backend": "synology_dsm", "user_prefix": cfg.UsersPrefix,
 		"operations": rights, "groups": cfg.Groups, "shares": cfg.Shares, "welcome_mail": cfg.WelcomeMail != nil,
 		"welcome_mail_includes_password": cfg.WelcomeMail != nil && cfg.WelcomeMail.ShowPassword})
 }
@@ -131,11 +138,12 @@ func (s *Server) listNASAccounts(w http.ResponseWriter, r *http.Request) {
 	const limit = 50
 	var list struct {
 		Users []struct {
-			Name string `json:"name"`
+			Name    string `json:"name"`
+			Expired string `json:"expired"`
 		} `json:"users"`
 		Total int `json:"total"`
 	}
-	if err := session.Call(ctx, "SYNO.Core.User", "list", map[string]any{"type": "local", "offset": offset, "limit": limit}, &list); err != nil {
+	if err := session.Call(ctx, "SYNO.Core.User", "list", map[string]any{"type": "local", "offset": offset, "limit": limit, "additional": []string{"expired"}}, &list); err != nil {
 		accountFailure(w, r, err)
 		return
 	}
@@ -147,6 +155,7 @@ func (s *Server) listNASAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, row := range list.Users {
 		if strings.Contains(strings.ToLower(row.Name), keyword) {
 			if account, err := s.accountIdentity(cfg, row.Name); err == nil {
+				account.State = displayNASAccountState(row.Expired)
 				items = append(items, account)
 			}
 		}

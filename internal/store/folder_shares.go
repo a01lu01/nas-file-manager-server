@@ -74,8 +74,7 @@ func (s *Store) CreateFolderShare(ctx context.Context, owner string, f SharedFol
 		share, err := scanFolderShare(tx.QueryRowContext(ctx, "SELECT "+folderShareColumns+" FROM folder_shares WHERE id=? AND revoked_ms=0 AND expires_ms>?", existingID, now))
 		return share, false, err
 	}
-	if creation.Key == "" {
-
+	if creation.Key == "" || creation.ReuseExisting {
 		share, err := activeFolderShare(ctx, tx, owner, f, now)
 		if err == nil {
 			if share.Path != f.Path {
@@ -83,6 +82,10 @@ func (s *Store) CreateFolderShare(ctx context.Context, owner string, f SharedFol
 					return FolderShare{}, false, err
 				}
 				share.Path = f.Path
+			}
+			creation.Policy = ""
+			if err := recordShareCreation(ctx, tx, owner, "folder", share.ID, share.ExpiresMS, creation); err != nil {
+				return FolderShare{}, false, err
 			}
 			return share, false, tx.Commit()
 		}

@@ -28,7 +28,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println(server.Version, server.BuildRevision)
+		fmt.Println(server.Version, server.BuildNumber, server.BuildRevision)
 		return nil
 	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
@@ -86,7 +86,7 @@ func run() error {
 		ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, BaseContext: nil}
 	done := make(chan error, 1)
 	go func() { done <- httpServer.ListenAndServe() }()
-	slog.Info("server_started", "version", server.Version)
+	slog.Info("server_started", "version", server.Version, "build", server.BuildNumber)
 	select {
 	case err := <-done:
 		if err != http.ErrServerClosed {

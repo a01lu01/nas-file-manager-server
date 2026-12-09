@@ -55,7 +55,7 @@ func SendWelcome(ctx context.Context, cfg config.WelcomeMail, recipient, user, p
 		return ErrUnavailable
 	}
 	if cfg.Username != "" {
-		secret, err := readManagementSecret(cfg.PasswordFile)
+		secret, err := ReadPrivateSecret(cfg.PasswordFile)
 		if err != nil || client.Auth(smtp.PlainAuth("", cfg.Username, secret, host)) != nil {
 			return ErrUnavailable
 		}

@@ -19,11 +19,12 @@ import (
 )
 
 type jobRequest struct {
-	RootID        string `json:"root_id"`
-	Source        string `json:"source_path"`
-	SourceVersion string `json:"source_version"`
-	TargetParent  string `json:"target_parent,omitempty"`
-	TargetName    string `json:"target_name,omitempty"`
+	RootID        string         `json:"root_id"`
+	Source        string         `json:"source_path"`
+	SourceVersion string         `json:"source_version"`
+	TargetParent  string         `json:"target_parent,omitempty"`
+	TargetName    string         `json:"target_name,omitempty"`
+	ACL           *aclJobRequest `json:"acl,omitempty"`
 }
 
 var errRootMappingChanged = errors.New("root_mapping_changed")
@@ -71,6 +72,10 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 	}
 	if kind == "move" && definition.Backend != "nas_smb" {
 		fail(w, r, "capability_unavailable")
+		return
+	}
+	if request.ACL != nil {
+		fail(w, r, "invalid_request")
 		return
 	}
 	if kind == "copy" || kind == "move" {
@@ -295,6 +300,8 @@ func (s *Server) executeJob(job store.Job) {
 			err = x.copy()
 		case "move":
 			err = x.move()
+		case "acl":
+			err = x.applyNASACL()
 		default:
 			err = files.ErrUnsupported
 		}
@@ -307,8 +314,11 @@ func (x *execution) check() error {
 		return err
 	}
 	principal, ok := x.server.owner(x.job.Owner)
-	if !ok || principal.Kind == "worker" || !permitted(principal, x.request.RootID, "jobs") ||
-		!permitted(principal, x.request.RootID, x.job.Kind) || x.root.Config.ReadOnly {
+	allowed := !x.root.Config.ReadOnly && permitted(principal, x.request.RootID, "jobs") && permitted(principal, x.request.RootID, x.job.Kind)
+	if x.job.Kind == "acl" {
+		allowed = x.request.ACL != nil && x.server.aclAllowed(principal, x.request.ACL.Actor, x.request.RootID)
+	}
+	if !ok || principal.Kind == "worker" || !allowed {
 		return os.ErrPermission
 	}
 	if time.Since(x.lastPoll) >= time.Second {
@@ -346,6 +356,9 @@ func (x *execution) finish(err error) {
 	x.job.State = "succeeded"
 	if err != nil {
 		x.job.ErrorCode = files.Code(err)
+		if errors.Is(err, errACLTargetLimit) {
+			x.job.ErrorCode = "too_large"
+		}
 		x.job.State = "failed"
 		if errors.Is(err, context.Canceled) {
 			x.job.State = "stopped"
@@ -359,7 +372,7 @@ func (x *execution) finish(err error) {
 		if x.result.StagedPath != "" && !x.result.RemainingRestored {
 			x.job.State = "needs_verification"
 		}
-		if x.result.Phase == "publish_pending" || x.result.Phase == "move_pending" {
+		if x.result.Phase == "publish_pending" || x.result.Phase == "move_pending" || x.result.Phase == "acl_change_pending" {
 			x.job.State = "needs_verification"
 		}
 		if errors.Is(err, errRootMappingChanged) {

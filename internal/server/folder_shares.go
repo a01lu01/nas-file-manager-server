@@ -77,7 +77,7 @@ func (s *Server) shareFolder(w http.ResponseWriter, r *http.Request, ctx context
 	if created {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.folderShareView(ctx, folder), Kind: "folder"})
+	send(w, status, fileShareResult{videoShareView: s.folderShareView(ctx, folder), Kind: "folder", Reused: !created})
 }
 
 func (s *Server) revokeFolderShare(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +92,7 @@ func (s *Server) revokeFolderShare(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	auth, _, ok := s.fileSharingAccess(w, r, input.Root, "folder")
+	auth, _, ok := s.fileSharingAccess(w, r, input.Root)
 	if !ok {
 		return
 	}

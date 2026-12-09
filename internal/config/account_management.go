@@ -18,6 +18,7 @@ type AccountManagement struct {
 	UsersPrefix  string              `json:"user_prefix"`
 	Groups       []string            `json:"groups,omitempty"`
 	Shares       []string            `json:"shares,omitempty"`
+	ACLRoots     map[string]string   `json:"acl_roots,omitempty"`
 	Applications map[string][]string `json:"applications,omitempty"`
 	WelcomeMail  *WelcomeMail        `json:"welcome_mail,omitempty"`
 }
@@ -74,12 +75,12 @@ func (m AccountManagement) Validate() error {
 		}
 	}
 	for id, operations := range m.Applications {
-		if !ValidID(id) || len(operations) == 0 || len(operations) > 6 {
+		if !ValidID(id) || len(operations) == 0 || len(operations) > 7 {
 			return invalid
 		}
 		for _, operation := range operations {
 			switch operation {
-			case "read", "create", "groups", "permissions", "profile", "credentials":
+			case "read", "create", "groups", "permissions", "profile", "credentials", "state":
 			default:
 				return invalid
 			}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path"
 	"strconv"
@@ -36,7 +37,7 @@ type managedSharePage struct {
 }
 
 func isManagedShareKind(kind string) bool {
-	return kind == "video" || kind == "folder" || kind == "image" || kind == "office"
+	return kind == "video" || kind == "folder" || kind == "image" || kind == "office" || kind == "file"
 }
 
 func parseShareCursor(value string) (store.ShareCursor, bool) {
@@ -84,7 +85,11 @@ func (s *Server) listManagedShares(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	shared, err := s.store.ListManagedShares(ctx, auth.principal.ID, roots, store.ShareListFilter{
+	owner := auth.principal.ID
+	if s.settingsAllowed(auth) {
+		owner = ""
+	}
+	shared, err := s.store.ListManagedShares(ctx, owner, roots, store.ShareListFilter{
 		Kind: kind, Status: status, After: cursor, Now: time.Now().UnixMilli(),
 	}, managedSharePageSize+1)
 	if err != nil {
@@ -176,10 +181,10 @@ func (s *Server) resolveManagedShares(ctx context.Context, owner string, root *f
 			if target.name != "" && row.Status == "active" {
 				view.URL = s.shareURL(ctx, "folder-share", row.ID)
 			}
-		case "image", "office":
+		case "image", "office", "file":
 			target, loaded = images[row.Image]
 			if !loaded {
-				if image, code := imageTarget(root, row.Image.Path, row.Image.Version); code == "" && image == row.Image {
+				if image, code := imageTarget(root, row.Image.Path, row.Image.Version, row.Kind); code == "" && image == row.Image {
 					target = shareTargetLabel{name: path.Base(image.Path), path: image.Path}
 				}
 				images[row.Image] = target
@@ -220,4 +225,71 @@ func (s *Server) managedVideoLabel(ctx context.Context, root *files.Root, videoI
 		}
 	}
 	return label
+}
+
+func (s *Server) canManageShare(auth requestAuth, owner, root string) bool {
+	return s.videoSharingActive(auth, root) && (owner == auth.principal.ID || s.settingsAllowed(auth))
+}
+
+func (s *Server) revokeManagedShare(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Kind string `json:"kind"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	id := r.PathValue("id")
+	if !validVideoToken(id, 32) || !isManagedShareKind(input.Kind) {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, now := r.Context(), time.Now().UnixMilli()
+	var owner, root, video string
+	var err error
+	switch input.Kind {
+	case "video":
+		var link store.VideoShare
+		link, err = s.store.GetVideoShare(ctx, id, now)
+		owner, root, video = link.Owner, link.RootID, link.VideoID
+	case "folder":
+		var link store.FolderShare
+		link, err = s.store.GetFolderShare(ctx, id, now)
+		owner, root = link.Owner, link.RootID
+	default:
+		var link store.ImageShare
+		link, err = s.store.GetImageShare(ctx, id, now)
+		owner, root = link.Owner, link.RootID
+		if err == nil && link.Kind != input.Kind {
+			err = store.ErrNotFound
+		}
+	}
+	if err != nil {
+		code := "storage_failure"
+		if errors.Is(err, store.ErrNotFound) {
+			code = "not_found"
+		}
+		fail(w, r, code)
+		return
+	}
+	if !s.canManageShare(auth, owner, root) {
+		fail(w, r, "permission_denied")
+		return
+	}
+	switch input.Kind {
+	case "video":
+		err = s.store.RevokeVideoShare(ctx, id, owner, root, video, now)
+	case "folder":
+		err = s.store.RevokeFolderShare(ctx, id, owner, root, now)
+	default:
+		err = s.store.RevokeImageShare(ctx, id, owner, root, now)
+	}
+	if err != nil {
+		videoStoreFailure(w, r, err)
+		return
+	}
+	send(w, http.StatusOK, map[string]bool{"revoked": true})
 }

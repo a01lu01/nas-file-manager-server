@@ -1296,6 +1296,12 @@
                   },
                   "image": {
                     "type": "string"
+                  },
+                  "base_read_ms": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "The previously returned read_ms. A stale revision returns 409 with the current reading record."
                   }
                 }
               }
@@ -1305,6 +1311,27 @@
         "responses": {
           "200": {
             "description": "Saved for the current authenticated account."
+          },
+          "409": {
+            "description": "Another device updated the reading position",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "saved": {
+                      "type": "boolean"
+                    },
+                    "reading": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1576,7 +1603,9 @@
             "name": "video_mappings",
             "in": "query",
             "description": "Returns current video mapping state by visible filename on the same page. Requires sharing and publishing access.",
-            "schema": { "const": "1" }
+            "schema": {
+              "const": "1"
+            }
           },
           {
             "name": "limit",
@@ -1638,7 +1667,7 @@
     },
     "/api/v1/shares": {
       "get": {
-        "summary": "List links created by the current account or application",
+        "summary": "List shares in authorized roots. Server administrators can manage shares from every account.",
         "description": "Includes video and folder shares in currently authorized roots. Rows show the current target after checking read access. URLs are returned for active readable targets only. Use the existing owner-scoped revoke endpoints to revoke a link.",
         "parameters": [
           {
@@ -1650,7 +1679,8 @@
                 "video",
                 "folder",
                 "image",
-                "office"
+                "office",
+                "file"
               ]
             }
           },
@@ -1712,7 +1742,8 @@
                               "video",
                               "folder",
                               "image",
-                              "office"
+                              "office",
+                              "file"
                             ]
                           },
                           "status": {
@@ -1771,7 +1802,7 @@
     "/api/v1/files/share": {
       "get": {
         "summary": "Read share choices for a file or folder",
-        "description": "Checks the caller's root grants and directory and file read access. Video choices include readable linked versions and named MP4 matches, including recoverable missing sources. A name match never publishes automatically.",
+        "description": "Options for an accessible file or folder. NAS readers may get their existing share. Video replacement choices require video management.",
         "parameters": [
           {
             "name": "root",
@@ -1790,7 +1821,8 @@
                 "video",
                 "folder",
                 "image",
-                "office"
+                "office",
+                "file"
               ]
             }
           },
@@ -1848,7 +1880,7 @@
           }
         ],
         "summary": "Share an image or folder, or publish and share a video",
-        "description": "Requires read, list and video_share on a configured sharing root. Applications use delegated local roots and can link the exact file selected by version. An application can publish a file for the first time or link its current publication. A video manager can explicitly replace a publication using video_id and mapping_revision. A cross-directory replacement requires a current same-root rule or an exact saved association. An encoding_check_id selects an owned verified media output. The transaction commits publication and the caller's stable link together.",
+        "description": "NAS sessions may create a share for a readable object in a share-enabled root. Ordinary creation returns an effective existing link for the same owner and object, with its actual rules. Explicit new_link requires rules and Idempotency-Key. Application keys retain independent delegated share grants.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1899,7 +1931,8 @@
                       "video",
                       "folder",
                       "image",
-                      "office"
+                      "office",
+                      "file"
                     ]
                   },
                   "path": {
@@ -1920,6 +1953,10 @@
                   "encoding_check_id": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "new_link": {
+                    "type": "boolean",
+                    "default": false
                   }
                 }
               }
@@ -1928,115 +1965,21 @@
         },
         "responses": {
           "200": {
-            "description": "Reused link",
+            "description": "Existing link and its current rules",
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "url",
-                        "expires_ms"
-                      ],
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{32}$"
-                        },
-                        "url": {
-                          "type": "string",
-                          "format": "uri"
-                        },
-                        "expires_ms": {
-                          "type": "integer",
-                          "format": "int64"
-                        }
-                      }
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "kind"
-                      ],
-                      "properties": {
-                        "kind": {
-                          "enum": [
-                            "video",
-                            "folder",
-                            "image",
-                            "office"
-                          ]
-                        },
-                        "video_id": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{32}$"
-                        },
-                        "mapping_revision": {
-                          "type": "integer",
-                          "minimum": 1
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/components/schemas/FileShareResult"
                 }
               }
             }
           },
           "201": {
-            "description": "Created link or published version",
+            "description": "Created link or committed publication",
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "url",
-                        "expires_ms"
-                      ],
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{32}$"
-                        },
-                        "url": {
-                          "type": "string",
-                          "format": "uri"
-                        },
-                        "expires_ms": {
-                          "type": "integer",
-                          "format": "int64"
-                        }
-                      }
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "kind"
-                      ],
-                      "properties": {
-                        "kind": {
-                          "enum": [
-                            "video",
-                            "folder",
-                            "image",
-                            "office"
-                          ]
-                        },
-                        "video_id": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{32}$"
-                        },
-                        "mapping_revision": {
-                          "type": "integer",
-                          "minimum": 1
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/components/schemas/FileShareResult"
                 }
               }
             }
@@ -2350,6 +2293,111 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/task-activity": {
+      "get": {
+        "summary": "Server web task activity and authorized administrative summaries",
+        "description": "Lists protocol uploads and upload finalization, manual media tasks, gallery scans, and directory monitoring scans. A configured administrator with root read and list grants can see summaries of other accounts' file tasks, with file paths omitted. The read does not start a scan or a job.",
+        "responses": {
+          "200": {
+            "description": "Recent task activity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "kind",
+                          "state",
+                          "updated_ms"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "copy",
+                              "move",
+                              "delete",
+                              "upload",
+                              "upload_finalize",
+                              "protocol_upload",
+                              "media_verification",
+                              "media_encoding",
+                              "gallery_scan",
+                              "monitor_scan",
+                              "acl",
+                              "gallery_image"
+                            ]
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string",
+                            "description": "Target of the caller's own protocol upload"
+                          },
+                          "protocol": {
+                            "type": "string",
+                            "enum": [
+                              "smb",
+                              "webdav"
+                            ]
+                          },
+                          "error_code": {
+                            "type": "string"
+                          },
+                          "cleanup_error_code": {
+                            "type": "string"
+                          },
+                          "expected_size": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "scanned_entries": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "updated_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "other_account": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/jobs": {
@@ -4631,11 +4679,19 @@
       }
     },
     "/api/v1/videos/{id}/replacement/checks": {
-      "parameters": [{ "$ref": "#/components/parameters/ReplacementVideoID" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReplacementVideoID"
+        }
+      ],
       "get": {
         "summary": "Read the current manager's latest media check for this registered video",
         "description": "Requires a configured media verification root and video_manage, read and list grants. Returns null until this account enqueues a check. No lease secrets, source paths or object identifiers are disclosed.",
-        "parameters": [{ "$ref": "#/components/parameters/MediaCheckRoot" }],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MediaCheckRoot"
+          }
+        ],
         "responses": {
           "200": {
             "description": "The latest check or null",
@@ -4643,50 +4699,104 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "check": { "anyOf": [{ "type": "null" }, { "$ref": "#/components/schemas/MediaCheck" }] } },
-                  "required": ["check"]
+                  "properties": {
+                    "check": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "#/components/schemas/MediaCheck"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "check"
+                  ]
                 }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       },
       "post": {
         "summary": "Explicitly queue verification for the current pending replacement candidate",
         "description": "Pins the registered source and selected candidate in both storage namespaces after checking the manager's actual file and directory access. This does not perform a media check or change publication.",
-        "parameters": [{
-          "name": "Idempotency-Key",
-          "in": "header",
-          "required": true,
-          "schema": { "type": "string", "minLength": 8, "maxLength": 128 }
-        }],
-        "requestBody": { "$ref": "#/components/requestBodies/MediaCheckQueue" },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/MediaCheckQueue"
+        },
         "responses": {
-          "201": { "$ref": "#/components/responses/MediaCheck" },
-          "200": { "$ref": "#/components/responses/MediaCheck" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "201": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "200": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
     "/api/v1/videos/{id}/replacement/checks/{check}/cancel": {
       "parameters": [
-        { "$ref": "#/components/parameters/ReplacementVideoID" },
-        { "name": "check", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } }
+        {
+          "$ref": "#/components/parameters/ReplacementVideoID"
+        },
+        {
+          "name": "check",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/MediaAttemptToken"
+          }
+        }
       ],
       "post": {
         "summary": "Cancel a media check created by the current manager",
         "description": "Fences future reads and renewals. Does not remove the candidate or any files.",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": {
-            "type": "object", "properties": { "root_id": { "type": "string" } },
-            "required": ["root_id"], "additionalProperties": false
-          } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "root_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
         },
         "responses": {
-          "200": { "$ref": "#/components/responses/MediaCheck" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "200": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
@@ -5188,29 +5298,64 @@
       }
     },
     "/api/v1/videos/{id}/encoding/checks": {
-      "parameters": [{ "$ref": "#/components/parameters/ReplacementVideoID" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReplacementVideoID"
+        }
+      ],
       "post": {
         "summary": "Queue an explicit encoding task with a fixed profile revision",
         "description": "Requires private output storage and video management access to the current source. A pending manual replacement takes priority.",
-        "parameters": [{
-          "name": "Idempotency-Key", "in": "header", "required": true,
-          "schema": { "type": "string", "minLength": 8, "maxLength": 128 }
-        }],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
         "requestBody": {
-          "required": true, "content": { "application/json": { "schema": {
-            "type": "object", "additionalProperties": false,
-            "properties": {
-              "root_id": { "type": "string" },
-              "mapping_revision": { "type": "integer", "minimum": 1 },
-              "profile": { "$ref": "#/components/schemas/MediaEncodingProfile" }
-            },
-            "required": ["root_id", "mapping_revision", "profile"]
-          } } }
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "mapping_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "profile": {
+                    "$ref": "#/components/schemas/MediaEncodingProfile"
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "mapping_revision",
+                  "profile"
+                ]
+              }
+            }
+          }
         },
         "responses": {
-          "201": { "$ref": "#/components/responses/MediaCheck" },
-          "200": { "$ref": "#/components/responses/MediaCheck" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "201": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "200": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
@@ -5218,174 +5363,1030 @@
       "post": {
         "summary": "Claim an eligible verification task using a configured worker key",
         "description": "A two-minute lease uses the manager's authorizations for manual tasks. Workers advertising assessments and the exact configured profile may receive a source-only lease under an enabled processing scope. Manual jobs are preferred. An empty queue or a full node returns 204 with Retry-After.",
-        "security": [{ "ApiKey": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": {
-          "type": "object", "additionalProperties": false,
-          "properties": { "profiles": { "type": "array", "maxItems": 16, "items": { "$ref": "#/components/schemas/MediaEncodingProfile" } }, "assessments": { "type": "boolean", "default": false } }
-        } } } },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "profiles": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "$ref": "#/components/schemas/MediaEncodingProfile"
+                    }
+                  },
+                  "assessments": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Current lease and pinned source. Verification leases also return a candidate.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaCheckLease" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaCheckLease"
+                }
+              }
+            }
           },
           "204": {
             "description": "No eligible task or no free lease slot",
-            "headers": { "Retry-After": { "schema": { "type": "integer", "const": 30 } } }
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "const": 30
+                }
+              }
+            }
           },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
     "/api/v1/media-checks/{id}/renew": {
-      "parameters": [{ "$ref": "#/components/parameters/MediaCheckID" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaCheckID"
+        }
+      ],
       "post": {
         "summary": "Renew an unexpired, current attempt owned by the authenticated worker",
-        "security": [{ "ApiKey": [] }],
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": {
-            "type": "object", "properties": { "attempt_id": { "$ref": "#/components/schemas/MediaAttemptToken" } },
-            "required": ["attempt_id"], "additionalProperties": false
-          } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attempt_id": {
+                    "$ref": "#/components/schemas/MediaAttemptToken"
+                  }
+                },
+                "required": [
+                  "attempt_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
         },
         "responses": {
           "200": {
             "description": "Updated expiry as Unix time in milliseconds",
-            "content": { "application/json": { "schema": {
-              "type": "object", "properties": { "lease_expires_ms": { "type": "integer", "format": "int64" } },
-              "required": ["lease_expires_ms"]
-            } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "lease_expires_ms": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "lease_expires_ms"
+                  ]
+                }
+              }
+            }
           },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
     "/api/v1/media-checks/{id}/report": {
-      "parameters": [{ "$ref": "#/components/parameters/MediaCheckID" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaCheckID"
+        }
+      ],
       "post": {
         "summary": "Record media observations for the current attempt",
         "description": "Revalidates the media versions under the manual manager's NAS identity or the configured automatic processing scope. Stores the report or assessment and finishes the lease. Replaying the same payload for the same attempt returns the original receipt. An assessment records a recommendation without publishing any asset.",
-        "security": [{ "ApiKey": [] }],
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": {
-            "type": "object",
-            "properties": {
-              "attempt_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
-              "report": { "$ref": "#/components/schemas/MediaReport" },
-              "assessment": { "$ref": "#/components/schemas/MediaAssessment" }
-            },
-            "required": ["attempt_id"],
-            "oneOf": [{ "required": ["report"] }, { "required": ["assessment"] }],
-            "additionalProperties": false
-          } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attempt_id": {
+                    "$ref": "#/components/schemas/MediaAttemptToken"
+                  },
+                  "report": {
+                    "$ref": "#/components/schemas/MediaReport"
+                  },
+                  "assessment": {
+                    "$ref": "#/components/schemas/MediaAssessment"
+                  }
+                },
+                "required": [
+                  "attempt_id"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "report"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "assessment"
+                    ]
+                  }
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
         },
         "responses": {
-          "200": { "$ref": "#/components/responses/MediaCheck" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "200": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
     "/api/v1/media-checks/{id}/output": {
       "parameters": [
-        { "$ref": "#/components/parameters/MediaCheckID" },
-        { "$ref": "#/components/parameters/MediaOutputAttempt" }
+        {
+          "$ref": "#/components/parameters/MediaCheckID"
+        },
+        {
+          "$ref": "#/components/parameters/MediaOutputAttempt"
+        }
       ],
       "post": {
         "summary": "Reserve private storage for this attempt's output",
-        "security": [{ "ApiKey": [] }],
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
         "requestBody": {
-          "required": true, "content": { "application/json": { "schema": {
-            "type": "object", "additionalProperties": false,
-            "properties": {
-              "size_bytes": { "type": "integer", "minimum": 1 },
-              "sha256": { "$ref": "#/components/schemas/MediaDigest" }
-            },
-            "required": ["size_bytes", "sha256"]
-          } } }
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "sha256": {
+                    "$ref": "#/components/schemas/MediaDigest"
+                  }
+                },
+                "required": [
+                  "size_bytes",
+                  "sha256"
+                ]
+              }
+            }
+          }
         },
         "responses": {
-          "201": { "$ref": "#/components/responses/MediaOutput" },
-          "200": { "$ref": "#/components/responses/MediaOutput" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "201": {
+            "$ref": "#/components/responses/MediaOutput"
+          },
+          "200": {
+            "$ref": "#/components/responses/MediaOutput"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       },
       "get": {
         "summary": "Read the durable upload offset",
-        "security": [{ "ApiKey": [] }],
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
         "responses": {
-          "200": { "$ref": "#/components/responses/MediaOutput" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "200": {
+            "$ref": "#/components/responses/MediaOutput"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
     "/api/v1/media-checks/{id}/output/content": {
       "parameters": [
-        { "$ref": "#/components/parameters/MediaCheckID" },
-        { "$ref": "#/components/parameters/MediaOutputAttempt" }
+        {
+          "$ref": "#/components/parameters/MediaCheckID"
+        },
+        {
+          "$ref": "#/components/parameters/MediaOutputAttempt"
+        }
       ],
       "put": {
         "summary": "Write up to 8 MiB at the last confirmed offset",
         "description": "The final chunk closes and versions the private output. Read the confirmed offset before retrying a lost response.",
-        "security": [{ "ApiKey": [] }],
-        "parameters": [
-          { "name": "offset", "in": "query", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+        "security": [
+          {
+            "ApiKey": []
+          }
         ],
-        "requestBody": { "required": true, "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "$ref": "#/components/responses/MediaOutput" },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "200": {
+            "$ref": "#/components/responses/MediaOutput"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       },
       "get": {
         "summary": "Read back a closed byte range of a sealed output",
-        "security": [{ "ApiKey": [] }],
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
         "parameters": [
-          { "name": "If-Match", "in": "header", "required": true, "schema": { "type": "string" } },
-          { "name": "Range", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^bytes=[0-9]+-[0-9]+$" } }
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes=[0-9]+-[0-9]+$"
+            }
+          }
         ],
         "responses": {
           "206": {
             "description": "Versioned private output bytes",
-            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
       }
     },
     "/api/v1/media-checks/{id}/inputs/{input}": {
       "parameters": [
-        { "$ref": "#/components/parameters/MediaCheckID" },
-        { "name": "input", "in": "path", "required": true, "schema": { "enum": ["source", "candidate"] } }
+        {
+          "$ref": "#/components/parameters/MediaCheckID"
+        },
+        {
+          "name": "input",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "enum": [
+              "source",
+              "candidate"
+            ]
+          }
+        }
       ],
       "get": {
         "summary": "Read a bounded closed byte range from one pinned task input",
         "description": "Requires the current worker lease, an exact If-Match version from the claim and one explicit bounded range of at most 8 MiB. Query paths, suffix/open-ended and multi-range requests are not accepted. No media bytes are modified.",
-        "security": [{ "ApiKey": [] }],
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
         "parameters": [
-          { "name": "X-NFM-Media-Attempt", "in": "header", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } },
-          { "name": "If-Match", "in": "header", "required": true, "schema": { "type": "string" } },
-          { "name": "Range", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^bytes=[0-9]+-[0-9]+$" } }
+          {
+            "name": "X-NFM-Media-Attempt",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaAttemptToken"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes=[0-9]+-[0-9]+$"
+            }
+          }
         ],
         "responses": {
           "206": {
             "description": "Current exact input byte range",
             "headers": {
-              "ETag": { "schema": { "type": "string" } },
-              "Content-Range": { "schema": { "type": "string" } }
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             },
-            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
-          "default": { "$ref": "#/components/responses/ReplacementError" }
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
         }
+      }
+    },
+    "/api/v1/shares/{id}/revoke": {
+      "post": {
+        "summary": "Revoke a share by kind and stored owner",
+        "responses": {
+          "200": {
+            "description": "Share revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "video",
+                      "folder",
+                      "image",
+                      "office",
+                      "file"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nas/accounts/{name}/state": {
+      "post": {
+        "summary": "Enable or disable a managed DSM account",
+        "responses": {
+          "200": {
+            "description": "Confirmed account state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "account_id": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "account_id",
+                  "enabled"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nas/files/acl": {
+      "get": {
+        "summary": "Read DSM file and subdirectory ACL in a configured root",
+        "responses": {
+          "200": {
+            "description": "ACL, inheritance, revision and object version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Submit an ACL or bounded recursive ACL task",
+        "responses": {
+          "202": {
+            "description": "Task created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Existing task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Use the current ACL revision. Call GET /api/v1/jobs/{id} for progress or POST /api/v1/jobs/{id}/cancel to stop. Up to 1,000 entries per recursive request.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required stable request key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "source_path": {
+                    "type": "string"
+                  },
+                  "source_version": {
+                    "type": "string"
+                  },
+                  "acl": {
+                    "type": "object",
+                    "required": [
+                      "acl_revision"
+                    ],
+                    "properties": {
+                      "acl_revision": {
+                        "type": "string"
+                      },
+                      "owner_type": {
+                        "enum": [
+                          "user",
+                          "group"
+                        ]
+                      },
+                      "owner_name": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "read",
+                          "modify",
+                          "deny",
+                          "remove"
+                        ]
+                      },
+                      "inherited": {
+                        "type": "boolean"
+                      },
+                      "recursive": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "root_id",
+                  "source_path",
+                  "source_version",
+                  "acl"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/galleries/{id}/albums/{album}/derived-image": {
+      "get": {
+        "summary": "Read or queue an authorized gallery image derivative",
+        "responses": {
+          "200": {
+            "description": "JPEG derivative with width, height and orientation headers",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Queued or leased. Use the original while waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "album",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cover",
+                "reading",
+                "compatible"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Image name within this album. Cover uses the stored first image."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/media-worker/gallery-images/claim": {
+      "post": {
+        "summary": "Claim one bounded gallery image task",
+        "responses": {
+          "200": {
+            "description": "Lease summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No eligible task"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-worker/gallery-images/{id}/source": {
+      "get": {
+        "summary": "Receive the pinned source for this image lease",
+        "responses": {
+          "200": {
+            "description": "Source bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-NFM-Media-Attempt",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/media-worker/gallery-images/{id}/result": {
+      "put": {
+        "summary": "Return the generated JPEG for the lease",
+        "responses": {
+          "204": {
+            "description": "Result recorded"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-NFM-Media-Attempt",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Mark an image attempt failed",
+        "responses": {
+          "204": {
+            "description": "Result recorded"
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-NFM-Media-Attempt",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/integrations/slack/events": {
+      "post": {
+        "summary": "Receive signed Slack link_shared events",
+        "responses": {
+          "200": {
+            "description": "Event acknowledged or card returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/integrations/teams/messages": {
+      "post": {
+        "summary": "Handle signed Teams composeExtension/queryLink invokes",
+        "responses": {
+          "200": {
+            "description": "Event acknowledged or card returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
       }
     }
   },
   "components": {
     "parameters": {
-      "MediaCheckID": { "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } },
-      "MediaOutputAttempt": { "name": "X-NFM-Media-Attempt", "in": "header", "required": true, "schema": { "$ref": "#/components/schemas/MediaAttemptToken" } },
-      "MediaCheckRoot": { "name": "root", "in": "query", "required": true, "schema": { "type": "string" } },
+      "MediaCheckID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/MediaAttemptToken"
+        }
+      },
+      "MediaOutputAttempt": {
+        "name": "X-NFM-Media-Attempt",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/MediaAttemptToken"
+        }
+      },
+      "MediaCheckRoot": {
+        "name": "root",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
       "ReplacementVideoID": {
         "name": "id",
         "in": "path",
@@ -5399,11 +6400,23 @@
     "responses": {
       "MediaCheck": {
         "description": "The current owner's verification task",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaCheck" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/MediaCheck"
+            }
+          }
+        }
       },
       "MediaOutput": {
         "description": "Output reservation and confirmed byte offset",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaOutput" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/MediaOutput"
+            }
+          }
+        }
       },
       "ReplacementDetails": {
         "description": "Current source mapping and latest candidate, if present",
@@ -5429,15 +6442,32 @@
     "requestBodies": {
       "MediaCheckQueue": {
         "required": true,
-        "content": { "application/json": { "schema": {
-          "type": "object",
-          "properties": {
-            "root_id": { "type": "string" },
-            "replacement_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
-            "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 }
-          },
-          "required": ["root_id", "replacement_id", "mapping_revision"], "additionalProperties": false
-        } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "root_id": {
+                  "type": "string"
+                },
+                "replacement_id": {
+                  "$ref": "#/components/schemas/MediaAttemptToken"
+                },
+                "mapping_revision": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "root_id",
+                "replacement_id",
+                "mapping_revision"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -5556,7 +6586,8 @@
             "enum": [
               "copy",
               "move",
-              "delete"
+              "delete",
+              "acl"
             ]
           },
           "state": {
@@ -5934,7 +6965,8 @@
               "video",
               "folder",
               "image",
-              "office"
+              "office",
+              "file"
             ]
           },
           "choices": {
@@ -6208,189 +7240,578 @@
           "revision"
         ]
       },
-      "MediaAttemptToken": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
-      "MediaDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "MediaAttemptToken": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$"
+      },
+      "MediaDigest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
       "MediaEncodingProfile": {
         "type": "object",
         "properties": {
-          "name": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,34}[a-z0-9])?$" },
-          "revision": { "$ref": "#/components/schemas/MediaDigest" }
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,34}[a-z0-9])?$"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/MediaDigest"
+          }
         },
-        "required": ["name", "revision"],
+        "required": [
+          "name",
+          "revision"
+        ],
         "additionalProperties": false
       },
       "MediaCheck": {
         "type": "object",
         "properties": {
-          "id": { "$ref": "#/components/schemas/MediaAttemptToken" },
-          "video_id": { "anyOf": [{ "$ref": "#/components/schemas/MediaAttemptToken" }, { "const": "" }], "description": "May be empty for an assessed recording without a video mapping." },
-          "replacement_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
-          "kind": { "enum": ["verification", "encoding", "assessment"] },
-          "profile": { "$ref": "#/components/schemas/MediaEncodingProfile" },
+          "id": {
+            "$ref": "#/components/schemas/MediaAttemptToken"
+          },
+          "video_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaAttemptToken"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "description": "May be empty for an assessed recording without a video mapping."
+          },
+          "replacement_id": {
+            "$ref": "#/components/schemas/MediaAttemptToken"
+          },
+          "kind": {
+            "enum": [
+              "verification",
+              "encoding",
+              "assessment"
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/MediaEncodingProfile"
+          },
           "assessment": {
             "type": "object",
             "properties": {
-              "rule_revision": { "$ref": "#/components/schemas/MediaDigest" },
-              "skip_bitrate_bps": { "type": "integer", "minimum": 1 }
+              "rule_revision": {
+                "$ref": "#/components/schemas/MediaDigest"
+              },
+              "skip_bitrate_bps": {
+                "type": "integer",
+                "minimum": 1
+              }
             },
-            "required": ["rule_revision", "skip_bitrate_bps"]
+            "required": [
+              "rule_revision",
+              "skip_bitrate_bps"
+            ]
           },
-          "mapping_revision": { "type": "integer", "minimum": 1 },
-          "state": { "enum": ["queued", "leased", "cancelled", "invalidated", "attempts_exhausted", "reported"] },
-          "attempts": { "type": "integer", "minimum": 0, "maximum": 3 },
-          "updated_ms": { "type": "integer", "format": "int64" },
-          "report": { "$ref": "#/components/schemas/MediaReportSummary" }
+          "mapping_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "leased",
+              "cancelled",
+              "invalidated",
+              "attempts_exhausted",
+              "reported"
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "report": {
+            "$ref": "#/components/schemas/MediaReportSummary"
+          }
         },
-        "required": ["id", "video_id", "kind", "mapping_revision", "state", "attempts", "updated_ms"]
+        "required": [
+          "id",
+          "video_id",
+          "kind",
+          "mapping_revision",
+          "state",
+          "attempts",
+          "updated_ms"
+        ]
       },
       "MediaCheckInput": {
         "type": "object",
         "properties": {
-          "size_bytes": { "type": "integer", "format": "int64", "minimum": 1 },
-          "version": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "media_type": { "type": "string" }
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "media_type": {
+            "type": "string"
+          }
         },
-        "required": ["size_bytes", "version", "media_type"]
+        "required": [
+          "size_bytes",
+          "version",
+          "media_type"
+        ]
       },
       "MediaCheckLease": {
         "type": "object",
         "properties": {
-          "check": { "$ref": "#/components/schemas/MediaCheck" },
-          "attempt_id": { "$ref": "#/components/schemas/MediaAttemptToken" },
-          "lease_expires_ms": { "type": "integer", "format": "int64" },
-          "max_range_bytes": { "const": 8388608 },
-          "source": { "$ref": "#/components/schemas/MediaCheckInput" },
-          "candidate": { "$ref": "#/components/schemas/MediaCheckInput" }
+          "check": {
+            "$ref": "#/components/schemas/MediaCheck"
+          },
+          "attempt_id": {
+            "$ref": "#/components/schemas/MediaAttemptToken"
+          },
+          "lease_expires_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_range_bytes": {
+            "const": 8388608
+          },
+          "source": {
+            "$ref": "#/components/schemas/MediaCheckInput"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/MediaCheckInput"
+          }
         },
-        "required": ["check", "attempt_id", "lease_expires_ms", "max_range_bytes", "source"]
+        "required": [
+          "check",
+          "attempt_id",
+          "lease_expires_ms",
+          "max_range_bytes",
+          "source"
+        ]
       },
       "MediaOutput": {
         "type": "object",
         "properties": {
-          "size_bytes": { "type": "integer", "minimum": 1 },
-          "offset": { "type": "integer", "minimum": 0 },
-          "sha256": { "$ref": "#/components/schemas/MediaDigest" },
-          "version": { "$ref": "#/components/schemas/MediaDigest" },
-          "state": { "enum": ["receiving", "ready"] }
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "$ref": "#/components/schemas/MediaDigest"
+          },
+          "version": {
+            "$ref": "#/components/schemas/MediaDigest"
+          },
+          "state": {
+            "enum": [
+              "receiving",
+              "ready"
+            ]
+          }
         },
-        "required": ["size_bytes", "offset", "sha256", "state"]
+        "required": [
+          "size_bytes",
+          "offset",
+          "sha256",
+          "state"
+        ]
       },
       "MediaReportInput": {
         "type": "object",
         "properties": {
-          "version": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "size_bytes": { "type": "integer", "format": "int64", "minimum": 1 },
-          "transfer_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "disk_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "video_tracks": { "type": "integer", "minimum": 0, "maximum": 32 },
-          "audio_tracks": { "type": "integer", "minimum": 0, "maximum": 32 },
-          "subtitle_tracks": { "type": "integer", "minimum": 0, "maximum": 32 },
-          "duration_ms": { "type": "integer", "format": "int64", "minimum": 0, "description": "Zero when not available." },
-          "decoded_ms": { "type": "integer", "format": "int64", "minimum": 0 },
-          "decoded_video_frames": { "type": "integer", "format": "int64", "minimum": 0 }
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "transfer_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "disk_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "video_tracks": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "audio_tracks": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "subtitle_tracks": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Zero when not available."
+          },
+          "decoded_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "decoded_video_frames": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
         },
-        "required": ["version", "size_bytes", "transfer_sha256", "disk_sha256", "video_tracks", "audio_tracks", "subtitle_tracks", "duration_ms", "decoded_ms", "decoded_video_frames"],
+        "required": [
+          "version",
+          "size_bytes",
+          "transfer_sha256",
+          "disk_sha256",
+          "video_tracks",
+          "audio_tracks",
+          "subtitle_tracks",
+          "duration_ms",
+          "decoded_ms",
+          "decoded_video_frames"
+        ],
         "additionalProperties": false
       },
       "MediaReportFailure": {
-        "enum": ["probe_failed", "probe_container_unsupported", "probe_invalid", "video_track_missing", "audio_codec_unsupported", "decode_failed", "decode_incomplete", "trial_profile_unsupported"]
+        "enum": [
+          "probe_failed",
+          "probe_container_unsupported",
+          "probe_invalid",
+          "video_track_missing",
+          "audio_codec_unsupported",
+          "decode_failed",
+          "decode_incomplete",
+          "trial_profile_unsupported"
+        ]
       },
       "MediaReport": {
         "type": "object",
         "properties": {
-          "schema_version": { "const": 1 },
-          "tool_version": { "type": "string", "pattern": "^[A-Za-z0-9.+_~:-]{1,80}$" },
-          "source": { "$ref": "#/components/schemas/MediaReportInput" },
-          "candidate": { "$ref": "#/components/schemas/MediaReportInput" },
-          "failed_input": { "enum": ["source", "candidate"] },
-          "failure_code": { "$ref": "#/components/schemas/MediaReportFailure" },
-          "layout_differs": { "type": "boolean" },
-          "frames_differ": { "type": "boolean" }
+          "schema_version": {
+            "const": 1
+          },
+          "tool_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.+_~:-]{1,80}$"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MediaReportInput"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/MediaReportInput"
+          },
+          "failed_input": {
+            "enum": [
+              "source",
+              "candidate"
+            ]
+          },
+          "failure_code": {
+            "$ref": "#/components/schemas/MediaReportFailure"
+          },
+          "layout_differs": {
+            "type": "boolean"
+          },
+          "frames_differ": {
+            "type": "boolean"
+          }
         },
-        "required": ["schema_version", "tool_version", "source"],
-        "dependentRequired": { "failed_input": ["failure_code"], "failure_code": ["failed_input"] },
+        "required": [
+          "schema_version",
+          "tool_version",
+          "source"
+        ],
+        "dependentRequired": {
+          "failed_input": [
+            "failure_code"
+          ],
+          "failure_code": [
+            "failed_input"
+          ]
+        },
         "additionalProperties": false
       },
       "MediaAssessment": {
         "type": "object",
         "properties": {
-          "rule_revision": { "$ref": "#/components/schemas/MediaDigest" },
-          "source": { "$ref": "#/components/schemas/MediaReportInput" },
-          "outcome": { "enum": ["skip", "encode_recommended", "needs_review"] },
-          "reason": { "enum": ["matches_profile", "picture_constraints", "codec_differs", "bitrate_above_target", "probe_failed", "probe_container_unsupported", "probe_invalid", "video_track_missing", "audio_codec_unsupported", "profile_incompatible", "metrics_unavailable"] },
-          "codec": { "enum": ["h264", "hevc", "other"] },
-          "width": { "type": "integer", "minimum": 1, "maximum": 32768 },
-          "height": { "type": "integer", "minimum": 1, "maximum": 32768 },
-          "fps_milli": { "type": "integer", "minimum": 1, "maximum": 1000000 },
-          "bitrate_bps": { "type": "integer", "minimum": 1 }
+          "rule_revision": {
+            "$ref": "#/components/schemas/MediaDigest"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MediaReportInput"
+          },
+          "outcome": {
+            "enum": [
+              "skip",
+              "encode_recommended",
+              "needs_review"
+            ]
+          },
+          "reason": {
+            "enum": [
+              "matches_profile",
+              "picture_constraints",
+              "codec_differs",
+              "bitrate_above_target",
+              "probe_failed",
+              "probe_container_unsupported",
+              "probe_invalid",
+              "video_track_missing",
+              "audio_codec_unsupported",
+              "profile_incompatible",
+              "metrics_unavailable"
+            ]
+          },
+          "codec": {
+            "enum": [
+              "h264",
+              "hevc",
+              "other"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "fps_milli": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "bitrate_bps": {
+            "type": "integer",
+            "minimum": 1
+          }
         },
-        "required": ["rule_revision", "source", "outcome", "reason"],
+        "required": [
+          "rule_revision",
+          "source",
+          "outcome",
+          "reason"
+        ],
         "additionalProperties": false
       },
       "MediaReportSummary": {
         "type": "object",
         "properties": {
-          "outcome": { "enum": ["decoded", "needs_review", "input_failed", "skip", "encode_recommended"] },
+          "outcome": {
+            "enum": [
+              "decoded",
+              "needs_review",
+              "input_failed",
+              "skip",
+              "encode_recommended"
+            ]
+          },
           "observations": {
             "type": "array",
-            "items": { "enum": ["duration_unavailable", "duration_differs", "decoded_duration_short", "video_track_count_differs", "audio_track_count_differs", "subtitle_track_count_differs", "candidate_not_smaller", "media_layout_differs", "frame_count_differs", "matches_profile", "picture_constraints", "codec_differs", "bitrate_above_target", "probe_failed", "probe_container_unsupported", "probe_invalid", "video_track_missing", "audio_codec_unsupported", "profile_incompatible", "metrics_unavailable"] }
+            "items": {
+              "enum": [
+                "duration_unavailable",
+                "duration_differs",
+                "decoded_duration_short",
+                "video_track_count_differs",
+                "audio_track_count_differs",
+                "subtitle_track_count_differs",
+                "candidate_not_smaller",
+                "media_layout_differs",
+                "frame_count_differs",
+                "matches_profile",
+                "picture_constraints",
+                "codec_differs",
+                "bitrate_above_target",
+                "probe_failed",
+                "probe_container_unsupported",
+                "probe_invalid",
+                "video_track_missing",
+                "audio_codec_unsupported",
+                "profile_incompatible",
+                "metrics_unavailable"
+              ]
+            }
           },
-          "failed_input": { "enum": ["source", "candidate"] },
-          "failure_code": { "$ref": "#/components/schemas/MediaReportFailure" },
-          "received_ms": { "type": "integer", "format": "int64" }
+          "failed_input": {
+            "enum": [
+              "source",
+              "candidate"
+            ]
+          },
+          "failure_code": {
+            "$ref": "#/components/schemas/MediaReportFailure"
+          },
+          "received_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
         },
-        "required": ["outcome", "observations", "received_ms"]
+        "required": [
+          "outcome",
+          "observations",
+          "received_ms"
+        ]
       },
       "ReplacementProposal": {
         "type": "object",
         "properties": {
-          "root_id": { "type": "string" },
-          "candidate_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "version": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-          "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 },
-          "confirmed": { "const": true }
+          "root_id": {
+            "type": "string"
+          },
+          "candidate_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "mapping_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "confirmed": {
+            "const": true
+          }
         },
-        "required": ["root_id", "candidate_id", "version", "mapping_revision", "confirmed"],
+        "required": [
+          "root_id",
+          "candidate_id",
+          "version",
+          "mapping_revision",
+          "confirmed"
+        ],
         "additionalProperties": false
       },
       "VideoReplacementDecision": {
         "type": "object",
         "properties": {
-          "root_id": { "type": "string" },
-          "replacement_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
-          "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 }
+          "root_id": {
+            "type": "string"
+          },
+          "replacement_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "mapping_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
         },
-        "required": ["root_id", "replacement_id", "mapping_revision"],
+        "required": [
+          "root_id",
+          "replacement_id",
+          "mapping_revision"
+        ],
         "additionalProperties": false
       },
       "VideoReplacementDetail": {
         "type": "object",
         "properties": {
-          "mapping_revision": { "type": "integer", "format": "int64", "minimum": 1 },
-          "source_path": { "type": "string" },
-          "source_ready": { "type": "boolean", "description": "The original is readable and matches the registered file version." },
+          "mapping_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "source_ready": {
+            "type": "boolean",
+            "description": "The original is readable and matches the registered file version."
+          },
           "replacement": {
             "anyOf": [
-              { "type": "null" },
-              { "$ref": "#/components/schemas/VideoReplacement" }
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VideoReplacement"
+              }
             ]
           }
         },
-        "required": ["mapping_revision", "source_path", "replacement"]
+        "required": [
+          "mapping_revision",
+          "source_path",
+          "replacement"
+        ]
       },
       "VideoReplacement": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
-          "state": { "enum": ["pending_media_check", "kept_current"] },
-          "stale_mapping": { "type": "boolean" },
-          "output_path": { "type": "string" },
-          "output_size_bytes": { "type": "integer", "format": "int64", "minimum": 1 },
-          "created_ms": { "type": "integer", "format": "int64" },
-          "decided_ms": { "type": "integer", "format": "int64" },
-          "can_reopen": { "description": "The latest keep decision can be explicitly reviewed for reopen. The server rechecks identity, permissions and reservations on the write.", "const": true }
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "state": {
+            "enum": [
+              "pending_media_check",
+              "kept_current"
+            ]
+          },
+          "stale_mapping": {
+            "type": "boolean"
+          },
+          "output_path": {
+            "type": "string"
+          },
+          "output_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "decided_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "can_reopen": {
+            "description": "The latest keep decision can be explicitly reviewed for reopen. The server rechecks identity, permissions and reservations on the write.",
+            "const": true
+          }
         },
-        "required": ["id", "state", "stale_mapping", "created_ms"]
+        "required": [
+          "id",
+          "state",
+          "stale_mapping",
+          "created_ms"
+        ]
       },
       "VideoMapping": {
         "type": "object",
@@ -6444,7 +7865,10 @@
           },
           "media_verification": {
             "type": "string",
-            "enum": ["unverified", "header_only"]
+            "enum": [
+              "unverified",
+              "header_only"
+            ]
           },
           "published": {
             "type": "boolean"
@@ -6472,6 +7896,59 @@
           "published",
           "can_verify"
         ]
+      },
+      "FileShareResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "url",
+          "expires_ms",
+          "reused"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "folder",
+              "image",
+              "office",
+              "file"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "expires_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "access_mode": {
+            "enum": [
+              "anonymous",
+              "registered",
+              "account"
+            ]
+          },
+          "passcode_required": {
+            "type": "boolean"
+          },
+          "allow_download": {
+            "type": "boolean"
+          },
+          "video_id": {
+            "type": "string"
+          },
+          "mapping_revision": {
+            "type": "integer"
+          }
+        }
       }
     }
   }

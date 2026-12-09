@@ -27,7 +27,9 @@ import (
 	"github.com/a01lu01/nas-file-manager-server/internal/webui"
 )
 
-const Version = "0.1.0-dev"
+const Version = "0.2.0"
+
+var BuildNumber = "1"
 
 var BuildRevision = "development"
 
@@ -78,6 +80,7 @@ type Server struct {
 	galleryQueue     galleryQueue
 	coverCache       galleryCoverCache
 	watchPruned      atomic.Int64
+	shareUnfurls     *shareUnfurls
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -134,6 +137,11 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, errors.New("settings_unavailable")
 	}
 	s.config, s.settingsRevision = c, config.KeyHash(raw)
+	s.shareUnfurls, err = newShareUnfurls(c.ShareUnfurl)
+	if err != nil {
+		s.Close()
+		return nil, errors.New("share_unfurl_credentials_unavailable")
+	}
 	if c.VideoSharing != nil {
 		s.videoShareKey, err = db.VideoShareKey(context.Background())
 		if err != nil {
@@ -202,10 +210,16 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/galleries/{id}/albums/{album}/cover", s.galleryCover)
 	s.mux.HandleFunc("POST /api/v1/galleries/{id}/scan", s.requestGalleryScan)
 	s.mux.HandleFunc("POST /api/v1/galleries/{id}/albums/{album}/reading", s.saveGalleryReading)
+	s.mux.HandleFunc("GET /api/v1/galleries/{id}/albums/{album}/derived-image", s.galleryDerivedImage)
+	s.mux.HandleFunc("POST /api/v1/media-worker/gallery-images/claim", s.claimGalleryImage)
+	s.mux.HandleFunc("GET /api/v1/media-worker/gallery-images/{id}/source", s.readGalleryImageSource)
+	s.mux.HandleFunc("PUT /api/v1/media-worker/gallery-images/{id}/result", s.writeGalleryImageResult)
+	s.mux.HandleFunc("POST /api/v1/media-worker/gallery-images/{id}/result", s.writeGalleryImageResult)
 	s.mux.HandleFunc("GET /api/v1/files", s.listFiles)
 	s.mux.HandleFunc("GET /api/v1/files/stat", s.statFile)
 	s.mux.HandleFunc("GET /api/v1/files/content", s.readFile)
 	s.mux.HandleFunc("GET /api/v1/shares", s.listManagedShares)
+	s.mux.HandleFunc("POST /api/v1/shares/{id}/revoke", s.revokeManagedShare)
 	s.mux.HandleFunc("GET /api/v1/files/share", s.fileShareOptions)
 	s.mux.HandleFunc("POST /api/v1/files/share", s.shareFile)
 	s.mux.HandleFunc("POST /api/v1/folder-shares/revoke", s.revokeFolderShare)
@@ -219,6 +233,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/nas/accounts/{name}", s.getNASAccount)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/group", s.setNASAccountGroup)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/profile", s.setNASAccountProfile)
+	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/state", s.setNASAccountState)
+	s.mux.HandleFunc("GET /api/v1/nas/files/acl", s.getNASFileACL)
+	s.mux.HandleFunc("POST /api/v1/nas/files/acl", s.submitNASFileACL)
 	s.mux.HandleFunc("GET /api/v1/nas/shares/{share}/permissions", s.nasSharePermissions)
 	s.mux.HandleFunc("POST /api/v1/nas/shares/{share}/permissions", s.nasSharePermissions)
 	s.mux.HandleFunc("POST /api/v1/admin/settings", s.saveSettings)
@@ -228,6 +245,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/file-copies", s.submitCopy)
 	s.mux.HandleFunc("POST /api/v1/file-moves", s.submitMove)
 	s.mux.HandleFunc("GET /api/v1/jobs", s.listJobs)
+	s.mux.HandleFunc("GET /api/v1/task-activity", s.listTaskActivity)
 	s.mux.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
 	s.mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.cancelJob)
 	s.mux.HandleFunc("POST /api/v1/uploads", s.registerUpload)
@@ -248,6 +266,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/share", s.createVideoShare)
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/share/revoke", s.revokeVideoShare)
 	s.mux.HandleFunc("GET /s/{token}", s.serveVideoShare)
+	s.mux.HandleFunc("GET /share-brand.png", s.serveShareBrand)
+	s.mux.HandleFunc("POST /integrations/slack/events", s.slackUnfurl)
+	s.mux.HandleFunc("POST /integrations/teams/messages", s.teamsUnfurl)
 	s.mux.HandleFunc("POST /s/{token}/access", s.openShareEntrance)
 	s.mux.HandleFunc("POST /api/v1/shares/{id}/access", s.changeShareAccess)
 	s.mux.HandleFunc("GET /play/{token}", s.serveVideoPlayback)
@@ -289,7 +310,12 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads/{id}/cancel", s.cancelProtocolUpload)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, r, "not_found") })
 	revision := strings.TrimPrefix(BuildRevision, "snapshot-")
-	s.mux.Handle("/", webui.Handler(Version+"+"+revision[:min(len(revision), 12)]))
+	shortRev := revision[:min(len(revision), 12)]
+	displayVersion := Version + "+" + shortRev
+	if BuildNumber != "" {
+		displayVersion = Version + "+build." + BuildNumber + "." + shortRev
+	}
+	s.mux.Handle("/", webui.Handler(displayVersion))
 	s.handler = s.mux
 	if c.PublicURL != "" {
 		public, _ := url.Parse(c.PublicURL)
@@ -304,6 +330,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 		}
 	}
 	s.startJobs()
+	if s.shareUnfurls != nil && s.shareUnfurls.slack != nil {
+		s.jobWorkers.Go(s.runSlackUnfurls)
+	}
 	s.startAutomaticVideoReplacements()
 	return s, nil
 }
@@ -458,6 +487,11 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 		if err == nil {
 			session, ok := s.nas.Lookup(cookie.Value)
 			if ok && session.ClientID == "" {
+				if !s.settingsUser(session.Name) {
+					s.nas.Logout(cookie.Value)
+					fail(w, r, "permission_denied")
+					return requestAuth{}, false
+				}
 				if !s.sameOrigin(r) || r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-NFM-Request") != "1" {
 					fail(w, r, "permission_denied")
 					return requestAuth{}, false
@@ -558,7 +592,7 @@ func requestPath(w http.ResponseWriter, r *http.Request, allowRoot bool) (string
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	send(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "api_version": 1, "revision": BuildRevision})
+	send(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "build": BuildNumber, "api_version": 1, "revision": BuildRevision})
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {

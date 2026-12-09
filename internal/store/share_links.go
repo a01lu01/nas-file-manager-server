@@ -70,6 +70,7 @@ func (s *Store) ResolveShareCode(ctx context.Context, code string) (purpose, id 
 
 type ShareCreation struct {
 	Key, Fingerprint, Policy string
+	ReuseExisting            bool
 }
 
 var ErrShareRequestConflict = errors.New("share_request_conflict")
@@ -101,8 +102,10 @@ func recordShareCreation(ctx context.Context, tx *sql.Tx, owner, kind, id string
 	if input.Key == "" {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO metadata(key,value) VALUES(?,?)", "share_access/"+id, input.Policy); err != nil {
-		return err
+	if input.Policy != "" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO metadata(key,value) VALUES(?,?)", "share_access/"+id, input.Policy); err != nil {
+			return err
+		}
 	}
 	_, err := tx.ExecContext(ctx, "INSERT INTO share_creation_requests(owner,request_key,fingerprint,kind,share_id,expires_ms) VALUES(?,?,?,?,?,?)",
 		owner, input.Key, input.Fingerprint, kind, id, expires)

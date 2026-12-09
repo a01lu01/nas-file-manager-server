@@ -37,8 +37,10 @@ func (s *Server) videoSharingEnabled(root string) bool {
 }
 
 func (s *Server) videoSharingActive(auth requestAuth, root string) bool {
-	return s.videoSharingEnabled(root) && s.active(auth, root, config.VideoShare) &&
-		s.active(auth, root, "list") && s.active(auth, root, "read")
+	if auth.principal.Kind == "worker" || !s.videoSharingEnabled(root) || !s.active(auth, root, "read") {
+		return false
+	}
+	return !auth.usesApplicationKey() || s.active(auth, root, config.VideoShare) && s.active(auth, root, "list")
 }
 
 func (s *Server) videoPublishingAccess(w http.ResponseWriter, r *http.Request, root string) (requestAuth, store.MonitorState, bool) {

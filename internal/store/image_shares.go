@@ -53,7 +53,7 @@ func activeImageShare(ctx context.Context, db publicationQuery, owner string, ta
 }
 
 func directShareKind(kind string) string {
-	if kind == "office" {
+	if kind == "office" || kind == "file" {
 		return kind
 	}
 	return "image"
@@ -83,11 +83,14 @@ func (s *Store) CreateImageShare(ctx context.Context, owner string, target Share
 		share, err := scanImageShare(tx.QueryRowContext(ctx, "SELECT "+imageShareColumns+" FROM image_shares WHERE id=? AND revoked_ms=0 AND expires_ms>?", existingID, now))
 		return share, false, err
 	}
-	if creation.Key == "" {
-
+	if creation.Key == "" || creation.ReuseExisting {
 		previous, err := activeImageShare(ctx, tx, owner, target, now)
 		if err == nil {
-			return previous, false, nil
+			creation.Policy = ""
+			if err := recordShareCreation(ctx, tx, owner, kind, previous.ID, previous.ExpiresMS, creation); err != nil {
+				return ImageShare{}, false, err
+			}
+			return previous, false, tx.Commit()
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return ImageShare{}, false, err

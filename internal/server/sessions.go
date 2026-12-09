@@ -64,6 +64,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
+	if !s.settingsUser(session.Name) {
+		s.nas.Logout(token)
+		fail(w, r, "permission_denied")
+		return
+	}
 	http.SetCookie(w, s.cookie(token, session.Expires))
 	s.wakeJobs()
 	s.wakeAutomaticVideoReplacements()

@@ -276,3 +276,32 @@ API 中心增加 DSM 账号管理接口分组及示例。首批读取本地账�
   }
 }
 ```
+
+### 2026-12-08 下一轮账号权限与 OA 联动
+
+先用应用密钥请求 `GET /api/v1/nas/accounts/capabilities`，检查 `operations` 和 `acl_roots`。管理员可为同一应用分别委托 `read`、`state` 和 `permissions`。目录 ACL 还需要根映射的实际目录权限。
+
+| 用途 | 请求及结果 |
+| --- | --- |
+| 启用或停用账号 | 从 `GET /api/v1/nas/accounts/{name}` 取得账号 ID，向同一路径追加 `/state` 并 POST `{"account_id":"<ID>","enabled":false}`。成功返回已回读的账号状态。 |
+| 查询文件或子目录 ACL | `GET /api/v1/nas/files/acl?root=<根ID>&path=<相对路径>` 返回当前规则、继承、文件版本、ACL 修订及可编辑状态。 |
+| 提交修改 | 向 `POST /api/v1/nas/files/acl` 发送下方请求。提供 `Idempotency-Key`，从任务 ID 跟踪实际确认条数及已停止或部分失败的结果。 |
+
+```json
+{
+  "root_id": "managed-root",
+  "source_path": "OA 验收目录",
+  "source_version": "<查询返回的 version>",
+  "acl": {
+    "acl_revision": "<查询返回的 revision>",
+    "owner_type": "group",
+    "owner_name": "oa-test",
+    "mode": "read",
+    "recursive": true
+  }
+}
+```
+
+接受任务后使用 `GET /api/v1/jobs/{id}` 读取状态。需要停止时调用 `POST /api/v1/jobs/{id}/cancel`，已确认的修改在任务中保留记录。收到 `precondition_failed` 时先重读版本和 ACL。收到 `operation_result_uncertain` 时先核对 NAS 实际结果，再决定是否重新提交。
+
+DSM 管理后端需要另行配置，`administration.account_management.acl_roots` 将已授权根 ID 对应到同一物理共享路径。当前测试入口已部署代码。真实 OA、DSM 写入及发信联调需使用专用账号、授权目录和实际邮件配置。[部署记录](implementation-record.md#2026-12-08-统一分享图库与账号管理部署)

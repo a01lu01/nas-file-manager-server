@@ -83,10 +83,11 @@ func (s *Store) CreateVideoShare(ctx context.Context, expected Video, owner stri
 }
 
 func createVideoShare(ctx context.Context, tx *sql.Tx, v Video, owner string, now, expires int64, creation ShareCreation) (VideoShare, bool, error) {
-	if creation.Key == "" {
+	if creation.Key == "" || creation.ReuseExisting {
 		share, err := scanVideoShare(tx.QueryRowContext(ctx, activeShare, owner, v.Asset.RootID, v.ID, now))
 		if err == nil {
-			return share, false, nil
+			creation.Policy = ""
+			return share, false, recordShareCreation(ctx, tx, owner, "video", share.ID, share.ExpiresMS, creation)
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return VideoShare{}, false, err

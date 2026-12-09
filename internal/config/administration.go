@@ -46,8 +46,25 @@ func (c Config) validateAdministration(nasRoots map[string]bool) error {
 		if c.NAS == nil {
 			return errors.New("config_account_management_requires_nas")
 		}
-		if err := c.Administration.Accounts.Validate(); err != nil {
+		accounts := c.Administration.Accounts
+		if err := accounts.Validate(); err != nil {
 			return err
+		}
+		for id, mount := range accounts.ACLRoots {
+			index := slices.IndexFunc(c.Roots, func(root Root) bool { return id == root.ID })
+			if index < 0 || !nasRoots[id] {
+				return errors.New("config_invalid_acl_root")
+			}
+			root := c.Roots[index]
+			parts := strings.Split(strings.TrimPrefix(mount, "/"), "/")
+			if root.ReadOnly || root.SMB == nil || len(parts) < 2 || !strings.HasPrefix(parts[0], "volume") ||
+				strings.Trim(parts[0][len("volume"):], "0123456789") != "" || parts[0] == "volume" ||
+				!strings.HasPrefix(mount, "/") || mount != path.Clean(mount) || strings.Contains(mount, "_SYNOFM_") ||
+				strings.ContainsAny(mount, "\\\x00\r\n") || parts[1] != root.SMB.Share ||
+				!slices.Contains(accounts.Shares, parts[1]) ||
+				path.Clean("/"+strings.Join(parts[2:], "/")) != path.Clean("/"+root.SMB.Prefix) {
+				return errors.New("config_invalid_acl_root")
+			}
 		}
 	}
 	seen := map[string]bool{}

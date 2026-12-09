@@ -93,6 +93,7 @@ func (s *Server) sharePlaybackAllowed(r *http.Request, id string) bool {
 }
 
 type entrance struct {
+	Card                                                     shareCard
 	Language, Title, Message, Name, Password, Submit, Target string
 	CodeLabel                                                string
 	Account, Named, WithCode                                 bool
@@ -100,7 +101,7 @@ type entrance struct {
 
 var shareEntrance = template.Must(template.New("share-entrance").Parse(`<!doctype html>
 <html lang="{{.Language}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}}</title><style>` + publicShareStyles + `
+<title>{{if .Card.Title}}{{.Card.Title}}{{else}}{{.Title}}{{end}}</title>` + shareCardHead + `<style>` + publicShareStyles + `
 .share-login{display:grid;gap:12px;max-width:400px}.share-login label{display:grid;gap:5px}
 .share-login input{width:100%;padding:8px;border:1px solid #ddd;border-radius:6px}
 </style></head><body><main class="share-page"><h1>{{.Title}}</h1><p>{{.Message}}</p>
@@ -113,6 +114,8 @@ var shareEntrance = template.Must(template.New("share-entrance").Parse(`<!doctyp
 func (s *Server) renderShareEntrance(w http.ResponseWriter, r *http.Request, access shareAccess, retry bool) {
 	lang := playbackText(r.Header.Get("Accept-Language")).Language
 	view := entrance{Language: lang, Account: access.Mode == "account", Named: access.Mode != "anonymous", WithCode: access.CodeProof != "", Target: s.shareRoute("/s/" + r.PathValue("token") + "/access")}
+	purpose, id := s.resolveShareToken(r.Context(), r.PathValue("token"))
+	view.Card = s.shareCard(r.Context(), lang, purpose, id, "")
 	switch lang {
 	case "zh-CN":
 		view.Title, view.Message, view.Name, view.Password, view.Submit = "访问分享", "请填写姓名后继续。", "姓名", "密码", "继续"
@@ -302,9 +305,13 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		owner, root = link.Owner, link.RootID
-	} else if input.Kind == "image" || input.Kind == "office" {
+	} else if input.Kind == "image" || input.Kind == "office" || input.Kind == "file" {
 		link, err := s.store.GetImageShare(r.Context(), id, now)
 		if err != nil {
+			fail(w, r, "not_found")
+			return
+		}
+		if link.Kind != input.Kind {
 			fail(w, r, "not_found")
 			return
 		}
@@ -313,7 +320,7 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	if owner != auth.principal.ID || !s.videoSharingActive(auth, root) {
+	if !s.canManageShare(auth, owner, root) {
 		fail(w, r, "permission_denied")
 		return
 	}

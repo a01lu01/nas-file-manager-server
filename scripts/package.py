@@ -16,7 +16,8 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0-dev"
+VERSION = "0.2.0"
+BUILD_NUMBER = "1"
 
 
 def command(arguments, cwd=ROOT, env=None):
@@ -165,7 +166,11 @@ def main():
             reused = record.get("inputs") == cache_key and record.get("sha256") == digest(binary_path.read_bytes())
         if not reused:
             built = source / "nfm-server"
-            flags = "-s -w -X github.com/a01lu01/nas-file-manager-server/internal/server.BuildRevision=" + revision
+            flags = (
+                "-s -w"
+                " -X github.com/a01lu01/nas-file-manager-server/internal/server.BuildRevision=" + revision +
+                " -X github.com/a01lu01/nas-file-manager-server/internal/server.BuildNumber=" + BUILD_NUMBER
+            )
             subprocess.run([args.go, "build", "-trimpath", "-buildvcs=false", "-ldflags=" + flags,
                             "-o", str(built), "./cmd/nfm-server"], cwd=source, env=env, check=True)
             binary = built.read_bytes()

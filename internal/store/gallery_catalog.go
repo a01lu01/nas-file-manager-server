@@ -175,25 +175,48 @@ func (s *Store) ListGalleryAlbums(ctx context.Context, owner string, scopes []st
 	return albums, cursor, more, rows.Err()
 }
 
-func (s *Store) SetGalleryReading(ctx context.Context, owner, scope, id string, favorite *bool, page *int, image string, now int64) error {
-	var readMS *int64
-	if page != nil {
-		readMS = &now
-	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO gallery_reading(owner,scope,id,favorite,image,page,read_ms)
-        SELECT owner,scope,id,COALESCE(?,0),?,COALESCE(?,0),COALESCE(?,0) FROM gallery_albums WHERE owner=? AND scope=? AND id=?
-        ON CONFLICT(owner,scope,id) DO UPDATE SET favorite=COALESCE(?,gallery_reading.favorite),
-        image=CASE WHEN ? IS NULL THEN gallery_reading.image ELSE excluded.image END,
-        page=COALESCE(?,gallery_reading.page),read_ms=COALESCE(?,gallery_reading.read_ms)`, favorite, image, page, readMS,
-		owner, scope, id, favorite, page, page, readMS)
+type GalleryReading struct {
+	Favorite bool   `json:"favorite"`
+	Image    string `json:"image"`
+	Page     int    `json:"page"`
+	ReadMS   int64  `json:"read_ms"`
+}
+
+func (s *Store) SetGalleryReading(ctx context.Context, owner, scope, id string, favorite *bool, page *int, image string, base *int64, now int64) (GalleryReading, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return GalleryReading{}, false, err
 	}
-	touched, err := result.RowsAffected()
-	if err == nil && touched != 1 {
-		return ErrNotFound
+	defer tx.Rollback()
+	var current GalleryReading
+	err = tx.QueryRowContext(ctx, "SELECT COALESCE(r.favorite,0),COALESCE(r.image,''),COALESCE(r.page,0),COALESCE(r.read_ms,0)"+
+		galleryJoin+" WHERE a.owner=? AND a.scope=? AND a.id=?", owner, scope, id).
+		Scan(&current.Favorite, &current.Image, &current.Page, &current.ReadMS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return current, false, ErrNotFound
 	}
-	return err
+	if err != nil {
+		return current, false, err
+	}
+	next := current
+	if page != nil && (current.Page != *page || current.Image != image) {
+		if base != nil && *base != current.ReadMS {
+			return current, false, nil
+		}
+		next.Page, next.Image, next.ReadMS = *page, image, max(now, current.ReadMS+1)
+	}
+	if favorite != nil {
+		next.Favorite = *favorite
+	}
+	if next != current {
+		_, err := tx.ExecContext(ctx, `INSERT INTO gallery_reading(owner,scope,id,favorite,image,page,read_ms) VALUES(?,?,?,?,?,?,?)
+			ON CONFLICT(owner,scope,id) DO UPDATE SET favorite=excluded.favorite,image=excluded.image,page=excluded.page,read_ms=excluded.read_ms`,
+			owner, scope, id, next.Favorite, next.Image, next.Page, next.ReadMS)
+		if err != nil {
+			return current, false, err
+		}
+	}
+	return next, true, tx.Commit()
 }
 
 func (s *Store) GalleryMonitorChanges(ctx context.Context, root, revision, dir string, since int64, limit int) ([]MonitorChange, error) {

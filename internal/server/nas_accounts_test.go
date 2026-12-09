@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,7 +31,8 @@ func TestNASAccountOpeningChecksScopeAndDeduplicatesMail(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var createCalls, mailCalls int
+	var createCalls, mailCalls, stateCalls int
+	expiry := "normal"
 	created := false
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -48,6 +50,13 @@ func TestNASAccountOpeningChecksScopeAndDeduplicatesMail(t *testing.T) {
 				names = append(names, map[string]string{"name": "nfm-student"})
 			}
 			data = map[string]any{"users": names, "total": len(names)}
+		case "SYNO.Core.User:get":
+			data = map[string]any{"users": []map[string]string{{"name": "nfm-student", "expired": expiry}}}
+		case "SYNO.Core.User:set":
+			stateCalls++
+			if r.Form.Get("name") != `"nfm-student"` || json.Unmarshal([]byte(r.Form.Get("expired")), &expiry) != nil {
+				t.Error("invalid DSM account state change")
+			}
 		case "SYNO.Core.User:create":
 			createCalls++
 			if r.Form.Get("name") != `"nfm-student"` || strings.Contains(r.URL.RawQuery, initial) {
@@ -126,10 +135,22 @@ func TestNASAccountOpeningChecksScopeAndDeduplicatesMail(t *testing.T) {
 	if !strings.Contains(rows, "nfm-student") || strings.Contains(rows, "unmanaged") {
 		t.Fatal(rows)
 	}
+	var account nasAccount
+	if err := json.Unmarshal([]byte(call("GET", "/api/v1/nas/accounts/nfm-student", f.adminKey, "", 200)), &account); err != nil {
+		t.Fatal(err)
+	}
+	change := fmt.Sprintf(`{"account_id":%q,"enabled":false}`, account.ID)
+	call("POST", "/api/v1/nas/accounts/nfm-student/state", f.key, change, 403)
+	for range 2 {
+		result := call("POST", "/api/v1/nas/accounts/nfm-student/state", f.adminKey, change, 200)
+		if !strings.Contains(result, `"state":"disabled"`) {
+			t.Fatal(result)
+		}
+	}
 	raw, err := s.store.ReadMetadata(t.Context(), openingKey("admin", key))
 	mu.Lock()
 	defer mu.Unlock()
-	if err != nil || strings.Contains(first+raw, initial) || createCalls != 1 || mailCalls != 1 {
+	if err != nil || strings.Contains(first+raw, initial) || createCalls != 1 || mailCalls != 1 || stateCalls != 1 {
 		t.Fatal(err, createCalls, mailCalls)
 	}
 }

@@ -24,6 +24,7 @@ type SharedVideo struct {
 	VideoID         string
 	MappingRevision int64
 	Share           VideoShare
+	LinkCreated     bool
 }
 
 func currentPublication(ctx context.Context, db publicationQuery, video Video) (VideoPublication, error) {
@@ -116,7 +117,7 @@ func (s *Store) ShareVideoFile(ctx context.Context, actor string, selected Video
 	if err != nil {
 		return SharedVideo{}, false, err
 	}
-	result := SharedVideo{VideoID: v.ID, MappingRevision: v.MappingRevision, Share: share}
+	result := SharedVideo{VideoID: v.ID, MappingRevision: v.MappingRevision, Share: share, LinkCreated: created}
 	return result, created || updated, tx.Commit()
 }
 

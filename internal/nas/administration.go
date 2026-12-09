@@ -44,7 +44,7 @@ func ManagementTLS(ca, hostname string) (*tls.Config, error) {
 	return settings, nil
 }
 
-func readManagementSecret(filename string) (string, error) {
+func ReadPrivateSecret(filename string) (string, error) {
 	reader, err := os.Open(filename)
 	if err != nil {
 		return "", ErrUnavailable
@@ -78,7 +78,7 @@ func NewDSMAdministration(cfg config.AccountManagement) (*DSMAdministration, err
 }
 
 func (a *DSMAdministration) Login(ctx context.Context) (*AdminSession, error) {
-	password, err := readManagementSecret(a.config.PasswordFile)
+	password, err := ReadPrivateSecret(a.config.PasswordFile)
 	if err != nil {
 		return nil, err
 	}

@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 19
+const schemaVersion = 20
 
 var ErrConflict = errors.New("idempotency_conflict")
 var ErrQueueFull = errors.New("queue_full")
@@ -327,6 +327,11 @@ func (s *Store) initialize() error {
 	}
 	if schema < 19 {
 		if err := s.migrateShareStatistics(); err != nil {
+			return err
+		}
+	}
+	if schema < 20 {
+		if err := s.migrateGalleryDerivatives(); err != nil {
 			return err
 		}
 	}

@@ -237,7 +237,7 @@ func (s *Server) getShareStatistics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	owner, root, err := s.store.ShareStatisticsOwner(ctx, id)
-	if err != nil || owner != auth.principal.ID || !s.videoSharingActive(auth, root) {
+	if err != nil || !s.canManageShare(auth, owner, root) {
 		fail(w, r, "not_found")
 		return
 	}

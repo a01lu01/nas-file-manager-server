@@ -26,8 +26,10 @@ type indexedGallery struct {
 
 type galleryQueueKey struct{ owner, scope string }
 type galleryQueueState struct {
-	pending  bool
-	failedAt time.Time
+	pending   bool
+	queuedAt  time.Time
+	startedAt time.Time
+	failedAt  time.Time
 }
 type galleryQueue struct {
 	mu       sync.Mutex
@@ -138,7 +140,7 @@ func (s *Server) queueGallery(ctx context.Context, auth requestAuth, g indexedGa
 	}
 	select {
 	case q.requests <- task:
-		q.status[key] = galleryQueueState{pending: true}
+		q.status[key] = galleryQueueState{pending: true, queuedAt: time.Now()}
 		return "scanning", nil
 	default:
 		return "waiting", nil
@@ -151,8 +153,13 @@ func (s *Server) galleryScanLoop() {
 		case <-s.jobContext.Done():
 			return
 		case job := <-s.galleryQueue.requests:
-			err := s.scanGallery(s.jobContext, job)
 			key := galleryQueueKey{job.auth.principal.ID, job.gallery.Scope}
+			s.galleryQueue.mu.Lock()
+			status := s.galleryQueue.status[key]
+			status.startedAt = time.Now()
+			s.galleryQueue.status[key] = status
+			s.galleryQueue.mu.Unlock()
+			err := s.scanGallery(s.jobContext, job)
 			s.galleryQueue.mu.Lock()
 			if err == nil {
 				delete(s.galleryQueue.status, key)
@@ -408,12 +415,14 @@ func (s *Server) saveGalleryReading(w http.ResponseWriter, r *http.Request) {
 		Favorite *bool  `json:"favorite,omitempty"`
 		Page     *int   `json:"page,omitempty"`
 		Image    string `json:"image,omitempty"`
+		BaseRead *int64 `json:"base_read_ms,omitempty"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
 	id := r.PathValue("album")
-	if !validVideoToken(id, 32) || input.Page == nil && (input.Favorite == nil || input.Image != "") ||
+	if !validVideoToken(id, 32) || input.Page == nil && (input.Favorite == nil || input.Image != "" || input.BaseRead != nil) ||
+		input.BaseRead != nil && *input.BaseRead < 0 ||
 		input.Page != nil && (*input.Page < 1 || path.Base(input.Image) != input.Image || !galleryImage(input.Image) || !sharePathAllowed(input.Image)) {
 		fail(w, r, "invalid_request")
 		return
@@ -435,9 +444,16 @@ func (s *Server) saveGalleryReading(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "precondition_failed")
 		return
 	}
-	if err := s.store.SetGalleryReading(ctx, auth.principal.ID, g.Scope, id, input.Favorite, input.Page, input.Image, time.Now().UnixMilli()); err != nil {
+	reading, saved, err := s.store.SetGalleryReading(ctx, auth.principal.ID, g.Scope, id, input.Favorite, input.Page, input.Image, input.BaseRead, time.Now().UnixMilli())
+	if err != nil {
 		videoStoreFailure(w, r, err)
 		return
 	}
-	send(w, http.StatusOK, map[string]bool{"saved": true})
+	result := map[string]any{"saved": saved, "reading": reading}
+	if !saved {
+		result["error"] = map[string]string{"code": "gallery_progress_conflict"}
+		send(w, http.StatusConflict, result)
+		return
+	}
+	send(w, http.StatusOK, result)
 }

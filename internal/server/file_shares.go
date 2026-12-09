@@ -23,6 +23,7 @@ type fileShareInput struct {
 	Revision int64           `json:"mapping_revision,omitempty"`
 	CheckID  string          `json:"encoding_check_id,omitempty"`
 	Rules    *fileShareRules `json:"rules,omitempty"`
+	NewLink  *bool           `json:"new_link,omitempty"`
 }
 
 type fileShareChoice struct {
@@ -49,6 +50,7 @@ type fileShareResult struct {
 	Kind     string `json:"kind"`
 	VideoID  string `json:"video_id,omitempty"`
 	Revision int64  `json:"mapping_revision,omitempty"`
+	Reused   bool   `json:"reused"`
 }
 
 func readObject(info files.Info) store.ReadObject {
@@ -89,7 +91,7 @@ func (auth requestAuth) usesApplicationKey() bool {
 	return auth.token == "" && auth.principal.Kind == "application"
 }
 
-func (s *Server) fileSharingAccess(w http.ResponseWriter, r *http.Request, id, kind string) (requestAuth, store.MonitorState, bool) {
+func (s *Server) fileSharingAccess(w http.ResponseWriter, r *http.Request, id string) (requestAuth, store.MonitorState, bool) {
 	auth, state, ok := s.monitorAccess(w, r, id)
 	if !ok {
 		return auth, state, false
@@ -98,8 +100,7 @@ func (s *Server) fileSharingAccess(w http.ResponseWriter, r *http.Request, id, k
 		fail(w, r, "capability_unavailable")
 		return auth, state, false
 	}
-	directApplicationShare := r.Method == http.MethodPost && auth.usesApplicationKey()
-	if !s.videoSharingActive(auth, id) || (kind == "video" && !directApplicationShare && !s.videoManagementActive(auth, id)) {
+	if !s.videoSharingActive(auth, id) {
 		fail(w, r, "permission_denied")
 		return auth, state, false
 	}
@@ -113,7 +114,7 @@ func (s *Server) fileShareOptions(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	auth, state, ok := s.fileSharingAccess(w, r, id, kind)
+	auth, state, ok := s.fileSharingAccess(w, r, id)
 	if !ok {
 		return
 	}
@@ -136,7 +137,7 @@ func (s *Server) fileShareOptions(w http.ResponseWriter, r *http.Request) {
 		s.folderShareOptions(w, r, ctx, auth, state, root, name, values.Get("version"))
 		return
 	}
-	if kind == "image" || kind == "office" {
+	if kind != "video" {
 		s.handleDirectFileShare(w, r, ctx, auth, root, name, values.Get("version"), kind, time.Now(), 0, store.ShareCreation{})
 		return
 	}
@@ -152,6 +153,28 @@ func (s *Server) fileShareOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	if info.Version != values.Get("version") {
 		fail(w, r, "precondition_failed")
+		return
+	}
+	if !s.videoManagementActive(auth, id) {
+		options := fileShareOptions{Kind: kind}
+		object := readObject(info)
+		bindings, err := s.store.VideoBindings(ctx, id, root.Revision, []store.ReadObject{object})
+		if err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		if bound := bindings[object]; bound.Current {
+			share, err := s.store.ActiveVideoShare(ctx, auth.principal.ID, id, bound.VideoID, time.Now().UnixMilli())
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				fail(w, r, "storage_failure")
+				return
+			}
+			if err == nil {
+				view := s.shareView(ctx, share)
+				options.Share = &view
+			}
+		}
+		send(w, http.StatusOK, options)
 		return
 	}
 	parent, err := videoParent(root, path.Dir(name))
@@ -342,12 +365,13 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_path")
 		return
 	}
-	auth, state, ok := s.fileSharingAccess(w, r, input.Root, input.Kind)
+	auth, state, ok := s.fileSharingAccess(w, r, input.Root)
 	if !ok {
 		return
 	}
 	application := auth.usesApplicationKey()
-	if application && hasTarget {
+	canPublish := !application && s.videoManagementActive(auth, input.Root)
+	if !canPublish && hasTarget {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -359,20 +383,21 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
-	if s.priorFileShare(w, r, ctx, auth.principal.ID, input, creation, now.UnixMilli()) {
-		return
-	}
+	creation.ReuseExisting = auth.token != "" && input.NewLink == nil || input.NewLink != nil && !*input.NewLink
 	root, release, err := s.openRoot(ctx, auth.principal, input.Root)
 	if err != nil {
 		fail(w, r, files.Code(err))
 		return
 	}
 	defer release()
+	if s.priorFileShare(w, r, ctx, root, name, auth.principal.ID, input, creation, now.UnixMilli()) {
+		return
+	}
 	if isFolder {
 		s.shareFolder(w, r, ctx, auth, state, root, name, input.Version, now, expires, creation)
 		return
 	}
-	if input.Kind == "image" || input.Kind == "office" {
+	if input.Kind != "video" {
 		s.handleDirectFileShare(w, r, ctx, auth, root, name, input.Version, input.Kind, now, expires, creation)
 		return
 	}
@@ -382,13 +407,13 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
-	if !s.videoSharingActive(auth, input.Root) || (!application && !s.videoManagementActive(auth, input.Root)) {
+	if !s.videoSharingActive(auth, input.Root) || (hasTarget && !s.videoManagementActive(auth, input.Root)) {
 		fail(w, r, "permission_denied")
 		return
 	}
 	// An application can publish an exact file for the first time. Subsequent
 	// links follow the current publication of that same readable source.
-	selected.KeepPublication = application
+	selected.KeepPublication = !canPublish
 	selected.Creation = creation
 	result, changed, err := s.store.ShareVideoFile(ctx, auth.principal.ID, selected, now.UnixMilli(), expires)
 	if err != nil {
@@ -399,7 +424,7 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 	if changed {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.shareView(ctx, result.Share), Kind: "video", VideoID: result.VideoID, Revision: result.MappingRevision})
+	send(w, status, fileShareResult{videoShareView: s.shareView(ctx, result.Share), Kind: "video", VideoID: result.VideoID, Revision: result.MappingRevision, Reused: !result.LinkCreated})
 }
 
 func (s *Server) checkShareSelection(ctx context.Context, auth requestAuth, state store.MonitorState, root *files.Root, name string, input fileShareInput) (store.VideoShareSelection, string) {

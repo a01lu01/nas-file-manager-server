@@ -142,7 +142,7 @@ func TestAPIApplicationSharing(t *testing.T) {
 	ungranted.Root = "outside"
 	call(http.MethodPost, endpoint, key, ungranted, 403, nil)
 	video := share(key, input, 201)
-	if duplicate := share(key, input, 200); duplicate != video {
+	if duplicate := share(key, input, 200); !duplicate.Reused || duplicate.videoShareView != video.videoShareView || duplicate.VideoID != video.VideoID || duplicate.Revision != video.Revision {
 		t.Fatal("same app and version should reuse the existing link", duplicate, video)
 	}
 	admin := share(f.adminKey, input, 201)

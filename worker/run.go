@@ -289,6 +289,15 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, err
 		}
 		if task.Check.ID == "" {
+			if checkpoint == "active.json" {
+				completed, err := w.runGalleryImage(ctx, api, used)
+				if err != nil {
+					return runResult{}, err
+				}
+				if completed {
+					return runResult{Status: "gallery_image_recorded"}, nil
+				}
+			}
 			return runResult{Status: "no_task", RetryAfter: int(retry.Seconds())}, nil
 		}
 		var old checkReport

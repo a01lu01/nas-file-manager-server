@@ -113,6 +113,7 @@ type folderCrumb struct {
 
 type sharedFolderPage struct {
 	folderPageText
+	Card                                                    shareCard
 	Name, BackURL, PrevURL, NextURL, Source, Script, Resume string
 	PreviousVideo, NextVideo, OfficeFrame                   string
 	Image                                                   bool
@@ -127,7 +128,7 @@ var publicFolderPage = template.Must(template.New("folder").Parse(`<!doctype htm
 <html lang="{{.Language}}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{if .Name}}{{.Name}}{{else}}{{.Title}}{{end}}</title>
+<title>{{if .Name}}{{.Name}}{{else}}{{.Title}}{{end}}</title>` + shareCardHead + `
 {{if .Script}}<script src="{{.Script}}" defer></script>{{end}}
 {{if .Watch}}<script src="{{.WatchScript}}" defer></script>{{end}}
 <style>` + publicShareStyles + `</style>
@@ -292,6 +293,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 		rootName = path.Base(name)
 	}
 	query := r.URL.Query()
+	page.Card = s.shareCard(ctx, page.Language, "folder-share", share.ID, rootName)
 	position, valid := readFolderPosition(query)
 	if !valid {
 		unavailable()

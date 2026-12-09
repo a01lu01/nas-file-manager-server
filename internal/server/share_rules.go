@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
@@ -29,6 +30,9 @@ func validShareMode(mode string) bool {
 
 func (s *Server) shareCreation(r *http.Request, input fileShareInput, now time.Time) (store.ShareCreation, int64, string) {
 	rules := input.Rules
+	if rules == nil && input.NewLink != nil && *input.NewLink {
+		return store.ShareCreation{}, 0, "invalid_request"
+	}
 	if rules == nil {
 		return store.ShareCreation{}, now.Add(defaultVideoShareLifetime).UnixMilli(), ""
 	}
@@ -76,7 +80,7 @@ func shareCreationFailure(w http.ResponseWriter, r *http.Request, err error, cre
 	fail(w, r, "storage_failure")
 }
 
-func (s *Server) priorFileShare(w http.ResponseWriter, r *http.Request, ctx context.Context, owner string, input fileShareInput, creation store.ShareCreation, now int64) bool {
+func (s *Server) priorFileShare(w http.ResponseWriter, r *http.Request, ctx context.Context, root *files.Root, name, owner string, input fileShareInput, creation store.ShareCreation, now int64) bool {
 	id, err := s.store.PriorShareCreation(ctx, owner, input.Kind, creation)
 	if err != nil {
 		if errors.Is(err, store.ErrShareRequestConflict) {
@@ -89,7 +93,20 @@ func (s *Server) priorFileShare(w http.ResponseWriter, r *http.Request, ctx cont
 	if id == "" {
 		return false
 	}
-	result := fileShareResult{Kind: input.Kind}
+	if input.Kind == "folder" {
+		_, err = videoParent(root, name)
+	} else {
+		var file files.File
+		file, _, err = root.OpenRegular(name)
+		if err == nil {
+			file.Close()
+		}
+	}
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return true
+	}
+	result := fileShareResult{Kind: input.Kind, Reused: true}
 	switch input.Kind {
 	case "video":
 		var link store.VideoShare
@@ -100,7 +117,7 @@ func (s *Server) priorFileShare(w http.ResponseWriter, r *http.Request, ctx cont
 			result.VideoID, result.Revision = link.VideoID, video.MappingRevision
 			result.videoShareView = s.shareView(ctx, link)
 		}
-	case "image", "office":
+	case "image", "office", "file":
 		var link store.ImageShare
 		link, err = s.store.GetImageShare(ctx, id, now)
 		if err == nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -36,6 +37,7 @@ type Config struct {
 	FileMonitoring    *FileMonitoring    `json:"file_monitoring,omitempty"`
 	MediaVerification *MediaVerification `json:"media_verification,omitempty"`
 	VideoSharing      *VideoSharing      `json:"video_sharing,omitempty"`
+	ShareUnfurl       *ShareUnfurl       `json:"share_unfurl,omitempty"`
 	Administration    *Administration    `json:"administration,omitempty"`
 }
 
@@ -160,6 +162,7 @@ func (c Config) Snapshot() Config {
 			accounts := *manager
 			accounts.Groups = slices.Clone(accounts.Groups)
 			accounts.Shares = slices.Clone(accounts.Shares)
+			accounts.ACLRoots = maps.Clone(accounts.ACLRoots)
 			accounts.Applications = make(map[string][]string, len(manager.Applications))
 			for id, rights := range manager.Applications {
 				accounts.Applications[id] = slices.Clone(rights)
@@ -209,6 +212,18 @@ func (c Config) Snapshot() Config {
 			policy.Workers[index].RootIDs = slices.Clone(policy.Workers[index].RootIDs)
 		}
 		copy.MediaVerification = &policy
+	}
+	if c.ShareUnfurl != nil {
+		policy := *c.ShareUnfurl
+		if policy.Slack != nil {
+			slack := *policy.Slack
+			policy.Slack = &slack
+		}
+		if policy.Teams != nil {
+			teams := *policy.Teams
+			policy.Teams = &teams
+		}
+		copy.ShareUnfurl = &policy
 	}
 	if c.VideoSharing != nil {
 		policy := *c.VideoSharing
@@ -518,6 +533,9 @@ func (c Config) Validate() error {
 		}
 	}
 	if err := c.validateVideoSharing(); err != nil {
+		return err
+	}
+	if err := c.validateShareUnfurl(); err != nil {
 		return err
 	}
 	return c.validateMediaVerification()

@@ -44,7 +44,7 @@ func (s *Server) rootCapabilities(auth requestAuth, root config.Root) []string {
 		}
 	}
 	if s.videoSharingActive(auth, id) {
-		result = append(result, "shares.create")
+		result = append(result, "shares.create", "shares.read_access", "shares.reuse_existing", "shares.file")
 	}
 	if root.ReadOnly {
 		slices.Sort(result)

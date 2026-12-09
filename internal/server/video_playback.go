@@ -52,8 +52,11 @@ func (s *Server) readVideoToken(purpose, signed string, limit int) (string, bool
 
 func (s *Server) shareOwner(ownerID, rootID string) (config.Principal, bool) {
 	owner, ok := s.owner(ownerID)
-	return owner, ok && s.videoSharingEnabled(rootID) && permitted(owner, rootID, config.VideoShare) &&
-		permitted(owner, rootID, "list") && permitted(owner, rootID, "read")
+	if !ok || !s.videoSharingEnabled(rootID) || !permitted(owner, rootID, "read") || owner.Kind == "worker" {
+		return owner, false
+	}
+	return owner, strings.HasPrefix(ownerID, "nas-") || owner.Kind == "administrator" ||
+		permitted(owner, rootID, config.VideoShare) && permitted(owner, rootID, "list")
 }
 
 func (s *Server) openVerifiedVideoOutput(check, attempt string, out store.MediaOutput) (files.File, string) {
@@ -158,7 +161,7 @@ var publicVideoPage = template.Must(template.New("video").Parse(`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{.Title}}</title>
+<title>{{.Title}}</title>` + shareCardHead + `
 <meta property="og:title" content="{{.Title}}">
 {{if .Script}}<script src="{{.Script}}" defer></script>{{end}}
 {{if .Watch}}<script src="{{.WatchScript}}" defer></script>{{end}}
@@ -173,6 +176,7 @@ var publicVideoPage = template.Must(template.New("video").Parse(`<!doctype html>
 </main></body></html>`))
 
 type playbackPage struct {
+	Card                                                          shareCard
 	Language, Title, Message, Source, Publication, Script, Resume string
 	Player                                                        playerText
 	DownloadURL, DownloadLabel, Watch, WatchScript                string
@@ -266,6 +270,7 @@ func (s *Server) serveVideoShare(w http.ResponseWriter, r *http.Request) {
 	page.Script = s.shareRoute("/share-player.js")
 	page.Publication, page.Resume = p.ID, share.ID
 	page.Title = playbackFilename(v.Asset.Name, p)
+	page.Card = s.shareCard(ctx, page.Language, "share", share.ID, page.Title)
 	page.Watch = s.watchingEndpoint(r, r.PathValue("token"), share.ID, share.VideoID, p.ID, page.Title, expires)
 	page.WatchScript = s.shareRoute("/share-statistics.js")
 	page.DownloadURL, page.DownloadLabel = s.shareDownloadURL(ctx, share.ID, page.Source), shareDownloadLabel(page.Language)

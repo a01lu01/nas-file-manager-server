@@ -1,7 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -18,6 +22,12 @@ func TestGalleryIndexFeedsScopedPageOrderAndReadingState(t *testing.T) {
 	c := f.cfg.Snapshot()
 	c.DataDirectory = filepath.Join(f.directory, "catalog-db")
 	c.Principals[1].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read"}}}
+	c.Principals[2].Grants = nil
+	c.FileMonitoring = &config.FileMonitoring{Roots: []config.MonitorRoot{{RootID: "test", OnDemand: true}}}
+	c.FileMonitoring.Defaults()
+	c.MediaVerification = &config.MediaVerification{Workers: []config.MediaVerificationWorker{
+		{PrincipalID: "worker", RootIDs: []string{"test"}},
+	}}
 	c.Galleries = []config.Gallery{
 		{ID: "books", Label: "Books", RootID: "test", Directory: "books"},
 		{ID: "photos", Label: "Photos", RootID: "test", Directory: "photos"},
@@ -84,6 +94,19 @@ func TestGalleryIndexFeedsScopedPageOrderAndReadingState(t *testing.T) {
 	if len(favorites.Items) != 1 || favorites.Items[0].ID != albumID || favorites.Items[0].Image != "10.png" || favorites.Items[0].Page != 2 {
 		t.Fatal(favorites)
 	}
+	if favorites.Items[0].ReadMS == 0 {
+		t.Fatal("reading revision was not returned")
+	}
+	var stale struct{ Reading store.GalleryReading }
+	call("POST", reading, f.key, `{"page":1,"image":"2.png","base_read_ms":0}`, 409, &stale)
+	if stale.Reading.Page != 2 || stale.Reading.ReadMS != favorites.Items[0].ReadMS {
+		t.Fatal("stale reading update lost the current version", stale)
+	}
+	var reopened struct{ Reading store.GalleryReading }
+	call("POST", reading, f.key, fmt.Sprintf(`{"page":1,"image":"2.png","base_read_ms":%d}`, stale.Reading.ReadMS), 200, &reopened)
+	if reopened.Reading.Page != 1 || reopened.Reading.ReadMS <= stale.Reading.ReadMS || !reopened.Reading.Favorite {
+		t.Fatal("a current device could not move backward", reopened)
+	}
 	waitCatalog(f.adminKey)
 	call("GET", endpoint+"?favorite=1", f.adminKey, "", 200, &favorites)
 	if len(favorites.Items) != 0 {
@@ -93,6 +116,41 @@ func TestGalleryIndexFeedsScopedPageOrderAndReadingState(t *testing.T) {
 	call("GET", "/api/v1/galleries/books/entries?path=Album%202", f.key, "", 200, &entries)
 	if len(entries.Items) != 2 || entries.Items[0].Name != "2.png" || entries.Items[1].Name != "10.png" {
 		t.Fatal(entries)
+	}
+	derived := "/api/v1/galleries/books/albums/" + albumID + "/derived-image?variant=cover"
+	call("GET", derived, f.key, "", 202, nil)
+	const workerRoute = "/api/v1/media-worker/gallery-images/"
+	var lease struct {
+		ID      string `json:"id"`
+		Attempt string `json:"attempt_id"`
+	}
+	call("POST", workerRoute+"claim", f.key, "", 403, nil)
+	call("POST", workerRoute+"claim", f.workerKey, "", 200, &lease)
+	serve := func(method, target, key, attempt string, body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-NFM-Media-Attempt", attempt)
+		recorder := httptest.NewRecorder()
+		app.ServeHTTP(recorder, req)
+		return recorder
+	}
+	source := workerRoute + lease.ID + "/source"
+	if got := serve("GET", source, f.workerKey, lease.Attempt, nil); got.Code != 200 || got.Body.String() != "catalog fixture" {
+		t.Fatal(got.Code, got.Body)
+	}
+	var resultJPEG bytes.Buffer
+	if err := jpeg.Encode(&resultJPEG, image.NewRGBA(image.Rect(0, 0, 48, 96)), nil); err != nil {
+		t.Fatal(err)
+	}
+	result := workerRoute + lease.ID + "/result"
+	if got := serve("PUT", result, f.workerKey, lease.Attempt, resultJPEG.Bytes()); got.Code != 204 {
+		t.Fatal(got.Code, got.Body)
+	}
+	preview := serve("GET", derived, f.key, "", nil)
+	if preview.Code != 200 || preview.Header().Get("X-NFM-Image-Height") != "96" ||
+		preview.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(preview.Body.Bytes(), resultJPEG.Bytes()) {
+		t.Fatal(preview.Code, preview.Header())
 	}
 	if err := os.Rename(filepath.Join(f.root, "books/Album 2"), filepath.Join(f.root, "books/Album 3")); err != nil {
 		t.Fatal(err)

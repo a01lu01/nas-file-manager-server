@@ -18,12 +18,15 @@ import type { Translate } from './i18n';
 import { GalleriesSection } from './settings/GalleriesSection';
 import { MediaSection } from './settings/MediaSection';
 import { MonitoringVideoSection } from './settings/MonitoringVideoSection';
+import { ShareAddressHero } from './settings/ShareAddressHero';
 import { StorageSection } from './settings/StorageSection';
 import {
   availableSections,
   buildSavePayload,
   dirtySummary,
   effectiveSettings,
+  isShareAddressDirty,
+  isVolumesDirty,
   validateSettings,
   type ConfigSectionId,
   type Gallery,
@@ -129,8 +132,12 @@ export function Settings({ t }: { t: Translate }) {
   const currentMeta = SECTION_META[currentSection];
   const values = effectiveSettings(config, edited);
   const dirty = dirtySummary(config, edited);
+  const shareDirty = isShareAddressDirty(config, edited);
+  const volumesDirty = isVolumesDirty(config, edited);
   const scanDisabled = dirty.galleryEdited || config.needs_restart;
-  const activeFieldError = validationIssue?.section === currentSection ? validationIssue.fieldId : undefined;
+  const shareInvalid = validationIssue?.fieldId === 'share-base-url';
+  const activeFieldError =
+    !shareInvalid && validationIssue?.section === currentSection ? validationIssue.fieldId : undefined;
 
   function change(patch: SettingsValues) {
     setSaved(false);
@@ -169,7 +176,9 @@ export function Settings({ t }: { t: Translate }) {
     if (busy || !config) return;
     const issue = validateSettings(config, edited);
     if (issue) {
-      setActiveSection(issue.section);
+      if (issue.fieldId !== 'share-base-url') {
+        setActiveSection(issue.section);
+      }
       setValidationIssue(issue);
       return;
     }
@@ -204,16 +213,39 @@ export function Settings({ t }: { t: Translate }) {
 
   const configSections = sections.filter((id): id is ConfigSectionId => id !== 'accounts');
   const hasAccounts = sections.includes('accounts');
-  const dirtySectionLabels = dirty.sections.map(id => t(SECTION_META[id].titleKey)).join(' · ');
+  const dirtyLabels: string[] = [];
+  if (shareDirty) dirtyLabels.push(t('settingsShareAddress'));
+  for (const id of dirty.sections) {
+    if (id === 'storage') {
+      if (volumesDirty) dirtyLabels.push(t(SECTION_META.storage.titleKey));
+    } else {
+      dirtyLabels.push(t(SECTION_META[id].titleKey));
+    }
+  }
+  const dirtySectionLabels = dirtyLabels.join(' · ');
 
   return (
     <div className="settings-page">
+      {config.share_address ? (
+        <ShareAddressHero
+          t={t}
+          activeAddress={config.share_address.active}
+          candidateAddress={config.share_address.candidate}
+          value={values.shareBaseUrl}
+          busy={busy}
+          invalid={shareInvalid}
+          onChange={value => change({ share_base_url: value })}
+          onReset={() => change({ share_base_url: '' })}
+          onSubmit={() => void save()}
+        />
+      ) : null}
+
       <nav className="settings-tabs" aria-label={t('settings')}>
         <div className="settings-tabs-group" role="tablist">
           {configSections.map(id => {
             const meta = SECTION_META[id];
             const Icon = meta.icon;
-            const isDirty = dirty.sections.includes(id);
+            const isDirty = id === 'storage' ? volumesDirty : dirty.sections.includes(id);
             const isCurrent = currentSection === id;
             return (
               <button
@@ -313,11 +345,9 @@ export function Settings({ t }: { t: Translate }) {
                 <StorageSection
                   t={t}
                   config={config}
-                  shareBaseUrl={values.shareBaseUrl}
                   volumes={values.volumes}
                   busy={busy}
                   invalidFieldId={activeFieldError}
-                  onChangeShareBaseUrl={value => change({ share_base_url: value })}
                   onChangeVolumes={(volumes: Volume[]) => change({ volumes })}
                 />
               ) : null}

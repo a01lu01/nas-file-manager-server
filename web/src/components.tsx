@@ -1,11 +1,28 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { X, Folder, ChevronRight, Home, LoaderCircle, AlertCircle } from 'lucide-react';
+import { X, Folder, ChevronRight, Home, LoaderCircle, AlertCircle, Moon, Sun } from 'lucide-react';
 import type { Language, Translate } from './i18n';
+import type { Theme } from './theme';
 
 export function LanguageSelect({ value, onChange, t }: { value: Language; onChange: (value: Language) => void; t: Translate }) {
   return <select aria-label={t('language')} className="language" value={value} onChange={event => onChange(event.target.value as Language)}>
     <option value="zh-CN">简体中文</option><option value="zh-HK">繁體中文（香港）</option><option value="en">English</option>
   </select>;
+}
+
+export function ThemeToggle({ theme, onToggle, t }: { theme: Theme; onToggle: () => void; t: Translate }) {
+  const isDark = theme === 'dark';
+  const label = t(isDark ? 'themeSwitchToLight' : 'themeSwitchToDark');
+  return <button
+    type="button"
+    className="theme-toggle"
+    aria-label={label}
+    title={label}
+    aria-pressed={isDark}
+    onClick={onToggle}
+  >
+    {isDark ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
+    <span>{t(isDark ? 'themeDark' : 'themeLight')}</span>
+  </button>;
 }
 
 export function Modal({ title, children, onClose, busy = false, t }: { title: string; children: ReactNode; onClose: () => void; busy?: boolean; t: Translate }) {

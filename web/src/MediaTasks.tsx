@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Play, RotateCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Download, Play, RotateCw, Search, X } from 'lucide-react';
 import { bytes, post, query, reason, request, type Root } from './api';
 import { Empty, ErrorMessage, Modal } from './components';
-import type { Translate } from './i18n';
+import type { Language, Translate } from './i18n';
+import { buildCsv, compressionSavings, downloadCsv, paginateItems } from './tasks/task-model';
 
 interface MediaTask {
   id: string;
@@ -15,8 +16,48 @@ interface MediaTask {
   report?: { outcome: string; observations: string[]; failure_code?: string };
 }
 
-export function MediaTasks({ roots, t }: { roots: Root[]; t: Translate }) {
-  const available = roots.filter(item => item.monitoring && item.permissions.includes('video_manage'));
+type MediaStatusFilter = '' | 'pending' | 'approved' | 'rework' | 'failed';
+
+function mediaTaskStatusKey(task: MediaTask): { labelKey: string; group: Exclude<MediaStatusFilter, ''> } {
+  if (task.decision === 'approved') return { labelKey: 'mediaReview_approved', group: 'approved' };
+  if (task.decision === 'rework') return { labelKey: 'mediaReview_rework', group: 'rework' };
+  if (task.decision) return { labelKey: 'mediaReview_' + task.decision, group: 'pending' };
+  if (task.output_bytes && task.report?.outcome !== 'input_failed') {
+    return { labelKey: 'mediaReview_pending', group: 'pending' };
+  }
+  const outcomeKey = task.report?.outcome ?? task.state;
+  const isFailure = outcomeKey === 'input_failed' || outcomeKey === 'failed' || Boolean(task.report?.failure_code);
+  return {
+    labelKey: 'mediaTask_' + outcomeKey,
+    group: isFailure ? 'failed' : 'pending',
+  };
+}
+
+function statusBadgeClass(group: Exclude<MediaStatusFilter, ''>): string {
+  switch (group) {
+    case 'approved':
+      return 'status status-completed';
+    case 'failed':
+    case 'rework':
+      return 'status status-failed';
+    case 'pending':
+      return 'status status-running';
+  }
+}
+
+export function MediaTasks({
+  roots,
+  t,
+  embedded = false,
+  onPendingCountChange,
+}: {
+  roots: Root[];
+  t: Translate;
+  language?: Language;
+  embedded?: boolean;
+  onPendingCountChange?: (count: number) => void;
+}) {
+  const available = roots.filter(item => item.capabilities?.includes('media.verification.manage'));
   const [selected, setSelected] = useState('');
   const root = available.find(item => item.id === selected)?.id ?? available[0]?.id ?? '';
   const [items, setItems] = useState<MediaTask[]>();
@@ -24,6 +65,10 @@ export function MediaTasks({ roots, t }: { roots: Root[]; t: Translate }) {
   const [error, setError] = useState('');
   const [preview, setPreview] = useState('');
   const [saving, setSaving] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<MediaStatusFilter>('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   useEffect(() => {
     if (!root) return;
@@ -31,56 +76,355 @@ export function MediaTasks({ roots, t }: { roots: Root[]; t: Translate }) {
     setItems(undefined);
     setError('');
     setPreview('');
-    request<{items: MediaTask[]}>('media-tasks?' + query({root}), {signal: controller.signal})
-      .then(value => { if (!controller.signal.aborted) setItems(value.items); })
-      .catch(failure => { if (!controller.signal.aborted) setError(reason(failure)); });
+    request<{ items: MediaTask[] }>('media-tasks?' + query({ root }), { signal: controller.signal })
+      .then(value => {
+        if (!controller.signal.aborted) setItems(value.items);
+      })
+      .catch(failure => {
+        if (!controller.signal.aborted) setError(reason(failure));
+      });
     return () => controller.abort();
   }, [root, reload]);
+
+  const pendingCount = useMemo(
+    () => (items ?? []).filter(item => mediaTaskStatusKey(item).group === 'pending' && Boolean(item.output_bytes)).length,
+    [items],
+  );
+
+  useEffect(() => {
+    onPendingCountChange?.(pendingCount);
+  }, [pendingCount, onPendingCountChange]);
 
   async function decide(task: MediaTask, decision: 'approved' | 'rework') {
     if (saving) return;
     setSaving(true);
     setError('');
     try {
-      await post('media-tasks/' + encodeURIComponent(task.id) + '/review', {root_id: root, decision});
-      setItems(current => current?.map(item => item.id === task.id ? {...item, decision} : item));
+      await post('media-tasks/' + encodeURIComponent(task.id) + '/review', { root_id: root, decision });
+      setItems(current => current?.map(item => (item.id === task.id ? { ...item, decision } : item)));
       setPreview('');
-    } catch (failure) { setError(reason(failure)); }
-    finally { setSaving(false); }
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setSaving(false);
+    }
   }
+
+  const filtered = useMemo(() => {
+    const terms = searchText.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return (items ?? []).filter(task => {
+      const { group, labelKey } = mediaTaskStatusKey(task);
+      if (statusFilter && group !== statusFilter) return false;
+      if (terms.length > 0) {
+        const failureText = task.report?.failure_code ? t(task.report.failure_code) : '';
+        const haystack = [task.path, t(labelKey), failureText].join(' ').toLowerCase();
+        if (!terms.every(term => haystack.includes(term))) return false;
+      }
+      return true;
+    });
+  }, [items, searchText, statusFilter, t]);
+
+  const paged = useMemo(() => paginateItems(filtered, page, pageSize), [filtered, page, pageSize]);
 
   if (!root) return null;
   const reviewed = items?.find(item => item.id === preview);
-  return <section className="media-tasks">
-    <h2>{t('settingsMedia')}</h2>
-    <div className="monitor-toolbar">
-      <select className="root-select" aria-label={t('locations')} value={root} disabled={saving} onChange={event => setSelected(event.target.value)}>
-        {available.map(item => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
-      </select>
-      <button className="button" disabled={saving} onClick={() => setReload(value => value + 1)}><RotateCw size={16} />{t('refresh')}</button>
-    </div>
-    {error ? <ErrorMessage code={error} t={t} /> : null}
-    {items?.length ? <div className="file-table-wrap"><table className="file-table video-table">
-      <thead><tr><th>{t('video_source')}</th><th>{t('recordState')}</th><th>{t('size')}</th><th>{t('details')}</th></tr></thead>
-      <tbody>{items.map(task => <tr key={task.id}>
-        <td>{task.path}</td>
-        <td>{task.decision ? t('mediaReview_' + task.decision) : task.output_bytes && task.report?.outcome !== 'input_failed'
-          ? t('mediaReview_pending') : t('mediaTask_' + (task.report?.outcome ?? task.state))}</td>
-        <td>{bytes(task.source_bytes)}{task.output_bytes ? ' → ' + bytes(task.output_bytes) : ''}</td>
-        <td>{task.output_bytes && task.report?.outcome !== 'input_failed' ? <button className="button" disabled={saving} onClick={() => setPreview(task.id)}><Play size={16} />{t('mediaReview_preview')}</button>
-          : task.report?.failure_code ? <span className="muted">{t(task.report.failure_code)}</span> : null}</td>
-      </tr>)}</tbody>
-    </table></div> : <Empty loading={!items && !error}>{t(!items && !error ? 'loading' : 'noTasks')}</Empty>}
-    {reviewed ? <Modal title={t('mediaReview_preview')} t={t} onClose={() => { if (!saving) setPreview(''); }}>
-      <p className="video-path">{reviewed.path}</p>
-      <video className="review-video" controls playsInline preload="metadata" src={'./api/v1/media-tasks/' + encodeURIComponent(reviewed.id) + '/preview?' + query({root})} />
-      {reviewed.report?.observations.length ? <ul>{reviewed.report.observations.map(value => <li key={value}>{t(value)}</li>)}</ul> : null}
+  const hasFilter = Boolean(searchText.trim() || statusFilter);
+
+  function exportMediaCsv() {
+    const headers = [t('video_source'), t('recordState'), t('size'), t('mediaColSavings')];
+    const rows = filtered.map(task => {
+      const { labelKey } = mediaTaskStatusKey(task);
+      const savedPct = compressionSavings(task.source_bytes, task.output_bytes);
+      const sizeText = bytes(task.source_bytes) + (task.output_bytes ? ` -> ${bytes(task.output_bytes)}` : '');
+      const savingsText = savedPct !== null ? `${savedPct}%` : '';
+      return [task.path, t(labelKey), sizeText, savingsText];
+    });
+    downloadCsv(`nfm-media-review-${root}.csv`, buildCsv(headers, rows));
+  }
+
+  return (
+    <section className={embedded ? 'tasks-section-embedded' : 'media-tasks'}>
+      {!embedded ? (
+        <div className="media-tasks-header">
+          <h2>{t('settingsMedia')}</h2>
+        </div>
+      ) : null}
+
       {error ? <ErrorMessage code={error} t={t} /> : null}
-      {reviewed.decision ? <p role="status">{t('mediaReview_' + reviewed.decision)}</p> :
-        <div className="dialog-actions">
-          <button className="button" disabled={saving} onClick={() => decide(reviewed, 'rework')}>{t('mediaReview_rework')}</button>
-          <button className="primary" disabled={saving || !reviewed.can_approve} onClick={() => decide(reviewed, 'approved')}>{t('mediaReview_approved')}</button>
-        </div>}
-    </Modal> : null}
-  </section>;
+
+      <div className="tasks-card">
+        <div className="tasks-toolbar">
+          <label className="tasks-filter-field">
+            <span>{t('locations')}</span>
+            <select
+              aria-label={t('locations')}
+              value={root}
+              disabled={saving}
+              onChange={event => {
+                setSelected(event.target.value);
+                setPage(1);
+              }}
+            >
+              {available.map(item => (
+                <option key={item.id} value={item.id}>{item.label || item.id}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="tasks-filter-field is-search">
+            <span>{t('search')}</span>
+            <div className="tasks-search-box">
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                value={searchText}
+                placeholder={t('mediaFilterSearch')}
+                onChange={event => {
+                  setSearchText(event.target.value);
+                  setPage(1);
+                }}
+              />
+              {searchText ? (
+                <button
+                  type="button"
+                  className="icon-button tasks-search-clear"
+                  aria-label={t('clearSelection')}
+                  onClick={() => {
+                    setSearchText('');
+                    setPage(1);
+                  }}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </label>
+
+          <label className="tasks-filter-field">
+            <span>{t('tasksFilterStatus')}</span>
+            <select
+              value={statusFilter}
+              onChange={event => {
+                setStatusFilter(event.target.value as MediaStatusFilter);
+                setPage(1);
+              }}
+            >
+              <option value="">{t('mediaStatusAll')}</option>
+              <option value="pending">{t('mediaStatusPending')}</option>
+              <option value="approved">{t('mediaStatusApproved')}</option>
+              <option value="rework">{t('mediaStatusRework')}</option>
+              <option value="failed">{t('mediaStatusFailed')}</option>
+            </select>
+          </label>
+
+          <div className="tasks-toolbar-actions">
+            {hasFilter ? (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  setSearchText('');
+                  setStatusFilter('');
+                  setPage(1);
+                }}
+              >
+                {t('tasksResetFilters')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="button"
+              disabled={filtered.length === 0}
+              onClick={exportMediaCsv}
+            >
+              <Download size={15} aria-hidden="true" />
+              {t('tasksExportCsv')}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={saving}
+              onClick={() => setReload(value => value + 1)}
+            >
+              <RotateCw size={15} aria-hidden="true" />
+              {t('refresh')}
+            </button>
+          </div>
+        </div>
+
+        {!items ? (
+          <Empty loading={!error}>{t(error ? 'noTasks' : 'loading')}</Empty>
+        ) : items.length === 0 ? (
+          <Empty>{t('noTasks')}</Empty>
+        ) : paged.items.length === 0 ? (
+          <div className="tasks-empty-filtered">
+            <p>{t('tasksFilteredEmpty')}</p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setSearchText('');
+                setStatusFilter('');
+                setPage(1);
+              }}
+            >
+              {t('tasksResetFilters')}
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="tasks-table-wrap">
+              <table className="tasks-table">
+                <thead>
+                  <tr>
+                    <th>{t('video_source')}</th>
+                    <th>{t('recordState')}</th>
+                    <th>{t('mediaColSavings')}</th>
+                    <th className="tasks-col-center">{t('tasksColActions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paged.items.map(task => {
+                    const { labelKey, group } = mediaTaskStatusKey(task);
+                    const savedPct = compressionSavings(task.source_bytes, task.output_bytes);
+                    const canPreview = Boolean(task.output_bytes && task.report?.outcome !== 'input_failed');
+                    return (
+                      <tr key={task.id} className={group === 'failed' ? 'is-attention-row' : undefined}>
+                        <td data-label={t('video_source')}>
+                          <div className="tasks-path-cell">
+                            <span className="tasks-path-main">{task.path}</span>
+                            {task.report?.failure_code ? (
+                              <span className="tasks-row-error">{t(task.report.failure_code)}</span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td data-label={t('recordState')}>
+                          <span className={statusBadgeClass(group)}>{t(labelKey)}</span>
+                        </td>
+                        <td data-label={t('mediaColSavings')} className="tasks-num-cell">
+                          {bytes(task.source_bytes)}
+                          {task.output_bytes ? ` → ${bytes(task.output_bytes)}` : ''}
+                          {savedPct !== null && savedPct > 0 ? (
+                            <span className="tasks-savings-badge">
+                              {t('mediaSavedPercent', { percent: savedPct })}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td data-label={t('tasksColActions')} className="tasks-actions-cell tasks-col-center">
+                          <div className="tasks-row-actions is-single">
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={saving || !canPreview}
+                              onClick={() => {
+                                if (canPreview) setPreview(task.id);
+                              }}
+                            >
+                              <Play size={14} aria-hidden="true" />
+                              {t('mediaReview_preview')}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="tasks-pagination">
+              <div className="tasks-pagination-info">
+                <span>
+                  {t('tasksPageSummary', {
+                    start: paged.start,
+                    end: paged.end,
+                    total: paged.total,
+                  })}
+                </span>
+                {hasFilter ? (
+                  <span>{t('tasksPageFilteredNote', { all: items.length })}</span>
+                ) : null}
+              </div>
+
+              <div className="tasks-pagination-controls">
+                <label className="tasks-pagesize-label">
+                  <span>{t('tasksPageSize')}</span>
+                  <select
+                    value={pageSize}
+                    onChange={event => {
+                      setPageSize(Number(event.target.value));
+                      setPage(1);
+                    }}
+                  >
+                    <option value={10}>10</option>
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                  </select>
+                </label>
+
+                <div className="tasks-page-buttons">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={paged.page <= 1}
+                    onClick={() => setPage(current => Math.max(1, current - 1))}
+                  >
+                    {t('tasksPrevPage')}
+                  </button>
+                  <span className="tasks-page-indicator">{paged.page} / {paged.totalPages}</span>
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={paged.page >= paged.totalPages}
+                    onClick={() => setPage(current => Math.min(paged.totalPages, current + 1))}
+                  >
+                    {t('tasksNextPage')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {reviewed ? (
+        <Modal title={t('mediaReview_preview')} t={t} onClose={() => { if (!saving) setPreview(''); }}>
+          <p className="video-path">{reviewed.path}</p>
+          <video
+            className="review-video"
+            controls
+            playsInline
+            preload="metadata"
+            src={'./api/v1/media-tasks/' + encodeURIComponent(reviewed.id) + '/preview?' + query({ root })}
+          />
+          {reviewed.report?.observations.length ? (
+            <ul>{reviewed.report.observations.map(value => <li key={value}>{t(value)}</li>)}</ul>
+          ) : null}
+          {error ? <ErrorMessage code={error} t={t} /> : null}
+          {reviewed.decision ? (
+            <p role="status">{t('mediaReview_' + reviewed.decision)}</p>
+          ) : (
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button"
+                disabled={saving}
+                onClick={() => void decide(reviewed, 'rework')}
+              >
+                {t('mediaReview_rework')}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={saving || !reviewed.can_approve}
+                onClick={() => void decide(reviewed, 'approved')}
+              >
+                {t('mediaReview_approved')}
+              </button>
+            </div>
+          )}
+        </Modal>
+      ) : null}
+    </section>
+  );
 }

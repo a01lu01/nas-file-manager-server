@@ -30,14 +30,14 @@ export interface FileShareChoice {
   using_encoding?: boolean;
   share?: ShareLink;
 }
-export type ShareKind = 'video' | 'folder' | 'image' | 'office';
+export type ShareKind = 'video' | 'folder' | 'image' | 'office' | 'file';
 export const shareOffice = /\.(?:docx?|xlsx?|pptx?)$/i;
 export const shareImage = /\.(?:jpe?g|png|gif|webp|avif)$/i;
 export function shareRevokeEndpoint(kind: ShareKind, videoID?: string) {
-  return kind === 'video' ? 'videos/' + videoID + '/share/revoke' : (kind === 'office' ? 'image' : kind) + '-shares/revoke';
+  return kind === 'video' ? 'videos/' + videoID + '/share/revoke' : (kind === 'office' || kind === 'file' ? 'image' : kind) + '-shares/revoke';
 }
 export interface FileShareOptions { kind: ShareKind; choices?: FileShareChoice[]; share?: ShareLink }
-export interface SharedFile extends ShareLink { kind: ShareKind; video_id?: string; mapping_revision?: number }
+export interface SharedFile extends ShareLink { kind: ShareKind; reused?: boolean; video_id?: string; mapping_revision?: number }
 export type ShareAccessMode = 'anonymous' | 'registered' | 'account';
 export interface ManagedShare {
   id: string;
@@ -56,7 +56,7 @@ export interface ManagedShare {
 }
 export interface ManagedSharePage { items: ManagedShare[]; next_after?: string }
 export interface Job {
-  id: string; kind: 'copy' | 'move' | 'delete'; state: string; error_code?: string; updated_ms: number;
+  id: string; kind: 'copy' | 'move' | 'delete' | 'acl'; state: string; error_code?: string; updated_ms: number;
   confirmed_items: number; confirmed_bytes: number;
   request: { root_id: string; source_path: string; target_parent?: string; target_name?: string };
   result?: { phase?: string; target_path?: string; active_bytes?: number; active_size?: number };
@@ -64,6 +64,21 @@ export interface Job {
 export interface Upload {
   id: string; root_id: string; path: string; expected_size: number; received_bytes?: number;
   state: string; error_code?: string; final_path?: string; updated_ms: number;
+}
+export interface TaskActivity {
+  id: string;
+  kind: 'copy' | 'move' | 'delete' | 'acl' | 'upload' | 'upload_finalize' | 'protocol_upload' |
+    'media_verification' | 'media_encoding' | 'gallery_scan' | 'gallery_image' | 'monitor_scan';
+  state: string;
+  label?: string;
+  path?: string;
+  protocol?: 'smb' | 'webdav';
+  error_code?: string;
+  cleanup_error_code?: string;
+  expected_size?: number;
+  scanned_entries?: number;
+  updated_ms: number;
+  other_account?: boolean;
 }
 export interface VideoMapping {
   id: string;

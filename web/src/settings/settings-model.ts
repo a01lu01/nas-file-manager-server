@@ -126,20 +126,26 @@ export function registrationSummary(rule: Registration): { suffixes: number; man
   };
 }
 
+export function isShareAddressDirty(config: SettingsResponse, edited: SettingsValues): boolean {
+  const baseShareUrl = config.settings.share_base_url ?? config.share_address?.candidate ?? '';
+  return edited.share_base_url !== undefined && edited.share_base_url !== baseShareUrl;
+}
+
+export function isVolumesDirty(config: SettingsResponse, edited: SettingsValues): boolean {
+  const baseVolumes = config.volumes ?? [];
+  return edited.volumes !== undefined && stableJson(edited.volumes) !== stableJson(baseVolumes);
+}
+
 export function dirtySummary(config: SettingsResponse, edited: SettingsValues): DirtySummary {
   const sections = new Set<ConfigSectionId>();
   let count = 0;
 
-  const baseShareUrl = config.settings.share_base_url ?? config.share_address?.candidate ?? '';
-  const shareChanged = edited.share_base_url !== undefined && edited.share_base_url !== baseShareUrl;
-  if (shareChanged) {
+  if (isShareAddressDirty(config, edited)) {
     sections.add('storage');
     count += 1;
   }
 
-  const baseVolumes = config.volumes ?? [];
-  const volumesChanged = edited.volumes !== undefined && stableJson(edited.volumes) !== stableJson(baseVolumes);
-  if (volumesChanged) {
+  if (isVolumesDirty(config, edited)) {
     sections.add('storage');
     count += 1;
   }

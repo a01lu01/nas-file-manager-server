@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Globe, HardDrive, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { HardDrive, Plus, Trash2 } from 'lucide-react';
 import type { Volume } from '../api';
 import type { Translate } from '../i18n';
 import type { SettingsResponse, ValidationIssue } from './settings-model';
@@ -7,22 +7,18 @@ import type { SettingsResponse, ValidationIssue } from './settings-model';
 interface StorageSectionProps {
   t: Translate;
   config: SettingsResponse;
-  shareBaseUrl: string;
   volumes: Volume[];
   busy: boolean;
   invalidFieldId?: ValidationIssue['fieldId'];
-  onChangeShareBaseUrl: (value: string) => void;
   onChangeVolumes: (volumes: Volume[]) => void;
 }
 
 export function StorageSection({
   t,
   config,
-  shareBaseUrl,
   volumes,
   busy,
   invalidFieldId,
-  onChangeShareBaseUrl,
   onChangeVolumes,
 }: StorageSectionProps) {
   const keyMap = useRef(new WeakMap<object, string>());
@@ -69,51 +65,6 @@ export function StorageSection({
 
   return (
     <div className="settings-stack">
-      {config.share_address ? (
-        <section className="settings-card">
-          <div className="settings-card-header">
-            <div className="settings-card-title">
-              <Globe size={18} aria-hidden="true" />
-              <div>
-                <h3>{t('settingsShareAddress')}</h3>
-                <p className="settings-card-desc">{t('settingsShareAddressHint')}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="button"
-              disabled={busy}
-              onClick={() => onChangeShareBaseUrl('')}
-            >
-              <RotateCcw size={15} aria-hidden="true" />
-              {t('settingsShareAddressReset')}
-            </button>
-          </div>
-          <div className="settings-card-body">
-            <div className="settings-info-strip">
-              <span className="settings-info-label">{t('settingsShareAddressActive')}</span>
-              <code className="settings-info-value"><bdi>{config.share_address.active}</bdi></code>
-            </div>
-            <label className="settings-field">
-              <span>{t('settingsShareAddressURL')}</span>
-              <input
-                type="url"
-                data-field-id="share-base-url"
-                aria-invalid={invalidFieldId === 'share-base-url' || undefined}
-                className={invalidFieldId === 'share-base-url' ? 'is-invalid' : undefined}
-                autoCapitalize="none"
-                spellCheck={false}
-                maxLength={512}
-                disabled={busy}
-                placeholder={config.share_address.candidate}
-                value={shareBaseUrl}
-                onChange={event => onChangeShareBaseUrl(event.target.value.trim())}
-              />
-            </label>
-          </div>
-        </section>
-      ) : null}
-
       <section className="settings-card">
         <div className="settings-card-header">
           <div className="settings-card-title">

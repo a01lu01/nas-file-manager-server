@@ -23,9 +23,11 @@ interface Props {
   ready: boolean;
   inspection?: Inspection;
   disabled: boolean;
+  slotOnly?: boolean;
   t: Translate;
   language: Language;
   onInspected?: (inspection: Inspection) => void;
+  onError?: (code: string) => void;
 }
 
 const formats: Record<string, string> = {
@@ -35,7 +37,31 @@ const formats: Record<string, string> = {
   'video/avi': 'AVI', 'video/mpeg': 'MPEG',
 };
 
-export function HeaderInspection({ root, id, version, state, ready, inspection, disabled, t, language, onInspected }: Props) {
+function inspectionTone(status: Inspection['status']): string {
+  if (status === 'header_recognized') return 'is-ok';
+  if (status === 'unrecognized' || status === 'budget_exceeded') return 'is-warn';
+  return 'is-danger';
+}
+
+export function InspectionBadge({ inspection, t, language }: {
+  inspection?: Inspection;
+  t: Translate;
+  language: Language;
+}) {
+  if (!inspection) return null;
+  const date = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'medium' });
+  const summary = [
+    t(`monitor_inspection_${inspection.status}`),
+    inspection.media_type ? (formats[inspection.media_type] ?? inspection.media_type) : '',
+    inspection.width && inspection.height ? `${inspection.width} × ${inspection.height}` : '',
+  ].filter(Boolean).join(' · ');
+  return <div className="monitor-inspect-summary">
+    <span className={`monitor-badge ${inspectionTone(inspection.status)}`}>{summary}</span>
+    <span className="monitor-path-sub">{t('monitor_inspection_details', { size: bytes(inspection.bytes_read), time: date.format(inspection.checked_ms) })}</span>
+  </div>;
+}
+
+export function HeaderInspection({ root, id, version, state, ready, inspection, disabled, slotOnly = false, t, language, onInspected, onError }: Props) {
   const scope = `${root}\0${id}\0${version}`;
   const active = useRef<AbortController>();
   const [pending, setPending] = useState('');
@@ -54,7 +80,7 @@ export function HeaderInspection({ root, id, version, state, ready, inspection, 
     if (disabled || !eligible || !ready || active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setPending(scope); setFailure(undefined);
+    setPending(scope); setFailure(undefined); onError?.('');
     try {
       const response = await post<{ inspection: Inspection; cached: boolean }>(`file-monitoring/candidates/${encodeURIComponent(id)}/inspect`, { root_id: root, version }, controller.signal);
       if (!controller.signal.aborted && active.current === controller) {
@@ -62,10 +88,27 @@ export function HeaderInspection({ root, id, version, state, ready, inspection, 
         onInspected?.(response.inspection);
       }
     } catch (error) {
-      if (!controller.signal.aborted && active.current === controller) setFailure({ scope, code: reason(error) });
+      if (!controller.signal.aborted && active.current === controller) {
+        const code = reason(error);
+        setFailure({ scope, code });
+        onError?.(code);
+      }
     } finally {
       if (active.current === controller) { active.current = undefined; setPending(''); }
     }
+  }
+  if (slotOnly) {
+    const canInspect = eligible && ready;
+    const buttonLabel = busy ? 'monitor_inspecting' : (!eligible || ready ? 'monitor_action_inspect' : 'monitor_inspection_waiting');
+    const title = eligible ? (ready ? t('monitor_inspect') : t('monitor_inspection_waiting')) : t('monitor_writing');
+    return <div className="monitor-slot-item">
+      <button type="button" className="button" title={title} disabled={disabled || busy || !canInspect} onClick={inspect}>
+        <ScanLine size={14} />{t(buttonLabel)}
+      </button>
+      {busy ? <button type="button" className="button monitor-slot-cancel" aria-label={t('cancel')} title={t('cancel')} onClick={() => active.current?.abort()}>
+        <X size={14} />
+      </button> : null}
+    </div>;
   }
   if (!eligible) return null;
   const action = busy ? 'monitor_inspecting' : 'monitor_inspect';

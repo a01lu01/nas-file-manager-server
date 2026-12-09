@@ -1,7 +1,85 @@
 .settings-page {
   display: grid;
-  gap: 18px;
-  max-width: 1080px;
+  gap: 16px;
+}
+
+.settings-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 22px clamp(16px, 3vw, 26px);
+  border: 1px solid #e4e5f2;
+  border-radius: 12px;
+  background: linear-gradient(115deg, #efefff, #faf8f3);
+}
+
+.settings-hero-intro {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.settings-hero-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.settings-hero-heading > svg {
+  color: #5661ae;
+}
+
+.settings-hero-heading h2 {
+  font-size: 18px;
+  font-weight: 650;
+  color: #252a38;
+}
+
+.settings-hero-desc {
+  color: #393e5b;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.settings-hero-active {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  margin-top: 2px;
+  color: #535b71;
+  font-size: 13px;
+}
+
+.settings-hero-active code {
+  color: #3c4479;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.settings-hero-controls {
+  flex: 1 1 420px;
+  max-width: 580px;
+  min-width: 0;
+}
+
+.settings-hero-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.settings-hero-field {
+  flex: 1 1 260px;
+}
+
+.settings-hero-reset {
+  min-height: 38px;
 }
 
 .settings-error-bar {
@@ -47,7 +125,6 @@
   overflow-x: auto;
   scrollbar-width: thin;
   border-bottom: 1px solid #e2e6ee;
-  margin-top: -6px;
 }
 
 .settings-tabs-group {
@@ -328,6 +405,8 @@
 
 .settings-subcard-list {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  align-items: start;
   gap: 14px;
 }
 
@@ -418,7 +497,15 @@
 
 .settings-watch-list {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
   gap: 12px;
+}
+
+.settings-watch-list > .settings-nested-row {
+  padding: 12px 14px;
+  border: 1px solid #eaedf5;
+  border-radius: 9px;
+  background: #fcfcfe;
 }
 
 .settings-accordion-list {
@@ -567,6 +654,7 @@
 
 .settings-dir-rules {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
   gap: 10px;
 }
 
@@ -588,7 +676,8 @@
 
 .settings-toggle-list {
   display: grid;
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 12px;
 }
 
 .settings-toggle-row {
@@ -724,7 +813,7 @@
 
 .settings-account-search {
   width: auto;
-  max-width: none;
+  max-width: 440px;
   flex: 1 1 220px;
   padding-right: 6px;
 }
@@ -740,6 +829,7 @@
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 10px;
 }
 
@@ -934,6 +1024,19 @@
 }
 
 @media (max-width: 640px) {
+  .settings-hero {
+    padding: 16px;
+  }
+  .settings-hero-controls {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .settings-hero-input-row {
+    align-items: stretch;
+  }
+  .settings-hero-reset {
+    width: 100%;
+  }
   .settings-card-header,
   .settings-card-body {
     padding-inline: 14px;

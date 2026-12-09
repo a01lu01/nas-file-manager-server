@@ -1,24 +1,126 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Copy, Download, File, Folder, FolderPlus, HardDrive, LayoutGrid, List, LoaderCircle, Move as MoveIcon, RotateCw, Search, Share2, Trash2, Upload as UploadIcon, X } from 'lucide-react';
-import { bytes, fileURL, join, parentOf, post, query, reason, request, uploadSources, type Entry, type FileVideoBinding, type Listing, type Root, type UploadSource, type Volume, shareImage, shareOffice } from './api';
-import { defaultVolume, volumeDirectories, volumeLocation, volumePath } from './volume-paths';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  Eye,
+  File,
+  FileArchive,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Film,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  Image,
+  Info,
+  LayoutGrid,
+  List,
+  LoaderCircle,
+  Move as MoveIcon,
+  Music,
+  RotateCcw,
+  RotateCw,
+  Search,
+  Share2,
+  Trash2,
+  Upload as UploadIcon,
+  X,
+} from 'lucide-react';
+import {
+  bytes,
+  fileURL,
+  join,
+  parentOf,
+  post,
+  query,
+  reason,
+  request,
+  shareImage,
+  shareOffice,
+  uploadSources,
+  type Entry,
+  type FileVideoBinding,
+  type Listing,
+  type Root,
+  type UploadSource,
+  type Volume,
+} from './api';
+import { activeVolumes, initialSelectedVolume, volumeLocation, volumePath } from './volume-paths';
 import { Breadcrumb, Empty, ErrorMessage, Modal } from './components';
 import { FileShareDialog, type ShareTarget } from './FileShareDialog';
 import { FolderPicker } from './FolderPicker';
 import type { Language, Translate } from './i18n';
+import {
+  classifyEntry,
+  filterAndSortEntries,
+  isInlinePreviewable,
+  listVolumeSharedFolders,
+  summarizeEntries,
+  truncateMiddleName,
+  type EntryKind,
+  type FileCategory,
+} from './files/file-model';
+import { FilePreviewModal } from './files/FilePreviewModal';
+import './files/files.css';
 
 interface UploadBatch { root: string; directory: string; sources: UploadSource[] }
 type ViewMode = 'list' | 'grid';
 
+const CATEGORY_OPTIONS: FileCategory[] = ['all', 'folder', 'image', 'video', 'document', 'archive'];
+
 function ViewToggle({ mode, change, t }: { mode: ViewMode; change: (mode: ViewMode) => void; t: Translate }) {
   return <div className="file-view-toggle" role="group" aria-label={t('fileView')}>
-    <button className="icon-button" type="button" aria-label={t('fileListView')} aria-pressed={mode === 'list'} onClick={() => change('list')}><List size={18} /></button>
-    <button className="icon-button" type="button" aria-label={t('fileGridView')} aria-pressed={mode === 'grid'} onClick={() => change('grid')}><LayoutGrid size={17} /></button>
+    <button className="icon-button" type="button" aria-label={t('fileListView')} aria-pressed={mode === 'list'} onClick={() => change('list')}><List size={17} /></button>
+    <button className="icon-button" type="button" aria-label={t('fileGridView')} aria-pressed={mode === 'grid'} onClick={() => change('grid')}><LayoutGrid size={16} /></button>
   </div>;
 }
 
-export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; volumes?: Volume[]; t: Translate; language: Language }) {
-  const [volumeID, setVolumeID] = useState(() => defaultVolume(volumes)?.id ?? '');
+function KindIcon({ kind, size = 18 }: { kind: EntryKind; size?: number }) {
+  if (kind === 'folder') return <Folder size={size} />;
+  if (kind === 'image') return <Image size={size} />;
+  if (kind === 'video') return <Film size={size} />;
+  if (kind === 'audio') return <Music size={size} />;
+  if (kind === 'pdf') return <FileText size={size} />;
+  if (kind === 'office') return <FileSpreadsheet size={size} />;
+  if (kind === 'text') return <FileCode2 size={size} />;
+  if (kind === 'archive') return <FileArchive size={size} />;
+  return <File size={size} />;
+}
+
+export function FileBrowser({
+  roots,
+  volumes,
+  selectedVolumeID,
+  volumeSwitchTick = 0,
+  onVolumeChange,
+  t,
+  language,
+}: {
+  roots: Root[];
+  volumes?: Volume[];
+  selectedVolumeID?: string;
+  volumeSwitchTick?: number;
+  onVolumeChange?: (id: string) => void;
+  t: Translate;
+  language: Language;
+}) {
+  const usableVolumes = useMemo(() => activeVolumes(volumes), [volumes]);
+  const [internalVolumeID, setInternalVolumeID] = useState(
+    () => (selectedVolumeID && usableVolumes.some(item => item.id === selectedVolumeID)
+      ? selectedVolumeID
+      : initialSelectedVolume(volumes)?.id) ?? '',
+  );
+  const volumeID = selectedVolumeID && usableVolumes.some(item => item.id === selectedVolumeID)
+    ? selectedVolumeID
+    : internalVolumeID;
+  const volume = usableVolumes.find(item => item.id === volumeID) ?? usableVolumes[0];
+
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     try { return localStorage.getItem('nfm-server-file-view-v1') === 'grid' ? 'grid' : 'list'; }
     catch { return 'list'; }
@@ -27,15 +129,16 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
     setViewMode(mode);
     try { localStorage.setItem('nfm-server-file-view-v1', mode); } catch { /* Preference storage is optional. */ }
   }
+
   const [volumeDirectory, setVolumeDirectory] = useState('.');
-  const volume = volumes?.find(item => item.id === volumeID);
-  const [rootID, setRootID] = useState(() => volume ? volumeLocation(volume, '.')?.rootID ?? '' : '');
-  const root = roots.find(root => root.id === rootID);
+  const [rootID, setRootID] = useState(() => (volume ? volumeLocation(volume, '.')?.rootID ?? '' : ''));
+  const root = roots.find(item => item.id === rootID);
   const activeRootID = root?.id;
   const [path, setPath] = useState('.');
   const [items, setItems] = useState<Entry[]>([]);
   const [mappings, setMappings] = useState<Record<string, FileVideoBinding>>({});
   const [shareTarget, setShareTarget] = useState<ShareTarget>();
+  const [previewItem, setPreviewItem] = useState<Entry>();
   const sharing = root?.video_sharing === true;
   const publishing = sharing && root?.video_publishing === true;
   const [after, setAfter] = useState('');
@@ -46,10 +149,13 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState('');
+  const [category, setCategory] = useState<FileCategory>('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [modal, setModal] = useState<'folder' | 'delete' | 'copy' | 'move' | ''>('');
   const [folderName, setFolderName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const dragDepth = useRef(0);
   const [sort, setSort] = useState<'name' | 'date' | 'size'>('name');
   const [ascending, setAscending] = useState(true);
   const [upload, setUpload] = useState<{ name: string; sent: number; total: number; active: boolean; error: string }>();
@@ -59,11 +165,37 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
   const input = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const operationKey = useRef('');
+  const handledSwitchTick = useRef(volumeSwitchTick);
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; uploader.current?.abort(); };
   }, []);
+
+  useEffect(() => {
+    if (volumeSwitchTick === handledSwitchTick.current) return;
+    handledSwitchTick.current = volumeSwitchTick;
+    if (!volume) return;
+    listing.current?.abort();
+    const location = volumeLocation(volume, '.');
+    setVolumeDirectory('.');
+    setRootID(location?.rootID ?? '');
+    setPath(location?.relative ?? '.');
+    setLoading(Boolean(location?.rootID));
+    setError('');
+    setAfter('');
+    setNext('');
+    setMore(false);
+    setItems([]);
+    setMappings({});
+    setShareTarget(undefined);
+    setPreviewItem(undefined);
+    setSelected([]);
+    setFilter('');
+    setCategory('all');
+    setNotice('');
+  }, [volumeSwitchTick, volume]);
+
   useEffect(() => {
     if (!activeRootID) return;
     const controller = new AbortController();
@@ -73,7 +205,7 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
     request<Listing>(`files?${query({ root: activeRootID, path, after, limit: '200', ...(publishing ? { video_mappings: '1' } : {}) })}`, { signal: controller.signal })
       .then(value => {
         if (controller.signal.aborted) return;
-        setItems(previous => after ? [...previous.filter(item => !value.items.some(next => next.name === item.name)), ...value.items] : value.items);
+        setItems(previous => after ? [...previous.filter(item => !value.items.some(nextItem => nextItem.name === item.name)), ...value.items] : value.items);
         setMappings(previous => {
           const current = { ...(after ? previous : {}) };
           for (const item of value.items) delete current[item.name];
@@ -81,7 +213,7 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
         });
         setNext(value.next_after); setMore(value.more);
       })
-      .catch(error => { if (!controller.signal.aborted) setError(reason(error)); })
+      .catch(failure => { if (!controller.signal.aborted) setError(reason(failure)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => {
       controller.abort();
@@ -102,8 +234,10 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
     setItems([]);
     setMappings({});
     setShareTarget(undefined);
+    setPreviewItem(undefined);
     setSelected([]);
     setFilter('');
+    setCategory('all');
     setNotice('');
   }
 
@@ -113,7 +247,8 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
   function openVolume(target: Volume, directory = '.') {
     if (busy) return;
     const location = volumeLocation(target, directory);
-    setVolumeID(target.id);
+    setInternalVolumeID(target.id);
+    onVolumeChange?.(target.id);
     setVolumeDirectory(directory);
     openLocation(location?.rootID ?? '', location?.relative ?? '.');
   }
@@ -123,48 +258,61 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
     else if (root) openLocation(root.id, directory);
   }
 
-  function goToLocations() {
+  function goToVolumeRoot() {
     if (busy) return;
-    setVolumeID('');
-    setVolumeDirectory('.');
-    openLocation('');
+    if (volume) {
+      openVolume(volume, '.');
+    } else {
+      setVolumeDirectory('.');
+      openLocation('');
+    }
   }
 
   function goBack() {
-    if (displayedPath === '.') goToLocations();
-    else navigate(parentOf(displayedPath));
+    if (displayedPath !== '.') navigate(parentOf(displayedPath));
   }
 
   function refresh() {
-    listing.current?.abort();
-    setAfter('');
-    setSelected([]);
-    setRevision(value => value + 1);
+    if (root) {
+      listing.current?.abort();
+      setAfter('');
+      setSelected([]);
+      setRevision(value => value + 1);
+    }
   }
+
   function editShare(item?: Entry) {
     setShareTarget({
-      kind: !item || item.directory ? 'folder' : shareImage.test(item.name) ? 'image' : shareOffice.test(item.name) ? 'office' : 'video',
+      kind: !item || item.directory ? 'folder' : shareImage.test(item.name) ? 'image' : shareOffice.test(item.name) ? 'office' : /\.(?:mov|mp4)$/i.test(item.name) ? 'video' : 'file',
       root: rootID,
       path: item ? join(path, item.name) : path,
       name: item?.name ?? (path === '.' ? root?.label || rootID : path.split('/').at(-1) ?? path),
       version: item?.version ?? '',
     });
   }
-  function toggle(name: string) { setSelected(previous => previous.includes(name) ? previous.filter(value => value !== name) : [...previous, name]); }
+
+  function toggle(name: string) {
+    setSelected(previous => previous.includes(name) ? previous.filter(value => value !== name) : [...previous, name]);
+  }
   function openModal(value: typeof modal) { setError(''); operationKey.current = crypto.randomUUID(); setModal(value); }
   function sortBy(value: typeof sort) { if (value === sort) setAscending(current => !current); else { setSort(value); setAscending(true); } }
   const can = (permission: string) => !!root && !root.read_only && root.permissions.includes(permission);
   const chosen = items.filter(item => selected.includes(item.name));
-  const collator = useMemo(() => new Intl.Collator(language, { numeric: true }), [language]);
+  const selectedTotalBytes = chosen.reduce((sum, item) => sum + (item.directory ? 0 : item.size), 0);
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }), [language]);
-  const visible = useMemo(() => {
-    const term = filter.toLocaleLowerCase(language);
-    return items.filter(item => item.name.toLocaleLowerCase(language).includes(term)).sort((a, b) => {
-      if (a.directory !== b.directory) return a.directory ? -1 : 1;
-      const value = sort === 'name' ? collator.compare(a.name, b.name) : sort === 'date' ? a.modified_ms - b.modified_ms : a.size - b.size;
-      return (ascending ? value : -value) || collator.compare(a.name, b.name);
-    });
-  }, [items, collator, filter, language, sort, ascending]);
+  const gridDateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'short' }), [language]);
+  const numbers = useMemo(() => new Intl.NumberFormat(language), [language]);
+
+  const visible = useMemo(() => filterAndSortEntries(items, {
+    query: filter,
+    category,
+    sort,
+    ascending,
+    language,
+  }), [items, filter, category, sort, ascending, language]);
+
+  const entrySummary = useMemo(() => summarizeEntries(items), [items]);
+
   async function makeFolder(event: FormEvent) {
     event.preventDefault(); if (!root || busy) return;
     setBusy(true); setError('');
@@ -172,9 +320,10 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
       if (!folderName.trim() || folderName.includes('/') || folderName.includes('\\')) { setError('invalid_path'); setBusy(false); return; }
       await post('directories', { root_id: root.id, path: join(path, folderName) });
       setModal(''); setFolderName(''); setNotice('created'); refresh();
-    } catch (error) { setError(reason(error)); }
+    } catch (failure) { setError(reason(failure)); }
     finally { setBusy(false); }
   }
+
   async function submit(kind: 'delete' | 'copy' | 'move', destination = '.') {
     if (!root || busy) return;
     setBusy(true); setError('');
@@ -189,11 +338,18 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
         accepted.push(item.name);
       }
       setNotice({ copy: 'copied', move: 'moved', delete: 'deleted' }[kind]);
-    } catch (error) { setError(reason(error)); }
+    } catch (failure) { setError(reason(failure)); }
     finally {
       setSelected(previous => previous.filter(name => !accepted.includes(name))); setModal(''); setBusy(false);
     }
   }
+
+  function queueUploadFiles(files: File[]) {
+    if (!rootID || !files.length || batch.current || !can('upload')) return;
+    batch.current = { root: rootID, directory: path, sources: files.map(file => ({ file, key: crypto.randomUUID() })) };
+    void startUpload();
+  }
+
   async function startUpload() {
     const current = batch.current; if (!current || upload?.active) return;
     const controller = new AbortController(); uploader.current = controller;
@@ -203,22 +359,51 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
         if (mounted.current && uploader.current === controller) setUpload({ name, sent, total, active: true, error: '' });
       });
       if (mounted.current && uploader.current === controller) { setUpload(undefined); batch.current = undefined; setNotice('uploadComplete'); refresh(); }
-    } catch (error) {
-      if (mounted.current && uploader.current === controller) setUpload(previous => previous ? { ...previous, active: false, error: controller.signal.aborted ? 'cancelled' : reason(error) } : undefined);
+    } catch (failure) {
+      if (mounted.current && uploader.current === controller) setUpload(previous => previous ? { ...previous, active: false, error: controller.signal.aborted ? 'cancelled' : reason(failure) } : undefined);
     }
   }
+
   async function stopUpload() {
     uploader.current?.abort();
     const current = batch.current;
     if (!current) return;
-    let error = '';
+    let errCode = '';
     for (const source of current.sources) if (source.id) {
-      try { await post(`uploads/${source.id}/cancel`, {}); } catch (failure) { error = reason(failure); }
+      try { await post(`uploads/${source.id}/cancel`, {}); } catch (failure) { errCode = reason(failure); }
     }
     if (!mounted.current) return;
-    if (error) setUpload(previous => previous ? { ...previous, active: false, error } : undefined);
+    if (errCode) setUpload(previous => previous ? { ...previous, active: false, error: errCode } : undefined);
     else { setUpload(undefined); batch.current = undefined; refresh(); }
   }
+
+  const canUploadHere = Boolean(root && can('upload'));
+  function onDragEnter(event: DragEvent<HTMLDivElement>) {
+    if (!canUploadHere || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDragOver(true);
+  }
+  function onDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!canUploadHere || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+  function onDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!canUploadHere || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragOver(false);
+  }
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    if (!canUploadHere) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragOver(false);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    queueUploadFiles(files);
+  }
+
   const feedback = <>
     {error ? <ErrorMessage code={error} t={t} /> : null}
     {notice ? <div className="notice" role="status"><Check size={17} />{t(notice)}<button className="icon-button" aria-label={t('close')} onClick={() => setNotice('')}><X size={15} /></button></div> : null}
@@ -228,89 +413,501 @@ export function FileBrowser({ roots, volumes, t, language }: { roots: Root[]; vo
     </div> : null}
   </>;
 
+  // 卷根或虚拟目录层：直接展示该卷下的共享文件夹
   if (!root) {
-    const locations = volume
-      ? volumeDirectories(volume, volumeDirectory).sort(collator.compare).map(name => ({ id: name, label: name, isVolume: false, open: () => openVolume(volume, join(volumeDirectory, name)) }))
-      : volumes
-        ? volumes.map(item => ({ id: item.id, label: item.label, isVolume: true, open: () => openVolume(item) }))
-        : roots.map(item => ({ id: item.id, label: item.label || item.id, isVolume: false, open: () => openLocation(item.id) }));
-    return <section className="file-page">
+    const shareCards = volume
+      ? listVolumeSharedFolders(volume, volumeDirectory, roots)
+      : roots.map(item => ({ name: item.label || item.id, mountPath: item.id, root: item, isDirectRoot: true }));
+
+    const filteredShares = filter.trim()
+      ? shareCards.filter(card => card.name.toLocaleLowerCase(language).includes(filter.trim().toLocaleLowerCase(language)))
+      : shareCards;
+
+    const writableShares = shareCards.filter(card => card.root && !card.root.read_only && card.root.permissions.includes('write')).length;
+    const shareableShares = shareCards.filter(card => card.root?.video_sharing).length;
+
+    const openShareCard = (card: typeof shareCards[number]) => {
+      if (volume && !card.isDirectRoot) {
+        openVolume(volume, card.mountPath);
+      } else if (card.root) {
+        if (volume) setVolumeDirectory(card.mountPath);
+        openLocation(card.root.id);
+      } else if (volume) {
+        openVolume(volume, card.mountPath);
+      }
+    };
+
+    return <section className="files-page">
+      <section className="files-hero">
+        <div className="files-hero-intro">
+          <div className="files-hero-heading">
+            <HardDrive size={20} />
+            <h2>{t('filesHeroTitle')}</h2>
+            {volume ? <span className="files-hero-pill">{volume.label || volume.id}</span> : null}
+          </div>
+          <p className="files-hero-desc">{t('filesHeroDesc')}</p>
+        </div>
+        <div className="files-hero-right">
+          <div className="files-kpi-grid">
+            <div className="files-kpi">
+              <span className="files-kpi-label">{t('filesKpiVolume')}</span>
+              <strong className="files-kpi-value" title={volume?.label || '—'}>{volume?.label || '—'}</strong>
+            </div>
+            <div className="files-kpi is-brand">
+              <span className="files-kpi-label">{t('filesKpiShares')}</span>
+              <strong className="files-kpi-value">{numbers.format(shareCards.length)}</strong>
+            </div>
+            <div className="files-kpi is-ok">
+              <span className="files-kpi-label">{t('filesKpiWritable')}</span>
+              <strong className="files-kpi-value">{numbers.format(writableShares)}</strong>
+            </div>
+            <div className="files-kpi">
+              <span className="files-kpi-label">{t('filesKpiShareable')}</span>
+              <strong className="files-kpi-value">{numbers.format(shareableShares)}</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {feedback}
-      {volume ? <div className="location-row">
-        <button type="button" className="icon-button" disabled={busy} aria-label={t('back')} onClick={goBack}><ArrowLeft size={19} /></button>
-        <Breadcrumb root={volume.label} path={volumeDirectory} navigate={navigate} onHome={goToLocations} disabled={busy} t={t} />
-        <ViewToggle mode={viewMode} change={changeViewMode} t={t} />
-      </div> : null}
-      {locations.length ? <ul className={volume && viewMode === 'grid' ? 'mapped-locations mapped-grid' : 'mapped-locations'} aria-label={t('locations')}>
-        {locations.map(location => <li key={location.id}>
-          <button type="button" disabled={busy} onClick={location.open}>
-            {location.isVolume ? <HardDrive className="folder-icon" size={22} aria-hidden="true" /> : <Folder className="folder-icon" size={22} aria-hidden="true" />}
-            <span>{location.label}</span>
-            <ChevronRight size={17} aria-hidden="true" />
-          </button>
-        </li>)}
-      </ul> : <Empty>{t('noRoots')}</Empty>}
+
+      <div className="files-card">
+        {volume ? <div className="files-address-bar">
+          {volumeDirectory !== '.' ? <button type="button" className="icon-button files-nav-back" disabled={busy} aria-label={t('back')} onClick={goBack}>
+            <ArrowLeft size={16} />
+          </button> : null}
+          <Breadcrumb root={volume.label || volume.id} path={volumeDirectory} navigate={navigate} onHome={goToVolumeRoot} disabled={busy} t={t} />
+        </div> : null}
+        <div className="files-toolbar">
+          <div className="files-toolbar-left">
+            <label className="files-search-box">
+              <Search size={15} />
+              <input
+                type="search"
+                placeholder={t('search')}
+                value={filter}
+                onChange={event => setFilter(event.target.value)}
+              />
+              {filter ? <button
+                type="button"
+                className="icon-button files-search-clear"
+                aria-label={t('filesResetFilter')}
+                onClick={() => setFilter('')}
+              >
+                <X size={14} />
+              </button> : null}
+            </label>
+          </div>
+          <div className="files-toolbar-right">
+            <ViewToggle mode={viewMode} change={changeViewMode} t={t} />
+          </div>
+        </div>
+
+        {!shareCards.length ? <Empty>{t('noRoots')}</Empty>
+          : !filteredShares.length ? <div className="files-empty-filtered">
+            <p>{t('noMatch')}</p>
+            <button type="button" className="button" onClick={() => setFilter('')}>
+              <RotateCcw size={14} />
+              {t('filesResetFilter')}
+            </button>
+          </div>
+          : viewMode === 'grid' ? <ul className="files-share-grid" aria-label={t('locations')}>
+            {filteredShares.map(card => {
+              const writable = Boolean(card.root && !card.root.read_only && (card.root.permissions.includes('write') || card.root.permissions.includes('upload')));
+              return <li key={card.mountPath}>
+                <button type="button" className="files-share-card" disabled={busy} onClick={() => openShareCard(card)}>
+                  <span className="files-kind-icon is-large is-folder"><FolderOpen size={26} /></span>
+                  <span className="files-share-card-meta">
+                    <span className="files-share-card-title">{card.name}</span>
+                    {card.root ? <span className="files-share-card-tags">
+                      <span className={`files-mini-tag ${writable ? 'is-ok' : 'is-warn'}`}>
+                        {t(writable ? 'filesPermReadWrite' : 'filesPermReadOnly')}
+                      </span>
+                      {card.root.monitoring ? <span className="files-mini-tag is-brand">{t('filesTagMonitored')}</span> : null}
+                      {card.root.video_sharing ? <span className="files-mini-tag">{t('filesTagShareable')}</span> : null}
+                    </span> : null}
+                  </span>
+                  <ChevronRight size={17} aria-hidden="true" />
+                </button>
+              </li>;
+            })}
+          </ul> : <div className="files-table-wrap">
+            <table className="files-table">
+              <thead>
+                <tr>
+                  <th>{t('name')}</th>
+                  <th>{t('shares_col_rules')}</th>
+                  <th className="files-col-center">{t('filesColActions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredShares.map(card => {
+                  const writable = Boolean(card.root && !card.root.read_only && (card.root.permissions.includes('write') || card.root.permissions.includes('upload')));
+                  return <tr key={card.mountPath}>
+                    <td data-label={t('name')}>
+                      <div className="files-name-cell">
+                        <span className="files-kind-icon is-folder"><FolderOpen size={18} /></span>
+                        <button type="button" className="files-name-btn" disabled={busy} onClick={() => openShareCard(card)}>
+                          {card.name}
+                        </button>
+                      </div>
+                    </td>
+                    <td data-label={t('shares_col_rules')}>
+                      {card.root ? <div className="files-share-card-tags">
+                        <span className={`files-mini-tag ${writable ? 'is-ok' : 'is-warn'}`}>
+                          {t(writable ? 'filesPermReadWrite' : 'filesPermReadOnly')}
+                        </span>
+                        {card.root.monitoring ? <span className="files-mini-tag is-brand">{t('filesTagMonitored')}</span> : null}
+                        {card.root.video_sharing ? <span className="files-mini-tag">{t('filesTagShareable')}</span> : null}
+                      </div> : <span className="muted">—</span>}
+                    </td>
+                    <td data-label={t('filesColActions')} className="files-col-center">
+                      <button type="button" className="button" disabled={busy} onClick={() => openShareCard(card)}>
+                        {t('filesActionPreview')}
+                        <ChevronRight size={14} />
+                      </button>
+                    </td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+          </div>}
+
+        <div className="files-footer">
+          <div className="files-footer-meta">
+            <span>{t('listed', { count: filteredShares.length })}</span>
+          </div>
+        </div>
+      </div>
     </section>;
   }
 
   const allVisibleSelected = visible.length > 0 && visible.every(item => selected.includes(item.name));
   const selectAll = <input type="checkbox" aria-label={t('selectAll')} checked={allVisibleSelected} onChange={() => setSelected(allVisibleSelected ? [] : visible.map(item => item.name))} />;
   const selectionInput = (item: Entry) => <input type="checkbox" aria-label={t('select', { name: item.name })} checked={selected.includes(item.name)} onChange={() => toggle(item.name)} />;
-  const entryLink = (item: Entry) => item.directory
-    ? <button onClick={() => navigate(join(displayedPath, item.name))}>{item.name}</button>
-    : <a href={fileURL(rootID, join(path, item.name), item.version)} download>{item.name}</a>;
-  const entryIcon = (item: Entry, size: number) => item.directory ? <Folder className="folder-icon" size={size} aria-hidden="true" /> : <File className="file-icon" size={size} aria-hidden="true" />;
-  const entryMapping = (item: Entry) => Object.hasOwn(mappings, item.name) ? <span className="file-mapping">{t(mappings[item.name].current ? 'file_share_mapped' : 'file_share_previous')}</span> : null;
-  const entryActions = (item: Entry) => <>
-    {sharing && (item.directory || shareImage.test(item.name) || shareOffice.test(item.name) || publishing && /\.(?:mov|mp4)$/i.test(item.name)) ? <button type="button" className="icon-button" title={t('file_share')} aria-label={t('file_share_named', { name: item.name })} onClick={() => editShare(item)}><Share2 size={17} /></button> : null}
-    {!item.directory && root.permissions.includes('read') ? <a className="icon-button" href={fileURL(rootID, join(path, item.name), item.version)} download aria-label={t('download')}><Download size={17} /></a> : null}
-  </>;
-  const empty = loading && !items.length ? <Empty loading>{t('loading')}</Empty> : !error && !visible.length ? <Empty>{t(filter ? 'noMatch' : 'empty')}</Empty> : null;
-  return <section className="file-page">
-    <div className="location-row">
-      <button type="button" className="icon-button" disabled={busy} aria-label={t('back')} onClick={goBack}><ArrowLeft size={19} /></button>
-      <Breadcrumb root={volume?.label || root.label || root.id} path={displayedPath} navigate={navigate} onHome={goToLocations} disabled={busy} t={t} />
-    </div>
-    <div className="toolbar"><label className="search"><Search size={17} /><input type="search" placeholder={t('search')} value={filter} onChange={event => setFilter(event.target.value)} /></label><div className="toolbar-actions">
-      <button className="primary" disabled={!can('upload') || !!upload} onClick={() => input.current?.click()}><UploadIcon size={17} />{t('upload')}</button>
-      <button className="button" disabled={!can('upload')} onClick={() => openModal('folder')}><FolderPlus size={17} />{t('newFolder')}</button>
-      {sharing ? <button className="button" disabled={busy} onClick={() => editShare()}><Share2 size={17} />{t('file_share_this_folder')}</button> : null}
-      <ViewToggle mode={viewMode} change={changeViewMode} t={t} />
-      <button className="icon-button refresh-button" aria-label={t('refresh')} disabled={loading || busy} onClick={refresh}><RotateCw size={17} className={loading ? 'spin' : ''} /></button>
-    </div></div>
+  const openEntry = (item: Entry) => {
+    if (item.directory) {
+      navigate(join(displayedPath, item.name));
+    } else {
+      setPreviewItem(item);
+    }
+  };
+  const entryMapping = (item: Entry) => Object.hasOwn(mappings, item.name)
+    ? <span className="files-mini-tag is-brand">{t(mappings[item.name].current ? 'file_share_mapped' : 'file_share_previous')}</span>
+    : null;
+  const writableRoot = !root.read_only && (root.permissions.includes('write') || root.permissions.includes('upload'));
+  const hasLocalFilters = Boolean(filter || category !== 'all');
+  const emptyNode = loading && !items.length
+    ? <Empty loading>{t('loading')}</Empty>
+    : !error && !items.length ? <Empty>{t('empty')}</Empty>
+    : !error && !visible.length ? <div className="files-empty-filtered">
+      <p>{t('noMatch')}</p>
+      <button type="button" className="button" onClick={() => { setFilter(''); setCategory('all'); }}>
+        <RotateCcw size={14} />
+        {t('filesResetFilter')}
+      </button>
+    </div> : null;
+
+  return <section className="files-page">
+    <section className="files-hero">
+      <div className="files-hero-intro">
+        <div className="files-hero-heading">
+          <FolderOpen size={20} />
+          <h2>{t('filesHeroTitle')}</h2>
+          {volume ? <span className="files-hero-pill">{volume.label || volume.id}</span> : null}
+          <span className={`files-hero-pill ${writableRoot ? 'is-rw' : 'is-ro'}`}>
+            {t(writableRoot ? 'filesPermReadWrite' : 'filesPermReadOnly')}
+          </span>
+        </div>
+        <p className="files-hero-desc">{t('filesHeroDesc')}</p>
+      </div>
+      <div className="files-hero-right">
+        <div className="files-kpi-grid">
+          <div className="files-kpi">
+            <span className="files-kpi-label">{t('filesKpiItems')}</span>
+            <strong className="files-kpi-value">{numbers.format(entrySummary.total)}</strong>
+          </div>
+          <div className="files-kpi is-brand">
+            <span className="files-kpi-label">{t('filesKpiFolders')}</span>
+            <strong className="files-kpi-value">{numbers.format(entrySummary.folders)}</strong>
+          </div>
+          <div className="files-kpi is-ok">
+            <span className="files-kpi-label">{t('filesKpiFiles')}</span>
+            <strong className="files-kpi-value">{numbers.format(entrySummary.files)}</strong>
+          </div>
+          <div className="files-kpi">
+            <span className="files-kpi-label">{t('filesKpiSize')}</span>
+            <strong className="files-kpi-value">{bytes(entrySummary.totalBytes)}</strong>
+          </div>
+        </div>
+        <button type="button" className="button files-hero-refresh" aria-label={t('refresh')} disabled={loading || busy} onClick={refresh}>
+          <RotateCw size={15} className={loading ? 'spin' : undefined} />
+          {t('refresh')}
+        </button>
+      </div>
+    </section>
+
     <input ref={input} type="file" multiple hidden onChange={event => {
       const files = Array.from(event.target.files ?? []); event.target.value = '';
-      if (!files.length || batch.current) return;
-      batch.current = { root: rootID, directory: path, sources: files.map(file => ({ file, key: crypto.randomUUID() })) };
-      void startUpload();
+      queueUploadFiles(files);
     }} />
-    {can('upload') ? <p className="upload-note">{t('uploadHint')}</p> : null}
+
     {feedback}
-    <div className="selection-row"><span>{t(selected.length ? 'selected' : 'listed', { count: selected.length || items.length })}</span>{selected.length ? <div><button className="text-button" disabled={busy} onClick={() => setSelected([])}>{t('clearSelection')}</button><button className="button" disabled={busy || !can('copy') || !can('jobs')} onClick={() => openModal('copy')}><Copy size={15} />{t('copy')}</button>{root?.capabilities?.includes('jobs.move') ? <button className="button" disabled={busy} onClick={() => openModal('move')}><MoveIcon size={15} />{t('typeMove')}</button> : null}<button className="button danger-text" disabled={busy || !can('delete') || !can('jobs')} onClick={() => openModal('delete')}><Trash2 size={15} />{t('delete')}</button></div> : null}</div>
-    {viewMode === 'list' ? <div className="file-table-wrap">
-      <table className={sharing ? "file-table with-share-actions" : "file-table"}><thead><tr><th className="checkbox-cell">{selectAll}</th>
-        {(['name', 'date', 'size'] as const).map(value => <th key={value} className={`column-${value}`} aria-sort={sort === value ? ascending ? 'ascending' : 'descending' : 'none'}><button onClick={() => sortBy(value)}>{t(value)}{sort === value ? <ChevronDown size={13} className={ascending ? 'ascending' : ''} /> : null}</button></th>)}<th className="action-cell" />
-      </tr></thead><tbody>
-        {visible.map(item => <tr key={item.name} className={selected.includes(item.name) ? 'is-selected' : ''}>
-          <td className="checkbox-cell">{selectionInput(item)}</td><td className="column-name"><div className="filename">{entryIcon(item, 22)}{entryLink(item)}{entryMapping(item)}</div></td>
-          <td className="column-date">{dateFormat.format(item.modified_ms)}</td><td className="column-size">{item.directory ? '—' : bytes(item.size)}</td><td className="action-cell">{entryActions(item)}</td>
-        </tr>)}
-      </tbody></table>{empty}
-    </div> : <>
-      <div className="file-grid-tools"><label>{selectAll} {t('selectAll')}</label>
-        <div className="file-grid-sort">
-          <select aria-label={t('fileSort')} value={sort} onChange={event => sortBy(event.target.value as typeof sort)}>
-            {(['name', 'date', 'size'] as const).map(value => <option key={value} value={value}>{t(value)}</option>)}
-          </select>
-          <button type="button" className="icon-button" aria-label={t(ascending ? 'fileDescending' : 'fileAscending')} onClick={() => setAscending(value => !value)}><ChevronDown size={16} className={ascending ? 'ascending' : ''} /></button>
+
+    <div
+      className={`files-card${dragOver ? ' is-drag-over' : ''}`}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dragOver ? <div className="files-drop-overlay" aria-hidden="true">
+        <div className="files-drop-box">
+          <UploadIcon size={34} />
+          <strong>{t('filesDropTitle')}</strong>
+          <span>{t('filesDropSub', { folder: displayedPath === '.' ? (root.label || root.id) : displayedPath })}</span>
+        </div>
+      </div> : null}
+
+      <div className="files-address-bar">
+        {displayedPath !== '.' ? <button type="button" className="icon-button files-nav-back" disabled={busy} aria-label={t('back')} onClick={goBack}>
+          <ArrowLeft size={16} />
+        </button> : null}
+        <Breadcrumb
+          root={volume?.label || root.label || root.id}
+          path={displayedPath}
+          navigate={navigate}
+          onHome={volume ? goToVolumeRoot : undefined}
+          disabled={busy}
+          t={t}
+        />
+      </div>
+
+      <div className="files-toolbar">
+        <div className="files-toolbar-left">
+          <label className="files-search-box">
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder={t('search')}
+              value={filter}
+              onChange={event => setFilter(event.target.value)}
+            />
+            {filter ? <button
+              type="button"
+              className="icon-button files-search-clear"
+              aria-label={t('filesResetFilter')}
+              onClick={() => setFilter('')}
+            >
+              <X size={14} />
+            </button> : null}
+          </label>
+          <div className="files-cat-pills" role="group" aria-label={t('fileView')}>
+            {CATEGORY_OPTIONS.map(cat => <button
+              key={cat}
+              type="button"
+              className={`files-cat-pill${category === cat ? ' active' : ''}`}
+              aria-pressed={category === cat}
+              onClick={() => setCategory(cat)}
+            >
+              {t(`filesCat_${cat}`)}
+            </button>)}
+          </div>
+        </div>
+        <div className="files-toolbar-right">
+          <button type="button" className="primary" disabled={!can('upload') || !!upload} onClick={() => input.current?.click()}>
+            <UploadIcon size={15} />{t('upload')}
+          </button>
+          <button type="button" className="button" disabled={!can('upload')} onClick={() => openModal('folder')}>
+            <FolderPlus size={15} />{t('newFolder')}
+          </button>
+          {sharing ? <button type="button" className="button" disabled={busy} onClick={() => editShare()}>
+            <Share2 size={15} />{t('file_share_this_folder')}
+          </button> : null}
+          <ViewToggle mode={viewMode} change={changeViewMode} t={t} />
         </div>
       </div>
-      <ul className="file-grid">{visible.map(item => <li key={item.name} className={selected.includes(item.name) ? 'is-selected' : ''}>
-        <div className="file-grid-actions">{selectionInput(item)}<div>{entryActions(item)}</div></div>
-        <div className="file-grid-name">{entryIcon(item, 38)}{entryLink(item)}{entryMapping(item)}</div>
-      </li>)}</ul>{empty}
-    </>}
-    {more ? <div className="load-more"><button className="button" disabled={loading} onClick={() => setAfter(next)}>{loading ? <LoaderCircle className="spin" size={16} /> : null}{t(loading ? 'loading' : 'loadMore')}</button></div> : null}
+
+      {can('upload') ? <div className="files-upload-hint">
+        <Info size={14} />
+        <span>{t('uploadHint')}</span>
+      </div> : null}
+
+      {selected.length > 0 ? <div className="files-batch-bar">
+        <span>{t('filesSelectedSummary', { count: selected.length, size: bytes(selectedTotalBytes) })}</span>
+        <div className="files-batch-actions">
+          <button type="button" className="text-button" disabled={busy} onClick={() => setSelected([])}>{t('clearSelection')}</button>
+          <button type="button" className="button" disabled={busy || !can('copy') || !can('jobs')} onClick={() => openModal('copy')}>
+            <Copy size={14} />{t('copy')}
+          </button>
+          {root.capabilities?.includes('jobs.move') ? <button type="button" className="button" disabled={busy} onClick={() => openModal('move')}>
+            <MoveIcon size={14} />{t('typeMove')}
+          </button> : null}
+          <button type="button" className="button danger-text" disabled={busy || !can('delete') || !can('jobs')} onClick={() => openModal('delete')}>
+            <Trash2 size={14} />{t('delete')}
+          </button>
+        </div>
+      </div> : null}
+
+      {viewMode === 'list' ? (
+        visible.length ? <div className="files-table-wrap">
+          <table className="files-table">
+            <thead>
+              <tr>
+                <th className="files-checkbox-col">{selectAll}</th>
+                {(['name', 'size', 'date'] as const).map(value => (
+                  <th
+                    key={value}
+                    className={value === 'date' ? 'files-col-center' : undefined}
+                    aria-sort={sort === value ? (ascending ? 'ascending' : 'descending') : 'none'}
+                  >
+                    <button type="button" className={`files-sort-btn${sort === value ? ' is-sorted' : ''}`} onClick={() => sortBy(value)}>
+                      {t(value)}
+                      {sort === value ? <ChevronDown size={13} className={ascending ? 'ascending' : ''} /> : null}
+                    </button>
+                  </th>
+                ))}
+                <th className="files-col-center">{t('filesColActions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map(item => {
+                const kind = classifyEntry(item);
+                const previewable = isInlinePreviewable(item);
+                const canDownload = !item.directory && root.permissions.includes('read');
+                return <tr key={item.name} className={selected.includes(item.name) ? 'is-selected' : ''}>
+                  <td className="files-checkbox-col">{selectionInput(item)}</td>
+                  <td data-label={t('name')}>
+                    <div className="files-name-cell">
+                      <span className={`files-kind-icon is-${kind}`}><KindIcon kind={kind} size={18} /></span>
+                      <button type="button" className="files-name-btn" onClick={() => openEntry(item)}>{item.name}</button>
+                      {entryMapping(item)}
+                    </div>
+                  </td>
+                  <td data-label={t('size')} className="files-num-cell">{item.directory ? '—' : bytes(item.size)}</td>
+                  <td data-label={t('date')} className="files-time-cell files-col-center">{dateFormat.format(item.modified_ms)}</td>
+                  <td data-label={t('filesColActions')} className="files-actions-cell files-col-center">
+                    <div className="files-row-actions">
+                      <button
+                        type="button"
+                        className="button"
+                        title={t('filesActionPreview')}
+                        disabled={!previewable}
+                        onClick={() => previewable && setPreviewItem(item)}
+                      >
+                        <Eye size={13} />
+                        {t('filesActionPreview')}
+                      </button>
+                      <button
+                        type="button"
+                        className="button"
+                        title={t('file_share_named', { name: item.name })}
+                        disabled={!sharing}
+                        onClick={() => editShare(item)}
+                      >
+                        <Share2 size={13} />
+                        {t('filesActionShare')}
+                      </button>
+                      {canDownload ? <a
+                        className="button"
+                        href={fileURL(rootID, join(path, item.name), item.version)}
+                        download
+                        title={t('download')}
+                      >
+                        <Download size={13} />
+                        {t('filesActionDownload')}
+                      </a> : <button type="button" className="button" disabled>
+                        <Download size={13} />
+                        {t('filesActionDownload')}
+                      </button>}
+                    </div>
+                  </td>
+                </tr>;
+              })}
+            </tbody>
+          </table>
+        </div> : emptyNode
+      ) : (
+        <>
+          <div className="files-grid-bar">
+            <label className="files-grid-select-all">{selectAll} {t('selectAll')}</label>
+            <div className="file-grid-sort">
+              <select aria-label={t('fileSort')} value={sort} onChange={event => sortBy(event.target.value as typeof sort)}>
+                {(['name', 'date', 'size'] as const).map(value => <option key={value} value={value}>{t(value)}</option>)}
+              </select>
+              <button type="button" className="icon-button" aria-label={t(ascending ? 'fileDescending' : 'fileAscending')} onClick={() => setAscending(value => !value)}>
+                <ChevronDown size={16} className={ascending ? 'ascending' : ''} />
+              </button>
+            </div>
+          </div>
+          {visible.length ? <ul className="files-grid">
+            {visible.map(item => {
+              const kind = classifyEntry(item);
+              const canDownload = !item.directory && root.permissions.includes('read');
+              return <li key={item.name} className={`files-grid-item${selected.includes(item.name) ? ' is-selected' : ''}`}>
+                <div className="files-grid-top">
+                  <div className="files-grid-top-left">
+                    {selectionInput(item)}
+                    {entryMapping(item)}
+                  </div>
+                  <div className="files-grid-mini-ops">
+                    {!item.directory ? <button type="button" className="icon-button" title={t('filesActionPreview')} aria-label={t('filesActionPreview')} onClick={() => setPreviewItem(item)}>
+                      <Eye size={15} />
+                    </button> : null}
+                    {sharing ? <button type="button" className="icon-button" title={t('file_share')} aria-label={t('file_share_named', { name: item.name })} onClick={() => editShare(item)}>
+                      <Share2 size={15} />
+                    </button> : null}
+                    {canDownload ? <a className="icon-button" href={fileURL(rootID, join(path, item.name), item.version)} download aria-label={t('download')}>
+                      <Download size={15} />
+                    </a> : null}
+                  </div>
+                </div>
+                <button type="button" className="files-grid-trigger" title={item.name} onClick={() => openEntry(item)}>
+                  {kind === 'image' && canDownload ? (
+                    <img className="files-grid-thumb" src={fileURL(rootID, join(path, item.name), item.version)} alt="" loading="lazy" />
+                  ) : (
+                    <span className={`files-kind-icon is-large is-${kind}`}><KindIcon kind={kind} size={26} /></span>
+                  )}
+                  <span className="files-grid-title">{truncateMiddleName(item.name)}</span>
+                </button>
+                <div className="files-grid-meta">
+                  <span>{item.directory ? t('filesCat_folder') : bytes(item.size)}</span>
+                  <span>{gridDateFormat.format(item.modified_ms)}</span>
+                </div>
+              </li>;
+            })}
+          </ul> : emptyNode}
+        </>
+      )}
+
+      <div className="files-footer">
+        <div className="files-footer-meta">
+          <span>{t('listed', { count: visible.length })}</span>
+          {hasLocalFilters ? <>
+            <span>·</span>
+            <span>{t('filesKpiItems')}: {numbers.format(items.length)}</span>
+          </> : null}
+        </div>
+        {more ? <button type="button" className="button" disabled={loading} onClick={() => setAfter(next)}>
+          {loading ? <LoaderCircle className="spin" size={15} /> : null}
+          {t(loading ? 'loading' : 'loadMore')}
+        </button> : null}
+      </div>
+    </div>
+
+    {previewItem ? <FilePreviewModal
+      rootID={rootID}
+      path={path}
+      item={previewItem}
+      items={visible}
+      canShare={sharing}
+      canRead={root.permissions.includes('read')}
+      onNavigate={setPreviewItem}
+      onShare={entry => { setPreviewItem(undefined); editShare(entry); }}
+      onClose={() => setPreviewItem(undefined)}
+      t={t}
+      language={language}
+    /> : null}
     {shareTarget ? <FileShareDialog target={shareTarget} t={t} language={language} onClose={() => setShareTarget(undefined)} onChanged={refresh} /> : null}
     {modal === 'folder' ? <Modal title={t('newFolder')} t={t} busy={busy} onClose={() => setModal('')}><form onSubmit={makeFolder}><label className="field">{t('folderName')}<input required autoComplete="off" value={folderName} maxLength={255} onChange={event => setFolderName(event.target.value)} /></label>{error ? <ErrorMessage code={error} t={t} /> : null}<div className="modal-actions"><button type="button" className="button" disabled={busy} onClick={() => setModal('')}>{t('cancel')}</button><button className="primary" disabled={busy}>{t(busy ? 'busy' : 'create')}</button></div></form></Modal> : null}
     {modal === 'delete' ? <Modal title={t('deleteTitle')} t={t} busy={busy} onClose={() => setModal('')}><p className="modal-description">{t('deleteHint')}</p><ul className="name-list">{chosen.map(item => <li key={item.name}>{item.name}</li>)}</ul><div className="modal-actions"><button className="button" disabled={busy} onClick={() => setModal('')}>{t('cancel')}</button><button className="danger" disabled={busy} onClick={() => submit('delete')}>{t(busy ? 'busy' : 'delete')}</button></div></Modal> : null}

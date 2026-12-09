@@ -5,6 +5,14 @@ export function defaultVolume(volumes: Volume[] | undefined) {
     (volume.id === 'volume1' || volume.label === '/volume1' || volume.label === 'volume1'));
 }
 
+export function activeVolumes(volumes: Volume[] | undefined): Volume[] {
+  return (volumes ?? []).filter(volume => volume.locations.length > 0);
+}
+
+export function initialSelectedVolume(volumes: Volume[] | undefined): Volume | undefined {
+  return defaultVolume(volumes) ?? activeVolumes(volumes)[0];
+}
+
 export function volumeLocation(volume: Volume, path: string) {
   const directory = path === '.' ? '' : path;
   for (const location of volume.locations) {

@@ -1,0 +1,772 @@
+/* 全局暗色主题覆盖层：当 <html data-theme="dark"> 时接管所有页面容器、边框、表单与语义色调 */
+
+:root[data-theme='dark'] {
+  color: #e6e9f2;
+  background: #0f121a;
+  --brand: #7984e8;
+  --brand-soft: rgba(121, 132, 232, 0.18);
+  --line: #272d3d;
+  --muted: #939cb2;
+}
+
+:root[data-theme='dark'] body {
+  background: #0f121a;
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] button:focus-visible,
+:root[data-theme='dark'] a:focus-visible,
+:root[data-theme='dark'] input:focus-visible,
+:root[data-theme='dark'] select:focus-visible,
+:root[data-theme='dark'] summary:focus-visible {
+  outline-color: #7984e8;
+}
+
+/* 侧栏与基础控件 */
+:root[data-theme='dark'] .sidebar {
+  background: #141824;
+  border-color: #252b3b;
+}
+
+:root[data-theme='dark'] .brand {
+  color: #f0f2f8;
+}
+
+:root[data-theme='dark'] .brand-version {
+  color: #939cb2;
+}
+
+:root[data-theme='dark'] .main-nav button {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .main-nav .active {
+  background: rgba(121, 132, 232, 0.2);
+  color: #b4bcf8;
+}
+
+:root[data-theme='dark'] .main-nav-sub {
+  border-left-color: #2a3146;
+}
+
+:root[data-theme='dark'] .main-nav-sub button {
+  color: #96a0b8;
+}
+
+:root[data-theme='dark'] .main-nav-sub-count {
+  background: #23293a;
+  color: #b5bdd2;
+}
+
+:root[data-theme='dark'] .main-nav-sub button.active {
+  background: rgba(121, 132, 232, 0.2);
+  color: #b4bcf8;
+}
+
+:root[data-theme='dark'] .main-nav-sub button.active .main-nav-sub-count {
+  background: rgba(121, 132, 232, 0.28);
+  color: #cdd4fc;
+}
+
+:root[data-theme='dark'] .sidebar-footer {
+  border-top-color: #252b3b;
+}
+
+:root[data-theme='dark'] .sidebar-footer .text-button {
+  color: #9aa2b8;
+}
+
+:root[data-theme='dark'] .language,
+:root[data-theme='dark'] .theme-toggle,
+:root[data-theme='dark'] .root-select,
+:root[data-theme='dark'] .button,
+:root[data-theme='dark'] .refresh-button {
+  background: #1b2030;
+  border-color: #2c3347;
+  color: #d7dceb;
+}
+
+:root[data-theme='dark'] .primary {
+  background: #6772db;
+  border-color: #6772db;
+  color: #fff;
+}
+
+:root[data-theme='dark'] .danger {
+  background: #c24957;
+  border-color: #c24957;
+  color: #fff;
+}
+
+:root[data-theme='dark'] .danger-text {
+  color: #ef838f;
+}
+
+:root[data-theme='dark'] .icon-button {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .login-page {
+  background: #0f121a;
+}
+
+:root[data-theme='dark'] .login-panel {
+  background: #161b28;
+  border-color: #272d3d;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme='dark'] .login-panel > p {
+  color: #96a0b6;
+}
+
+:root[data-theme='dark'] .field {
+  color: #b6bfd3;
+}
+
+:root[data-theme='dark'] .field input,
+:root[data-theme='dark'] .search,
+:root[data-theme='dark'] .file-grid-sort select {
+  background: #111520;
+  border-color: #2c3347;
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .search input {
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] dialog {
+  background: #171c2a;
+  border-color: #2d3448;
+  color: #e6e9f2;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+}
+
+:root[data-theme='dark'] dialog::backdrop {
+  background: rgba(6, 8, 15, 0.72);
+}
+
+:root[data-theme='dark'] .modal-description {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .name-list {
+  background: #111520;
+}
+
+:root[data-theme='dark'] .error {
+  background: rgba(194, 73, 87, 0.16);
+  color: #f3939d;
+}
+
+:root[data-theme='dark'] .notice {
+  background: rgba(56, 148, 108, 0.18);
+  color: #7cd4aa;
+}
+
+/* 文件浏览、分享与基础列表 */
+:root[data-theme='dark'] .mapped-locations,
+:root[data-theme='dark'] .file-table-wrap,
+:root[data-theme='dark'] .upload-progress,
+:root[data-theme='dark'] .file-view-toggle,
+:root[data-theme='dark'] .file-grid li,
+:root[data-theme='dark'] .mapped-locations.mapped-grid li,
+:root[data-theme='dark'] .share-manager-toolbar,
+:root[data-theme='dark'] .share-manager-row,
+:root[data-theme='dark'] .record-filters,
+:root[data-theme='dark'] .task-list,
+:root[data-theme='dark'] .monitor-standalone-toolbar,
+:root[data-theme='dark'] .monitor-toolbar {
+  background: #161b28;
+  border-color: #272d3d;
+}
+
+:root[data-theme='dark'] .file-table thead {
+  background: #1c2232;
+  color: #959eb4;
+}
+
+:root[data-theme='dark'] .file-table td {
+  border-bottom-color: #222839;
+}
+
+:root[data-theme='dark'] .breadcrumb button[aria-current] {
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .is-selected,
+:root[data-theme='dark'] .file-grid li.is-selected {
+  background: rgba(121, 132, 232, 0.16);
+}
+
+:root[data-theme='dark'] progress::-webkit-progress-bar {
+  background: #23293a;
+}
+
+:root[data-theme='dark'] .share-manager-toolbar label {
+  color: #a9b2c7;
+}
+
+:root[data-theme='dark'] .share-manager-toolbar select {
+  background: #111520;
+  border-color: #2c3347;
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .share-manager-location,
+:root[data-theme='dark'] .share-manager-details {
+  color: #949db3;
+}
+
+:root[data-theme='dark'] .share-manager-details > span:first-child {
+  background: #23293a;
+  color: #b7c0d6;
+}
+
+:root[data-theme='dark'] .share-status-active {
+  background: rgba(56, 148, 108, 0.22) !important;
+  color: #7ad3a9 !important;
+}
+
+/* 通用状态胶囊 */
+:root[data-theme='dark'] .status {
+  background: #23293a;
+  color: #b8c0d5;
+}
+
+:root[data-theme='dark'] .status-running,
+:root[data-theme='dark'] .status-receiving,
+:root[data-theme='dark'] .status-leased,
+:root[data-theme='dark'] .status-monitor_initializing,
+:root[data-theme='dark'] .status-monitor_reconciling {
+  background: rgba(121, 132, 232, 0.22);
+  color: #b2bbf8;
+}
+
+:root[data-theme='dark'] .status-failed,
+:root[data-theme='dark'] .status-needs_verification,
+:root[data-theme='dark'] .status-monitor_degraded,
+:root[data-theme='dark'] .status-monitor_scan_paused {
+  background: rgba(194, 73, 87, 0.2);
+  color: #f3939d;
+}
+
+:root[data-theme='dark'] .status-completed,
+:root[data-theme='dark'] .status-succeeded {
+  background: rgba(56, 148, 108, 0.2);
+  color: #7ad3a9;
+}
+
+/* 任务中心 + 文件监测 + 设置 + API 中心顶部渐变主卡 */
+:root[data-theme='dark'] .tasks-hero,
+:root[data-theme='dark'] .monitor-hero,
+:root[data-theme='dark'] .settings-hero,
+:root[data-theme='dark'] .api-intro {
+  background: linear-gradient(120deg, #1b2038, #1a1e2a);
+  border-color: #2d344c;
+}
+
+:root[data-theme='dark'] .tasks-hero-heading h2,
+:root[data-theme='dark'] .monitor-hero-heading h2,
+:root[data-theme='dark'] .settings-hero-heading h2,
+:root[data-theme='dark'] .settings-section-header h2,
+:root[data-theme='dark'] .settings-card-title h3,
+:root[data-theme='dark'] .settings-subcard-title strong,
+:root[data-theme='dark'] .settings-accordion-title,
+:root[data-theme='dark'] .settings-toggle-text strong,
+:root[data-theme='dark'] .settings-save-info strong,
+:root[data-theme='dark'] .settings-account-meta strong,
+:root[data-theme='dark'] .settings-share-perm-name {
+  color: #edf0f8;
+}
+
+:root[data-theme='dark'] .tasks-hero-desc,
+:root[data-theme='dark'] .monitor-hero-desc,
+:root[data-theme='dark'] .settings-hero-desc,
+:root[data-theme='dark'] .api-intro p {
+  color: #bec5d8;
+}
+
+:root[data-theme='dark'] .tasks-polling-meta,
+:root[data-theme='dark'] .settings-hero-active,
+:root[data-theme='dark'] .api-base {
+  color: #9ba4bb;
+}
+
+:root[data-theme='dark'] .settings-hero-active code,
+:root[data-theme='dark'] .api-base code {
+  color: #aeb7f5;
+}
+
+:root[data-theme='dark'] .tasks-polling-pill,
+:root[data-theme='dark'] .tasks-kpi,
+:root[data-theme='dark'] .tasks-hero-refresh,
+:root[data-theme='dark'] .monitor-kpi,
+:root[data-theme='dark'] .monitor-hero-refresh,
+:root[data-theme='dark'] .monitor-root-picker,
+:root[data-theme='dark'] .monitor-metric-item {
+  background: rgba(18, 22, 34, 0.85);
+  border-color: #2f3750;
+}
+
+:root[data-theme='dark'] .monitor-root-picker select {
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .tasks-kpi.is-active,
+:root[data-theme='dark'] .monitor-kpi.is-active {
+  background: #1d2336;
+  border-color: #7984e8;
+}
+
+:root[data-theme='dark'] .tasks-kpi-label,
+:root[data-theme='dark'] .monitor-kpi-label,
+:root[data-theme='dark'] .monitor-kpi-sub,
+:root[data-theme='dark'] .monitor-metric-item dt {
+  color: #98a1b8;
+}
+
+:root[data-theme='dark'] .tasks-kpi-value,
+:root[data-theme='dark'] .monitor-kpi-value,
+:root[data-theme='dark'] .monitor-metric-item dd {
+  color: #eef1f9;
+}
+
+:root[data-theme='dark'] .tasks-kpi.is-attention .tasks-kpi-value,
+:root[data-theme='dark'] .monitor-kpi.is-attention .monitor-kpi-value,
+:root[data-theme='dark'] .monitor-metric-item.is-warn dd {
+  color: #f38f99;
+}
+
+:root[data-theme='dark'] .tasks-kpi.is-running .tasks-kpi-value,
+:root[data-theme='dark'] .monitor-kpi.is-running .monitor-kpi-value {
+  color: #a6b0fa;
+}
+
+:root[data-theme='dark'] .tasks-kpi.is-done .tasks-kpi-value,
+:root[data-theme='dark'] .monitor-kpi.is-ok .monitor-kpi-value {
+  color: #7ad3a9;
+}
+
+:root[data-theme='dark'] .monitor-metrics-panel {
+  border-top-color: #2b3248;
+}
+
+:root[data-theme='dark'] .monitor-metrics-head {
+  color: #c3cbe0;
+}
+
+:root[data-theme='dark'] .monitor-alert-banner {
+  background: rgba(181, 123, 27, 0.16);
+  border-color: rgba(218, 165, 62, 0.4);
+  color: #f1cc7a;
+}
+
+/* 顶部 Tab 导航条 */
+:root[data-theme='dark'] .tasks-tabs,
+:root[data-theme='dark'] .monitor-tabs,
+:root[data-theme='dark'] .settings-tabs,
+:root[data-theme='dark'] .api-section-nav {
+  border-bottom-color: #272d3d;
+}
+
+:root[data-theme='dark'] .settings-tabs-divider {
+  border-left-color: #272d3d;
+}
+
+:root[data-theme='dark'] .tasks-tab,
+:root[data-theme='dark'] .monitor-tab,
+:root[data-theme='dark'] .settings-tab,
+:root[data-theme='dark'] .api-section-nav button {
+  color: #959eb4;
+}
+
+:root[data-theme='dark'] .tasks-tab.active,
+:root[data-theme='dark'] .monitor-tab.active,
+:root[data-theme='dark'] .settings-tab.active,
+:root[data-theme='dark'] .api-section-nav button[aria-current] {
+  background: rgba(121, 132, 232, 0.2);
+  border-bottom-color: #7984e8;
+  color: #b4bcf8;
+}
+
+:root[data-theme='dark'] .tasks-tab-pill {
+  background: #252b3d;
+  color: #b2bbd1;
+}
+
+:root[data-theme='dark'] .tasks-tab-pill.is-attention {
+  background: rgba(194, 73, 87, 0.22);
+  color: #f3939d;
+}
+
+/* 任务中心与文件监测卡片/表格 */
+:root[data-theme='dark'] .tasks-card,
+:root[data-theme='dark'] .monitor-card,
+:root[data-theme='dark'] .settings-card,
+:root[data-theme='dark'] .settings-accordion,
+:root[data-theme='dark'] .api-card,
+:root[data-theme='dark'] .api-endpoint {
+  background: #161b28;
+  border-color: #272d3d;
+}
+
+:root[data-theme='dark'] .tasks-toolbar,
+:root[data-theme='dark'] .monitor-filters,
+:root[data-theme='dark'] .monitor-card-note,
+:root[data-theme='dark'] .tasks-pagination,
+:root[data-theme='dark'] .monitor-footer,
+:root[data-theme='dark'] .settings-card-header,
+:root[data-theme='dark'] .settings-accordion-trigger {
+  background: #1b2030;
+  border-color: #262c3e;
+}
+
+:root[data-theme='dark'] .monitor-card-note,
+:root[data-theme='dark'] .tasks-filter-field > span,
+:root[data-theme='dark'] .monitor-filter-field > span,
+:root[data-theme='dark'] .tasks-pagination,
+:root[data-theme='dark'] .monitor-footer,
+:root[data-theme='dark'] .tasks-page-indicator {
+  color: #a9b2c7;
+}
+
+:root[data-theme='dark'] .monitor-retention-pill,
+:root[data-theme='dark'] .tasks-mini-tag,
+:root[data-theme='dark'] .monitor-mini-tag,
+:root[data-theme='dark'] .monitor-id-tag,
+:root[data-theme='dark'] .settings-badge,
+:root[data-theme='dark'] .settings-count-pill {
+  background: #23293b;
+  border-color: #303850;
+  color: #bcc4d8;
+}
+
+:root[data-theme='dark'] .tasks-search-box,
+:root[data-theme='dark'] .monitor-search-box,
+:root[data-theme='dark'] .tasks-filter-field :is(select, input[type='date']),
+:root[data-theme='dark'] .monitor-filter-field :is(input:not([type='search']), select),
+:root[data-theme='dark'] .tasks-pagesize-label select {
+  background: #111520;
+  border-color: #2c3347;
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .tasks-search-box input,
+:root[data-theme='dark'] .monitor-search-box input {
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .tasks-table thead,
+:root[data-theme='dark'] .monitor-data-table thead,
+:root[data-theme='dark'] .api-param-table thead {
+  background: #1c2233;
+  border-bottom-color: #2a3145;
+}
+
+:root[data-theme='dark'] .tasks-table th,
+:root[data-theme='dark'] .monitor-data-table th {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .tasks-table td,
+:root[data-theme='dark'] .monitor-data-table td,
+:root[data-theme='dark'] .api-param-table :is(th, td) {
+  border-bottom-color: #222839;
+}
+
+:root[data-theme='dark'] .tasks-type-meta strong,
+:root[data-theme='dark'] .tasks-path-main,
+:root[data-theme='dark'] .monitor-path-main,
+:root[data-theme='dark'] .tasks-detail-list dd {
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .tasks-type-icon,
+:root[data-theme='dark'] .monitor-path-icon {
+  background: rgba(121, 132, 232, 0.2);
+  color: #a9b3f8;
+}
+
+:root[data-theme='dark'] .tasks-num-cell,
+:root[data-theme='dark'] .tasks-time-cell,
+:root[data-theme='dark'] .monitor-num-cell,
+:root[data-theme='dark'] .monitor-time-cell,
+:root[data-theme='dark'] .tasks-path-sub,
+:root[data-theme='dark'] .monitor-path-sub,
+:root[data-theme='dark'] .tasks-detail-list dt {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .tasks-row-error,
+:root[data-theme='dark'] .monitor-row-error {
+  color: #f3939d;
+}
+
+:root[data-theme='dark'] .tasks-row-actions .button:disabled,
+:root[data-theme='dark'] :is(.monitor-row-actions-2, .monitor-row-actions-3) .button:disabled {
+  background: #1c2130;
+  border-color: #272d40;
+  color: #5c657c;
+}
+
+:root[data-theme='dark'] .tasks-detail-id-row code {
+  background: #111520;
+  color: #c8d0e4;
+}
+
+:root[data-theme='dark'] .tasks-detail-list > div {
+  border-bottom-color: #242a3c;
+}
+
+:root[data-theme='dark'] .monitor-badge {
+  background: #23293b;
+  color: #bac2d7;
+}
+
+:root[data-theme='dark'] .monitor-badge.is-ok {
+  background: rgba(56, 148, 108, 0.22);
+  color: #7ad3a9;
+}
+
+:root[data-theme='dark'] .monitor-badge.is-active {
+  background: rgba(121, 132, 232, 0.22);
+  color: #b2bbf8;
+}
+
+:root[data-theme='dark'] .monitor-badge.is-warn {
+  background: rgba(218, 165, 62, 0.2);
+  color: #f0c66c;
+}
+
+:root[data-theme='dark'] .monitor-badge.is-danger {
+  background: rgba(194, 73, 87, 0.22);
+  color: #f3939d;
+}
+
+:root[data-theme='dark'] .video-replacement-status {
+  background: #1e2436;
+}
+
+:root[data-theme='dark'] .video-replacement-status[data-state='pending_media_check'] {
+  background: rgba(121, 132, 232, 0.2);
+}
+
+:root[data-theme='dark'] .video-replacement-status p,
+:root[data-theme='dark'] .video-replacement-files dt {
+  color: #a6afc4;
+}
+
+/* 设置页面深色适配 */
+:root[data-theme='dark'] .settings-banner-warning {
+  background: rgba(181, 123, 27, 0.16);
+  border-color: rgba(218, 165, 62, 0.35);
+  color: #f0ca78;
+}
+
+:root[data-theme='dark'] .settings-banner-success,
+:root[data-theme='dark'] .settings-apply-badge.is-immediate {
+  background: rgba(56, 148, 108, 0.18);
+  border-color: rgba(88, 180, 140, 0.35);
+  color: #7ad3a9;
+}
+
+:root[data-theme='dark'] .settings-apply-badge {
+  background: rgba(218, 165, 62, 0.18);
+  border-color: rgba(218, 165, 62, 0.35);
+  color: #f0ca78;
+}
+
+:root[data-theme='dark'] .settings-card-desc,
+:root[data-theme='dark'] .settings-section-header p,
+:root[data-theme='dark'] .settings-info-label,
+:root[data-theme='dark'] .settings-inline-hint,
+:root[data-theme='dark'] .settings-toggle-text span,
+:root[data-theme='dark'] .settings-save-info span {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .settings-info-value {
+  color: #d6ddef;
+}
+
+:root[data-theme='dark'] .settings-subcard,
+:root[data-theme='dark'] .settings-nested-list,
+:root[data-theme='dark'] .settings-watch-list > .settings-nested-row,
+:root[data-theme='dark'] .settings-dir-rule-row,
+:root[data-theme='dark'] .settings-toggle-row,
+:root[data-theme='dark'] .settings-account-row,
+:root[data-theme='dark'] .settings-share-perm-item,
+:root[data-theme='dark'] .settings-acl-row,
+:root[data-theme='dark'] .settings-info-strip,
+:root[data-theme='dark'] .settings-inline-hint,
+:root[data-theme='dark'] .settings-empty-inline,
+:root[data-theme='dark'] .settings-check-chip,
+:root[data-theme='dark'] .settings-suffix-chip {
+  background: #1c2233;
+  border-color: #2b3246;
+}
+
+:root[data-theme='dark'] .settings-subcard-toolbar,
+:root[data-theme='dark'] .settings-accordion.is-open .settings-accordion-trigger {
+  border-bottom-color: #2a3145;
+}
+
+:root[data-theme='dark'] .settings-field > span,
+:root[data-theme='dark'] .settings-nested-header,
+:root[data-theme='dark'] .settings-rule-head h4,
+:root[data-theme='dark'] .settings-modal-label {
+  color: #bac2d7;
+}
+
+:root[data-theme='dark'] .settings-field :is(input, select),
+:root[data-theme='dark'] .settings-acl-row select {
+  background: #111520;
+  border-color: #2d3448;
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .settings-suffix-chip input,
+:root[data-theme='dark'] .settings-check-chip {
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .settings-switch-track {
+  background: #3a435c;
+}
+
+:root[data-theme='dark'] .settings-save-bar {
+  background: rgba(24, 29, 43, 0.94);
+  border-color: #343d5a;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* API 中心深色适配 */
+:root[data-theme='dark'] .api-center {
+  --api-text-muted: #9ba4ba;
+  --api-border: #272d3d;
+  --api-code-bg: #0c0f17;
+  --api-code-fg: #e7eaf6;
+}
+
+:root[data-theme='dark'] .api-card-heading > svg,
+:root[data-theme='dark'] .api-reference-link {
+  color: #9ca6f3;
+}
+
+:root[data-theme='dark'] .api-help,
+:root[data-theme='dark'] .api-steps p,
+:root[data-theme='dark'] .api-copy-status,
+:root[data-theme='dark'] .api-grant-hint,
+:root[data-theme='dark'] .api-endpoint-name code,
+:root[data-theme='dark'] .api-app-grants,
+:root[data-theme='dark'] .api-editor-fields small {
+  color: #9ba4ba;
+}
+
+:root[data-theme='dark'] .api-center :is(.api-probe-grid, .api-control-row) label,
+:root[data-theme='dark'] .api-editor-fields label,
+:root[data-theme='dark'] .api-application-search {
+  color: #c1c8dc;
+}
+
+:root[data-theme='dark'] .api-center :is(input:not([type='checkbox']), select),
+:root[data-theme='dark'] .api-editor input:not([type='checkbox']),
+:root[data-theme='dark'] .api-search > span:last-child {
+  background: #111520;
+  border-color: #2c3347;
+  color: #e6e9f2;
+}
+
+:root[data-theme='dark'] .api-application-list > li,
+:root[data-theme='dark'] .api-editor-roots fieldset {
+  background: #1b2030;
+  border-color: #2b3246;
+}
+
+:root[data-theme='dark'] .api-app-grants dd span,
+:root[data-theme='dark'] .api-app-state {
+  background: #23293b;
+  color: #bbc3d8;
+}
+
+:root[data-theme='dark'] .api-app-enabled {
+  background: rgba(56, 148, 108, 0.22);
+  color: #7ad3a9;
+}
+
+:root[data-theme='dark'] .api-result,
+:root[data-theme='dark'] .api-inline-note {
+  background: #1e2438;
+  color: #c6cde2;
+}
+
+:root[data-theme='dark'] .api-result-error {
+  background: rgba(194, 73, 87, 0.2);
+  color: #f3939d;
+}
+
+:root[data-theme='dark'] .api-success {
+  background: rgba(56, 148, 108, 0.2);
+  color: #7ad3a9;
+}
+
+:root[data-theme='dark'] .api-method-get {
+  background: rgba(56, 148, 108, 0.22);
+  color: #7ad3a9;
+}
+
+:root[data-theme='dark'] .api-method-post {
+  background: rgba(218, 165, 62, 0.22);
+  color: #f0c66c;
+}
+
+:root[data-theme='dark'] .api-method-put {
+  background: rgba(121, 132, 232, 0.22);
+  color: #b2bbf8;
+}
+
+/* 暗色悬浮反馈 */
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme='dark'] .button:hover:not(:disabled),
+  :root[data-theme='dark'] .icon-button:hover:not(:disabled),
+  :root[data-theme='dark'] .theme-toggle:hover:not(:disabled) {
+    background: #252b3f;
+    border-color: #3a435e;
+  }
+  :root[data-theme='dark'] .primary:hover:not(:disabled) {
+    background: #7782e8;
+  }
+  :root[data-theme='dark'] .file-table tr:hover td,
+  :root[data-theme='dark'] .tasks-table tbody tr:hover td,
+  :root[data-theme='dark'] .monitor-data-table tbody tr:hover td {
+    background: #1d2334;
+  }
+  :root[data-theme='dark'] .task-row:hover,
+  :root[data-theme='dark'] .settings-accordion-trigger:hover,
+  :root[data-theme='dark'] .api-section-nav button:hover,
+  :root[data-theme='dark'] .api-endpoint summary:hover,
+  :root[data-theme='dark'] .folder-picker > button:hover,
+  :root[data-theme='dark'] .mapped-locations button:hover:not(:disabled) {
+    background: #21273b;
+  }
+  :root[data-theme='dark'] .tasks-tab:hover:not(.active),
+  :root[data-theme='dark'] .monitor-tab:hover:not(.active):not(:disabled),
+  :root[data-theme='dark'] .settings-tab:hover:not(.active) {
+    background: #22283d;
+    color: #e6e9f2;
+  }
+  :root[data-theme='dark'] .tasks-kpi:hover,
+  :root[data-theme='dark'] .monitor-kpi.is-interactive:hover {
+    background: #22283d;
+    border-color: #4b5582;
+  }
+}
+
+@media (max-width: 760px) {
+  :root[data-theme='dark'] .main-nav-sub button {
+    background: #1b2030;
+    border-color: #2c3347;
+  }
+}

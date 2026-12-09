@@ -39,7 +39,7 @@ export function FileShareDialog({ target, t, language, onClose, onChanged }: {
   const [period, setPeriod] = useState('7');
   const [mode, setMode] = useState<ShareAccessMode>('anonymous');
   const [code, setCode] = useState('');
-  const [download, setDownload] = useState(false);
+  const [download, setDownload] = useState(kind === 'file');
   const submission = useRef<{ body: string; key: string }>();
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -68,7 +68,7 @@ export function FileShareDialog({ target, t, language, onClose, onChanged }: {
   const useEncoding = selection.startsWith('encoding:');
   const selected = choices.find(choice => (useEncoding ? 'encoding:' + choice.video_id : choice.video_id) === selection);
   const current = choices.find(choice => choice.current);
-  const selectedLink = kind === 'video' ? selected?.share : options?.share;
+  const selectedLink = selected?.share ?? options?.share;
   const link = shared ?? selectedLink;
   const linkedVideo = shared?.video_id ?? (selectedLink ? selected?.video_id : current?.video_id);
   const createLink = newLink || !selectedLink;
@@ -94,7 +94,7 @@ export function FileShareDialog({ target, t, language, onClose, onChanged }: {
           kind, root_id: root, path, ...(version ? { version } : {}),
           ...(selected ? { video_id: selected.video_id, mapping_revision: selected.mapping_revision } : {}),
           ...(useEncoding && selected?.encoding_check_id ? { encoding_check_id: selected.encoding_check_id } : {}),
-          ...(createLink ? { rules: { expires_ms: expiry, access_mode: mode, passcode: code, allow_download: download } } : {}),
+          ...(createLink ? { new_link: newLink, rules: { expires_ms: expiry, access_mode: mode, passcode: code, allow_download: download } } : {}),
         };
         if (createLink && (!Number.isSafeInteger(expiry) || expiry <= Date.now())) {
           setError('invalid_request');

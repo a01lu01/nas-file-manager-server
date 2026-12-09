@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FolderLock, Search, ShieldCheck, UserCog, UserPlus, Users, X } from 'lucide-react';
 import { post, query, reason, request } from './api';
+import { NasFileACL, type ACLRoot } from './NasFileACL';
 import { Empty, ErrorMessage, Modal } from './components';
 import type { Translate } from './i18n';
 
-interface Account { id: string; name: string; groups: string[] }
-interface Capabilities { user_prefix: string; groups?: string[]; shares?: string[]; welcome_mail: boolean; welcome_mail_includes_password: boolean }
+interface Account { id: string; name: string; groups: string[]; state?: string }
+interface Capabilities { operations?: string[]; acl_roots?: ACLRoot[]; user_prefix: string; groups?: string[]; shares?: string[]; welcome_mail: boolean; welcome_mail_includes_password: boolean }
 interface AccountPage { items: Account[]; next_offset?: number }
 interface Opening { state: string; account?: Account; mail: string; error_code?: string }
 interface ACLEntry { name: string; type: 'user' | 'group'; permission: string }
@@ -216,6 +217,7 @@ export default function NasAccounts({ t }: { t: Translate }) {
             </section>
           ) : null}
 
+          {capabilities.acl_roots?.length ? <NasFileACL roots={capabilities.acl_roots} groups={capabilities.groups ?? []} t={t} /> : null}
           {create ? (
             <OpenAccount
               capabilities={capabilities}
@@ -232,6 +234,7 @@ export default function NasAccounts({ t }: { t: Translate }) {
             <EditAccount
               initial={edit}
               groups={capabilities.groups ?? []}
+              canChangeState={capabilities.operations?.includes('state') === true}
               t={t}
               close={() => {
                 setEdit(undefined);
@@ -353,12 +356,13 @@ function OpenAccount({ capabilities, t, close, done }: { capabilities: Capabilit
   );
 }
 
-function EditAccount({ initial, groups, t, close }: { initial: Account; groups: string[]; t: Translate; close: () => void }) {
+function EditAccount({ initial, groups, canChangeState, t, close }: { initial: Account; groups: string[]; canChangeState: boolean; t: Translate; close: () => void }) {
   const [account, setAccount] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const base = 'nas/accounts/' + encodeURIComponent(account.name);
+  const [confirmState, setConfirmState] = useState<boolean>();
 
   async function update(endpoint: string, values: Record<string, unknown>) {
     if (busy) return;
@@ -366,7 +370,9 @@ function EditAccount({ initial, groups, t, close }: { initial: Account; groups: 
     setError('');
     setSaved(false);
     try {
-      setAccount(await post<Account>(base + endpoint, { account_id: account.id, ...values }));
+      const next = await post<Account>(base + endpoint, { account_id: account.id, ...values });
+      setAccount(current => ({ ...current, ...next }));
+      setConfirmState(undefined);
       setSaved(true);
     } catch (failure) {
       setError(reason(failure));
@@ -378,6 +384,19 @@ function EditAccount({ initial, groups, t, close }: { initial: Account; groups: 
   return (
     <Modal title={account.name} t={t} busy={busy} onClose={close}>
       <div className="settings-modal-form">
+        {canChangeState ? <div className="settings-modal-group">
+          <span className="settings-modal-label">{t('nasAccountState')}</span>
+          {account.state ? <p>{t('nasAccountState_' + account.state)}</p> : null}
+          {confirmState !== undefined ? <div className="settings-badge-row">
+            <button type="button" className="button" disabled={busy} onClick={() => setConfirmState(undefined)}>{t('cancel')}</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void update('/state', { enabled: confirmState })}>
+              {t(confirmState ? 'nasAccountEnable' : 'nasAccountDisable')}
+            </button>
+          </div> : <div className="settings-badge-row">
+            {account.state !== 'enabled' ? <button type="button" className="button" disabled={busy} onClick={() => setConfirmState(true)}>{t('nasAccountEnable')}</button> : null}
+            {account.state !== 'disabled' ? <button type="button" className="button" disabled={busy} onClick={() => setConfirmState(false)}>{t('nasAccountDisable')}</button> : null}
+          </div>}
+        </div> : null}
         {groups.length ? (
           <div className="settings-modal-group">
             <span className="settings-modal-label">{t('nasGroups')}</span>

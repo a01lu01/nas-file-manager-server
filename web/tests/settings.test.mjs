@@ -7,12 +7,16 @@ const entry = [
   "import React from 'react';",
   "import { renderToStaticMarkup } from 'react-dom/server';",
   "import { translator } from './src/i18n';",
+  "import { ShareAddressHero } from './src/settings/ShareAddressHero';",
   "import { StorageSection } from './src/settings/StorageSection';",
   "import { GalleriesSection } from './src/settings/GalleriesSection';",
   "import { MonitoringVideoSection } from './src/settings/MonitoringVideoSection';",
   "import { MediaSection } from './src/settings/MediaSection';",
   "export * from './src/settings/settings-model';",
   "export { translator };",
+  "export function renderShareHero(language, props) {",
+  "  return renderToStaticMarkup(React.createElement(ShareAddressHero, { ...props, t: translator(language) }));",
+  "}",
   "export function renderStorage(language, props) {",
   "  return renderToStaticMarkup(React.createElement(StorageSection, { ...props, t: translator(language) }));",
   "}",
@@ -46,6 +50,7 @@ const {
   renderGalleries,
   renderMedia,
   renderMonitoring,
+  renderShareHero,
   renderStorage,
   translator,
   validateSettings,
@@ -286,17 +291,35 @@ test('all section components render localized markup without errors', () => {
     automatic: 0,
   });
 
+  assert.equal(translator('zh-CN')('settingsNavStorage'), '存储挂载');
+  assert.equal(translator('zh-HK')('settingsNavStorage'), '儲存掛載');
+  assert.equal(translator('en')('settingsNavStorage'), 'Storage Mounts');
+
   for (const language of languages) {
     const t = translator(language);
+    const heroHtml = renderShareHero(language, {
+      activeAddress: config.share_address.active,
+      candidateAddress: config.share_address.candidate,
+      value: values.shareBaseUrl,
+      busy: false,
+      onChange() {},
+      onReset() {},
+      onSubmit() {},
+    });
+    assert.ok(
+      heroHtml.includes(t('settingsShareAddress')) &&
+        heroHtml.includes(t('settingsShareAddressActive')) &&
+        heroHtml.includes(t('settingsShareAddressReset')) &&
+        heroHtml.includes('data-field-id="share-base-url"'),
+    );
+
     const storageHtml = renderStorage(language, {
       config,
-      shareBaseUrl: values.shareBaseUrl,
       volumes: values.volumes,
       busy: false,
-      onChangeShareBaseUrl() {},
       onChangeVolumes() {},
     });
-    assert.ok(storageHtml.includes(t('settingsShareAddress')) && storageHtml.includes(t('settingsAddVolume')));
+    assert.ok(!storageHtml.includes(t('settingsShareAddress')) && storageHtml.includes(t('settingsAddVolume')));
 
     const galleriesHtml = renderGalleries(language, {
       config,

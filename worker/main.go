@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.2.0"
-const buildNumber = "2"
+const buildNumber = "3"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")
@@ -122,6 +122,8 @@ func command(ctx context.Context, args []string) (any, error) {
 			}
 			defer work.shared.close()
 		}
+		stopConsole := work.serveConsole(ctx, api, consoleAssets())
+		defer stopConsole()
 		return work.runManaged(ctx, api)
 	}
 	return work.runOnce(ctx, api)

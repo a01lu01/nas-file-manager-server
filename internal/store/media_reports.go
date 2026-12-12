@@ -26,6 +26,7 @@ type MediaInputEvidence struct {
 }
 
 type MediaReport struct {
+	Backend       string             `json:"execution_backend,omitempty"`
 	SchemaVersion int                `json:"schema_version"`
 	ToolVersion   string             `json:"tool_version"`
 	Source        MediaInputEvidence `json:"source"`
@@ -156,7 +157,15 @@ func (s *Store) SaveMediaReportWithReviewNotice(ctx context.Context, id, worker,
 	if check.Kind == MediaKindAssess {
 		return MediaCheck{}, ErrMediaReportInvalid
 	}
+	if input.Backend != "" && (check.Kind != MediaKindEncode || input.FailedInput == "source" || input.Backend != "cpu" && input.Backend != "nvdec-nvenc") {
+		return MediaCheck{}, ErrMediaReportInvalid
+	}
 	if check.State == "reported" {
+		// A lost receipt may be retried across a rolling upgrade. Missing
+		// telemetry is compatible, but never replace a recorded measurement.
+		if check.Report != nil && (check.Report.Evidence.Backend == "" || input.Backend == "") {
+			input.Backend = check.Report.Evidence.Backend
+		}
 		if check.Report == nil || check.Report.Evidence != input {
 			return MediaCheck{}, ErrMediaReportConflict
 		}

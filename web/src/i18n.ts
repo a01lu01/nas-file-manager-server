@@ -1,7 +1,7 @@
 export type Language = 'en' | 'zh-CN' | 'zh-HK';
 
 const en = {
-  mcActualBackend: "Encoder used by worker",
+  mcActualBackend: "Actual encoding method",
   mcSource: "Reading source",
   mcWaitGPU: "Waiting for Yunlong",
   mcReadBack: "Reading back",
@@ -801,7 +801,7 @@ const en = {
 
 type Key = keyof typeof en;
 const cn: Record<Key, string> = {
-  mcActualBackend: "节点实际使用的编码器",
+  mcActualBackend: "实际编码方式",
   mcSource: "读取原片",
   mcWaitGPU: "等待云龙调度",
   mcReadBack: "回读中",
@@ -1580,7 +1580,7 @@ const cn: Record<Key, string> = {
 };
 
 const hk: Record<Key, string> = {
-  mcActualBackend: "節點實際使用的編碼器",
+  mcActualBackend: "實際編碼方式",
   mcSource: "讀取原片",
   mcWaitGPU: "等候雲龍調度",
   mcReadBack: "回讀中",

@@ -657,6 +657,9 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	if worker, ok := s.mediaWorker(auth); ok {
 		if nodeProtocol(worker) {
 			capabilities = append(capabilities, "media.worker.node.v1")
+			if worker.NodeProtocol == "managed" {
+				capabilities = append(capabilities, "media.worker.execution.v1")
+			}
 		}
 		capabilities = append(capabilities, "media.verification.worker", "media.verification.report")
 		if slices.ContainsFunc(worker.RootIDs, func(root string) bool {

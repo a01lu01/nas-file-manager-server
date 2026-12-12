@@ -110,16 +110,17 @@ func (l lease) encoding() bool { return l.Check.Kind == "encoding" }
 func (l lease) assessing() bool { return l.Check.Kind == "assessment" }
 
 type apiClient struct {
-	registered  string
-	nodes       bool
-	renewals    *apiClient
-	base        string
-	key         string
-	http        *http.Client
-	reports     bool
-	outputs     bool
-	assessments bool
-	autoEncodes bool
+	registered    string
+	nodes         bool
+	renewals      *apiClient
+	base          string
+	key           string
+	http          *http.Client
+	reports       bool
+	reportBackend bool
+	outputs       bool
+	assessments   bool
+	autoEncodes   bool
 }
 
 func newAPI(base, key string) (*apiClient, error) {
@@ -243,6 +244,7 @@ func (c *apiClient) instance(ctx context.Context) (string, error) {
 	}
 	c.nodes = slices.Contains(info.Capabilities, nodeCapability)
 	c.reports = slices.Contains(info.Capabilities, "media.verification.report")
+	c.reportBackend = c.nodes && c.reports && slices.Contains(info.Capabilities, "media.worker.execution.v1")
 	c.outputs = c.reports && slices.Contains(info.Capabilities, "media.verification.output")
 	c.assessments = c.reports && slices.Contains(info.Capabilities, "media.assessment.worker")
 	c.autoEncodes = c.assessments && c.outputs && slices.Contains(info.Capabilities, "media.automatic_encoding.worker")

@@ -80,6 +80,7 @@ type MediaAttempt struct {
 	State   string `json:"state"`
 }
 type MediaSummary struct {
+	Backend  string               `json:"execution_backend,omitempty"`
 	ID       string               `json:"id"`
 	Root     string               `json:"root"`
 	Video    string               `json:"video_id"`
@@ -107,7 +108,8 @@ func (s *Store) MediaQueue(ctx context.Context, filter string) ([]MediaSummary, 
  coalesce((SELECT priority FROM media_priorities WHERE task_id=m.id),0),
  coalesce((SELECT state FROM media_outputs WHERE task_id=m.id AND attempt_id=m.attempt_id),''),
  coalesce(json_extract(inputs_json,'$.profile.name'),''),coalesce(json_extract(inputs_json,'$.profile.revision'),''),
- coalesce(json_extract(nullif(report_json,''),'$.outcome'),'')
+ coalesce(json_extract(nullif(report_json,''),'$.outcome'),''),
+ coalesce(json_extract(nullif(report_json,''),'$.evidence.execution_backend'),'')
  FROM media_checks m`+where+` ORDER BY state IN ('leased','queued') DESC,sequence DESC LIMIT 250`, params...)
 	if err != nil {
 		return nil, err
@@ -116,7 +118,7 @@ func (s *Store) MediaQueue(ctx context.Context, filter string) ([]MediaSummary, 
 	out := []MediaSummary{}
 	for rows.Next() {
 		var q MediaSummary
-		if err := rows.Scan(&q.ID, &q.Root, &q.Video, &q.Worker, &q.State, &q.Kind, &q.Created, &q.Updated, &q.Priority, &q.Output, &q.Profile.Name, &q.Profile.Revision, &q.Result); err != nil {
+		if err := rows.Scan(&q.ID, &q.Root, &q.Video, &q.Worker, &q.State, &q.Kind, &q.Created, &q.Updated, &q.Priority, &q.Output, &q.Profile.Name, &q.Profile.Revision, &q.Result, &q.Backend); err != nil {
 			return nil, err
 		}
 		out = append(out, q)

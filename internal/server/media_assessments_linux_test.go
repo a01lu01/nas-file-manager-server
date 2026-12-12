@@ -377,6 +377,9 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	if err != nil || len(queue) != 1 || queue[0].Kind != "automatic_encoding" {
 		t.Fatal("automatic work classified incorrectly", queue, err)
 	}
+	if os.Getenv("NFM_EXPECT_EXECUTION") == "1" && queue[0].Backend != "cpu" || !managed && queue[0].Backend != "" {
+		t.Fatal("unexpected execution metadata", queue[0].Backend)
+	}
 	reported, err := app.store.AutomaticMediaCheck(t.Context(), "test", result.ID)
 	if err != nil || reported.Report == nil || reported.Report.Evidence.Source.VideoFrames != 240 ||
 		reported.Report.Evidence.Candidate.VideoFrames != 120 {

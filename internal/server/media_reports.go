@@ -54,6 +54,10 @@ func (s *Server) reportMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "media_report_invalid")
 		return
 	}
+	if input.Report != nil && input.Report.Backend != "" && worker.NodeProtocol != "managed" {
+		fail(w, r, "media_report_invalid")
+		return
+	}
 	if input.Assessment != nil {
 		s.reportMediaAssessment(w, r, ctx, auth, check, *input.Assessment)
 		return

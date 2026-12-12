@@ -686,7 +686,12 @@ export default function MediaCenter({
             </p>
             {(detail.kind === 'encoding' || detail.kind === 'automatic_encoding') && (
               <p>
-                {t('mcActualBackend')} · {t('mcUnknown')}
+                {t('mcActualBackend')} ·{' '}
+                {detail.execution_backend === 'cpu'
+                  ? 'CPU'
+                  : detail.execution_backend === 'nvdec-nvenc'
+                    ? 'GPU · NVDEC / NVENC'
+                    : t('mcUnknown')}
               </p>
             )}
             <strong>{t('mcAttempts')}</strong>

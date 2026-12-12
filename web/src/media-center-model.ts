@@ -90,6 +90,7 @@ export type NodeInfo = {
   snapshot?: { received_ms: number; report: Sample };
 };
 export type Task = {
+  execution_backend?: 'cpu' | 'nvdec-nvenc';
   id: string;
   root: string;
   video_id: string;

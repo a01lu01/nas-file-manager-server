@@ -8292,6 +8292,10 @@
       "MediaReport": {
         "type": "object",
         "properties": {
+          "execution_backend": {
+            "enum": ["cpu", "nvdec-nvenc"],
+            "description": "Optional observed execution path on completed encodes for managed workers after negotiation of media.worker.execution.v1."
+          },
           "schema_version": {
             "const": 1
           },

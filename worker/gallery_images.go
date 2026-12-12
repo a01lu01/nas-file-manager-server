@@ -60,6 +60,11 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	kind := "preview"
+	if task.Variant == "heif_export" {
+		kind = "heif"
+	}
+	traceFrom(ctx).start(task.ID, task.Attempt, kind, task.Bytes, profileReference{})
 	directory, err := os.MkdirTemp(w.c.Directory, "gallery-image-")
 	if err != nil {
 		return false, err
@@ -73,19 +78,24 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	source := filepath.Join(directory, "source"+task.Extension)
 	endpoint := galleryImagesAPI + task.ID
 	attempt := [2]string{"X-NFM-Media-Attempt", task.Attempt}
+	stage(ctx, "source")
 	err = downloadGalleryImage(ctx, api, endpoint+"/source", source, task.Bytes, attempt)
 	if err != nil {
 		return false, err
 	}
+	stage(ctx, "convert")
 	picture, err := w.c.convertImageTask(ctx, directory, source, task)
 	method := http.MethodPut
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		traceFrom(ctx).update(func(a *activity) { a.Reason = safeReason(err) })
 		method = http.MethodPost
 		picture = nil
 	}
+	stage(ctx, "upload")
+	traceFrom(ctx).update(func(a *activity) { a.Output = int64(len(picture)) })
 	result, err := api.request(ctx, method, endpoint+"/result", picture, attempt, [2]string{"Content-Type", "image/jpeg"})
 	if err != nil {
 		return false, err

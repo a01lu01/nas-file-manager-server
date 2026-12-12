@@ -106,6 +106,8 @@ func (w *workArea) finish(ctx context.Context, api *apiClient, active activeChec
 		report.Revision != active.Task.Check.MappingRevision {
 		return runResult{}, fault("checkpoint_invalid")
 	}
+	traceFrom(ctx).record(report)
+	stage(ctx, "report")
 	result := runResult{Status: "local_report_saved", CheckID: report.CheckID}
 	if report.FailureCode != "" {
 		result.Outcome = "input_failed"
@@ -221,6 +223,7 @@ func (w *workArea) inspectPair(ctx context.Context, api *apiClient, dir *os.Root
 		return checkReport{}, err
 	}
 	defer release()
+	stage(ctx, "verify")
 	sourceMedia, err := tools.inspect(ctx, dir.Name(), "source.media", task.Source.MediaType)
 	failedInput, failureCode := "", deterministicMediaFailure(err)
 	var candidateMedia inspection
@@ -270,6 +273,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	if err != nil {
 		return runResult{}, err
 	}
+	w.board.observedNAS()
 	var active activeCheck
 	found, err := readState(w.root, checkpoint, &active)
 	if err != nil {
@@ -280,6 +284,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if !active.Task.valid() || active.Instance != instance {
 			return runResult{}, fault("workspace_instance_mismatch")
 		}
+		traceFrom(ctx).startLease(active.Task)
 		reportPath := filepath.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
 		var report checkReport
 		saved, err := readState(w.root, reportPath, &report)
@@ -300,6 +305,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		}
 		return runResult{}, err
 	}
+	w.board.observedSize(used)
 	if !found {
 		budget, err := w.workBudget(used)
 		if err != nil {
@@ -334,6 +340,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			}
 			return runResult{Status: "no_task", RetryAfter: int(retry.Seconds())}, nil
 		}
+		traceFrom(ctx).startLease(task)
 		var old checkReport
 		previous, err := readState(w.root, filepath.Join(task.Check.ID, "latest-report.json"), &old)
 		if err != nil {

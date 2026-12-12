@@ -21,7 +21,7 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 		workers.Go(func() {
 			client := *api
 			for ctx.Err() == nil {
-				result, err := w.runSlot(ctx, &client, checkpoint)
+				result, err := w.observedSlot(ctx, &client, checkpoint)
 				delay := time.Duration(result.RetryAfter) * time.Second
 				if err != nil {
 					if ctx.Err() != nil {

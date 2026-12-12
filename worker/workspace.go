@@ -14,6 +14,7 @@ import (
 )
 
 type workArea struct {
+	board     *activityBoard
 	imageMu   sync.Mutex
 	sweepMu   sync.Mutex
 	nextSweep time.Time

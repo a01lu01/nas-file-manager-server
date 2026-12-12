@@ -94,6 +94,7 @@ func (w *workArea) assessRecording(ctx context.Context, dir *os.Root, task lease
 		return checkReport{}, err
 	}
 	defer release()
+	stage(ctx, "assess")
 	probe, err := tools.probe(ctx, dir.Name(), "source.media", task.Source.MediaType)
 	failure := deterministicMediaFailure(err)
 	if err != nil && failure == "" {

@@ -28,6 +28,7 @@ type settings struct {
 	EncodingProfiles   map[string]encodingProfile `json:"encoding_profiles,omitempty"`
 	Shared             *resourceSettings          `json:"shared_resources,omitempty"`
 	toolGroup          *os.File
+	progressSink       *encodeProgress
 }
 
 func readSettings(path string) (settings, error) {

@@ -112,15 +112,18 @@ func (c *apiClient) fetchChunk(ctx context.Context, task lease, name string, inp
 }
 
 func (w *workArea) transfer(ctx context.Context, api *apiClient, dir *os.Root, task lease, name string, input inputDescriptor, buffer []byte) (evidence, error) {
+	stage(ctx, "wait_transfer")
 	release, slotErr := w.transferSlot(ctx)
 	if slotErr != nil {
 		return evidence{}, slotErr
 	}
 	defer release()
+	stage(ctx, name)
 	state, err := readInputState(dir, name, input)
 	if err != nil {
 		return evidence{}, err
 	}
+	progress(ctx, state.Bytes, input.Bytes)
 	complete, partial := name+".media", name+".part"
 	if _, err := dir.Lstat(complete); err == nil {
 		if state.Bytes != input.Bytes {
@@ -163,6 +166,7 @@ func (w *workArea) transfer(ctx context.Context, api *apiClient, dir *os.Root, t
 		}
 		digest.Write(chunk)
 		state.Bytes += int64(len(chunk))
+		progress(ctx, state.Bytes, input.Bytes)
 		if state.Bytes == input.Bytes || state.Bytes-checkpoint >= checkpointBytes {
 			if err := f.Sync(); err != nil {
 				return evidence{}, err

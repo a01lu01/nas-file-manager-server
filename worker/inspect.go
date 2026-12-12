@@ -43,6 +43,9 @@ func (c settings) runTool(ctx context.Context, directory, program string, limit 
 	}
 	out := &boundedOutput{limit: limit}
 	cmd.Stdout = out
+	if c.progressSink != nil {
+		cmd.Stdout = c.progressSink
+	}
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)

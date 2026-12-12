@@ -8,10 +8,11 @@ import { chooseLocation, type LocationChoice } from './settings-model';
 
 interface FolderPage { folders: string[]; more: boolean }
 
-export function FolderPicker({ volume, choice, initial, onSelect, onClose, t }: {
+export function FolderPicker({ volume, choice, initial, sourceBase, onSelect, onClose, t }: {
   volume: string;
   choice: LocationChoice;
   initial?: string;
+  sourceBase?: string;
   onSelect: (entry: VolumeLocation) => void;
   onClose: () => void;
   t: Translate;
@@ -25,7 +26,8 @@ export function FolderPicker({ volume, choice, initial, onSelect, onClose, t }: 
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    const params = query({ volume_id: volume, root_id: choice.id, path, after });
+    const source = sourceBase ? (path === '.' ? sourceBase : join(sourceBase, path)) : path;
+    const params = query({ volume_id: volume, root_id: choice.id, path: source, after });
     request<FolderPage>('admin/settings/folders?' + params, { signal: controller.signal })
       .then(next => {
         if (!controller.signal.aborted) {
@@ -35,7 +37,7 @@ export function FolderPicker({ volume, choice, initial, onSelect, onClose, t }: 
       .catch(failure => { if (!controller.signal.aborted) setError(reason(failure)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [volume, choice.id, path, after, attempt]);
+  }, [volume, choice.id, sourceBase, path, after, attempt]);
 
   function navigate(next: string) {
     if (next === path) return;

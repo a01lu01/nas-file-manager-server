@@ -8,6 +8,23 @@ export interface Watch {
   directory: string;
 }
 
+export interface StorageWatch {
+  volume_id: string;
+  root_id: string;
+  location_directory: string;
+  directory: string;
+  jobs: boolean;
+  finalize: boolean;
+  media: boolean;
+}
+
+export interface WatchStatus extends StorageWatch {
+  resolved_id: string;
+  active_jobs: boolean;
+  active_finalize: boolean;
+  active_media: boolean;
+}
+
 export interface Gallery {
   id: string;
   label: string;
@@ -32,6 +49,7 @@ export interface SettingsValues {
   galleries?: Gallery[];
   volumes?: Volume[];
   watches?: Watch[];
+  storage_watches?: StorageWatch[];
   dispatch?: Record<string, string>;
 }
 
@@ -46,7 +64,8 @@ export interface SettingsResponse {
   galleries: Gallery[] | null;
   watches: Watch[];
   roots: { id: string; label: string; path?: string; volume_id?: string }[];
-  volume_folders?: Record<string, { id: string; path: string; scoped?: boolean }[]>;
+  volume_folders?: Record<string, { id: string; path: string; scoped?: boolean; watchable?: boolean }[]>;
+  storage_policy?: { active: WatchStatus[] | null };
   monitor_mounts: { id: string; root_id: string; prefix: string }[];
   media_defaults: Record<string, string>;
   registration_defaults: Record<string, Registration>;
@@ -69,6 +88,7 @@ export function locationChoices(config: SettingsResponse, volumeID: string): Loc
   for (const root of config.roots) {
     if (choices.some(choice => choice.id === root.id)) continue;
     const existing = current.find(location => location.root_id === root.id);
+    if (!existing && config.storage_policy) continue;
     if (!existing && root.volume_id && root.volume_id !== volumeID) continue;
     if (!existing && folders.length && !root.volume_id) continue;
     const label = root.label || root.id;
@@ -81,6 +101,27 @@ export function locationChoices(config: SettingsResponse, volumeID: string): Loc
 export function chooseLocation(choice?: LocationChoice, directory = ''): VolumeLocation {
   if (!choice || choice.scoped) return { root_id: '', path: '' };
   return { root_id: choice.id, directory: directory || undefined, path: [choice.path, directory].filter(Boolean).join('/') };
+}
+
+export function watchKey(w: Pick<StorageWatch, 'volume_id' | 'root_id' | 'location_directory'>) {
+  return JSON.stringify([w.volume_id, w.root_id, w.location_directory]);
+}
+
+export function watchLocations(config: SettingsResponse, volumes: Volume[]) {
+  return volumes.flatMap(volume => volume.locations.flatMap(loc => {
+    const folder = config.volume_folders?.[volume.id]?.find(f => f.id === loc.root_id);
+    if (!folder?.watchable || folder.scoped) return [];
+    const source = { volume_id: volume.id, root_id: loc.root_id, location_directory: loc.directory || '' };
+    const label = [volume.label || volume.id, loc.path].filter(Boolean).join('/');
+    const path = [folder.path, loc.directory].filter(Boolean).join('/');
+    return [{key: watchKey(source), source, choice: {id: loc.root_id, label, path}}];
+  }));
+}
+
+export function activeWatch(config: SettingsResponse, watch: StorageWatch) {
+  return config.storage_policy?.active?.find(actual => watchKey(actual) === watchKey(watch) &&
+    actual.directory === watch.directory && actual.jobs === watch.jobs &&
+    actual.finalize === watch.finalize && actual.media === watch.media);
 }
 
 function overlaps(a: string, b: string) {
@@ -133,7 +174,8 @@ export function effectiveSettings(config: SettingsResponse, edited: SettingsValu
     ?? config.share_address?.candidate
     ?? '';
 
-  return { shareBaseUrl, volumes, galleries, watches, registration, dispatch };
+  const storageWatches = edited.storage_watches ?? config.settings.storage_watches ?? [];
+  return { shareBaseUrl, volumes, galleries, watches, storageWatches, registration, dispatch };
 }
 
 function stableJson(value: unknown): string {
@@ -197,7 +239,9 @@ export function dirtySummary(config: SettingsResponse, edited: SettingsValues): 
   }
 
   const watchesChanged = edited.watches !== undefined && stableJson(edited.watches) !== stableJson(config.watches);
-  if (watchesChanged) {
+  const storageWatchesChanged = edited.storage_watches !== undefined &&
+    stableJson(edited.storage_watches) !== stableJson(config.settings.storage_watches ?? []);
+  if (watchesChanged || storageWatchesChanged) {
     sections.add('monitoring');
     count += 1;
   }
@@ -273,6 +317,8 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
       directory: watch.directory,
     }));
   }
+
+  if (edited.storage_watches !== undefined) payload.storage_watches = edited.storage_watches;
 
   const mergedRegistration = { ...config.settings.registration, ...edited.registration };
   if (Object.keys(mergedRegistration).length > 0) {
@@ -365,6 +411,22 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
       if (!edited.watches[i].mount_id) {
         return { section: 'monitoring', fieldId: `watch-${i}-mount`, messageKey: 'settingsFieldRequired' };
       }
+    }
+  }
+
+  if (config.storage_policy && (edited.storage_watches !== undefined || edited.volumes !== undefined)) {
+    const { storageWatches, volumes } = effectiveSettings(config, edited);
+    const choices = watchLocations(config, volumes);
+    for (let i = 0; i < storageWatches.length; i++) {
+      const w = storageWatches[i];
+      const issue = (messageKey: string): ValidationIssue =>
+        ({ section: 'monitoring', fieldId: 'storage-watch-' + i, messageKey });
+      if (!choices.some(item => item.key === watchKey(w))) return issue('settingsWatchSourceMissing');
+      if (!w.jobs && !w.finalize && !w.media) return issue('settingsWatchEmptyFlags');
+      if (w.directory && (/[\\\r\n\0]/.test(w.directory) || w.directory.split('/').some(part =>
+        !part || part === '.' || part === '..' || /^(@|#recycle$|\.nfm-)/i.test(part)))) return issue('invalid_path');
+      if (storageWatches.slice(0, i).some(prev => watchKey(prev) === watchKey(w) &&
+        overlaps(prev.directory, w.directory))) return issue('settingsFolderOverlap');
     }
   }
 

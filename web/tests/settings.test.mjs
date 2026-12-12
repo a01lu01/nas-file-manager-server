@@ -129,6 +129,22 @@ test('all new settings and nas account keys are localized in three languages', (
     'settingsFolderUnavailable',
     'settingsFolderOverlap',
     'settingsFolderReadOnly',
+    'settingsWatchScope',
+    'settingsWatchMountFirst',
+    'settingsWatchEntire',
+    'settingsWatchJobs',
+    'settingsWatchFinalize',
+    'settingsWatchMedia',
+    'settingsWatchSource',
+    'settingsWatchRunning',
+    'settingsWatchNotReady',
+    'settingsWatchPending',
+    'settingsWatchCheckMount',
+    'settingsWatchApply',
+    'settingsRemoveWatch',
+    'settingsWatchSourceMissing',
+    'settingsWatchEmptyFlags',
+    'invalid_storage_watch',
     'settingsGalleryScanBlocked',
     'settingsGalleryUntitled',
     'settingsMediaHint',
@@ -413,4 +429,43 @@ test('legacy roots still work without a share index and unavailable locations ke
   const html = renderStorage('zh-CN', {config, volumes, busy: false, onChangeVolumes() {}});
   assert.match(html, /文件夹不可用 · 旧目录/);
   assert.deepEqual(buildSavePayload(config, {volumes}).volumes, volumes);
+});
+
+test('storage watches select mounted sources, follow a display rename and round trip toggles', () => {
+  const config = sampleConfig({
+    volume_folders: { volume1: [
+      {id: 'root-a', path: '培训', watchable: true},
+      {id: 'root-b', path: '未挂载', watchable: true},
+      {id: 'system', path: 'docker', scoped: true},
+    ] },
+    storage_policy: { active: null },
+  });
+  const volumes = [{...config.volumes[0], locations: [{root_id:'root-a', path:'展示名', directory:'英语'}]}];
+  const locs = loaded.watchLocations(config, volumes);
+  assert.equal(locs.length, 1);
+  assert.equal(locs[0].choice.label, '/volume1/展示名');
+  assert.equal(locs[0].choice.path, '培训/英语');
+  const watch = {...locs[0].source, directory:'2026', jobs:true, finalize:true, media:false};
+  const edited = {volumes, storage_watches:[watch]};
+  assert.equal(validateSettings(config,edited), null);
+  assert.equal(dirtySummary(config,edited).sections.includes('monitoring'), true);
+  assert.deepEqual(buildSavePayload(config,edited).storage_watches,[watch]);
+  volumes[0].locations[0].path='业务/培训';
+  assert.equal(validateSettings(config,edited), null);
+  assert.equal(validateSettings(config,{...edited,storage_watches:[watch,{...watch,directory:'2026/子'}]}).messageKey,'settingsFolderOverlap');
+  assert.equal(validateSettings(config,{...edited,storage_watches:[{...watch,directory:'../出界'}]}).messageKey,'invalid_path');
+  assert.equal(validateSettings(config,{...edited,storage_watches:[{...watch,finalize:false,jobs:false}]}).messageKey,'settingsWatchEmptyFlags');
+  config.settings.storage_watches=[watch];
+  assert.equal(validateSettings(config,{volumes:[]}).messageKey,'settingsWatchSourceMissing');
+  assert.deepEqual(buildSavePayload(config,{storage_watches:[]}).storage_watches, []);
+  config.storage_policy.active = [{...watch, active_jobs:true, active_finalize:false, active_media:false}];
+  assert.equal(loaded.activeWatch(config,{...watch, directory:'别处'}), undefined);
+  for (const language of languages) {
+    const html = renderMonitoring(language, {config,volumes,storageWatches:[watch],watches:config.watches,
+      registration:{},busy:false,onChangeStorageWatches(){},onChangeWatches(){},onChangeRegistration(){}});
+    const t=translator(language);
+    assert.ok(html.includes('/volume1/业务/培训') && html.includes('培训/英语/2026'));
+    assert.ok(html.includes(t('settingsWatchNotReady')) && html.includes(t('settingsWatchRunning')));
+    assert.ok(!html.includes('未挂载') && !html.includes('mnt-1') && !html.includes('docker'));
+  }
 });

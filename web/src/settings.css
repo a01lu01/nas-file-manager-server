@@ -1108,3 +1108,28 @@
 }
 .settings-folder-items svg { color: var(--brand); }
 .settings-location-hint, .settings-folder-destination { font-size: 13px; line-height: 1.6; margin: 0; overflow-wrap: anywhere; }
+
+.settings-watch-source {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid var(--line, #d8deeb);
+  border-radius: 10px;
+  min-width: 0;
+}
+.settings-watch-directory {
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 38px;
+}
+.settings-watch-directory span { overflow-wrap: anywhere; text-align: start; white-space: normal; }
+.settings-watch-switches, .settings-watch-switches label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.settings-watch-switches { gap: 12px 24px; }
+.settings-watch-switches input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
+.settings-watch-source .settings-location-hint { color: var(--muted); }

@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { Activity, ArrowRight, ChevronDown, Clapperboard, Plus, Trash2 } from 'lucide-react';
 import type { Translate } from '../i18n';
+import type { Volume } from '../api';
+import { StorageWatches } from './StorageWatches';
 import {
   registrationSummary,
   type DirectoryRule,
@@ -8,12 +10,16 @@ import {
   type SettingsResponse,
   type ValidationIssue,
   type Watch,
+  type StorageWatch,
 } from './settings-model';
 
 interface MonitoringVideoSectionProps {
   t: Translate;
   config: SettingsResponse;
   watches: Watch[];
+  volumes: Volume[];
+  storageWatches: StorageWatch[];
+  onChangeStorageWatches: (watches: StorageWatch[]) => void;
   registration: Record<string, Registration>;
   busy: boolean;
   invalidFieldId?: ValidationIssue['fieldId'];
@@ -25,6 +31,9 @@ export function MonitoringVideoSection({
   t,
   config,
   watches,
+  volumes,
+  storageWatches,
+  onChangeStorageWatches,
   registration,
   busy,
   invalidFieldId,
@@ -42,7 +51,9 @@ export function MonitoringVideoSection({
     return key;
   }
 
-  const rootEntries = Object.entries(config.registration_defaults);
+  const rootEntries = Object.entries(config.registration_defaults).filter(([id]) =>
+    !config.storage_policy || volumes.some(v => v.locations.some(l => l.root_id === id)) ||
+    config.storage_policy.active?.some(w => w.resolved_id === id));
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     if (rootEntries.length > 0) initial[rootEntries[0][0]] = true;
@@ -60,7 +71,10 @@ export function MonitoringVideoSection({
 
   return (
     <div className="settings-stack">
-      <section className="settings-card">
+      {config.storage_policy ? (
+        <StorageWatches config={config} volumes={volumes} watches={storageWatches} busy={busy} t={t}
+          invalidFieldId={invalidFieldId} onChange={onChangeStorageWatches} />
+      ) : <section className="settings-card">
         <div className="settings-card-header">
           <div className="settings-card-title">
             <Activity size={18} aria-hidden="true" />
@@ -149,7 +163,7 @@ export function MonitoringVideoSection({
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       {rootEntries.length > 0 ? (
         <section className="settings-card">

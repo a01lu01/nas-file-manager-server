@@ -373,6 +373,9 @@ export function Settings({ t }: { t: Translate }) {
                   t={t}
                   config={config}
                   watches={values.watches}
+                  volumes={values.volumes}
+                  storageWatches={values.storageWatches}
+                  onChangeStorageWatches={storage_watches => change({ storage_watches })}
                   registration={values.registration}
                   busy={busy}
                   invalidFieldId={activeFieldError}

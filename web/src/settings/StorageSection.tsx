@@ -40,8 +40,10 @@ export function StorageSection({
     onChangeVolumes(volumes.map((volume, current) => (current === index ? changed : volume)));
   }
 
+  const knownVolumes = Object.keys(config.volume_folders ?? {}).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   function addVolume() {
-    onChangeVolumes([...volumes, { id: '', label: '', locations: [{ root_id: '', path: '' }] }]);
+    const id = knownVolumes.find(id => !volumes.some(v => v.id === id)) ?? '';
+    onChangeVolumes([...volumes, { id, label: id ? '/' + id : '', locations: [{ root_id: '', path: '' }] }]);
   }
 
   function removeVolume(index: number) {
@@ -89,6 +91,9 @@ export function StorageSection({
         </div>
 
         <div className="settings-card-body">
+          <datalist id="settings-known-volumes">
+            {knownVolumes.map(id => <option key={id} value={id} />)}
+          </datalist>
           {volumes.length === 0 ? (
             <p className="settings-empty-inline">{t('settingsEmptyVolumes')}</p>
           ) : (
@@ -105,6 +110,7 @@ export function StorageSection({
                           <span>{t('settingsID')}</span>
                           <input
                             required
+                            list="settings-known-volumes"
                             data-field-id={idField}
                             aria-invalid={invalidFieldId === idField || undefined}
                             className={invalidFieldId === idField ? 'is-invalid' : undefined}

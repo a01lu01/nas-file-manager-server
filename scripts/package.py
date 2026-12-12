@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.2.0"
-BUILD_NUMBER = "3"
+BUILD_NUMBER = "4"
 
 
 def command(arguments, cwd=ROOT, env=None):
@@ -226,6 +226,8 @@ def main():
                     "config/nas-web.example.json": (ROOT / "configs/nas-web.example.json").read_bytes(),
                     "config/nas-upload-delegation.example.json": (ROOT / "configs/nas-upload-delegation.example.json").read_bytes(),
                     "native-client-and-upload-delegation.md": (ROOT / "docs/native-client-and-upload-delegation.md").read_bytes(),
+                    "storage-watches.md": (ROOT / "docs/storage-watches.md").read_bytes(),
+                    "apply_storage_watches.py": (ROOT / "scripts/apply_storage_watches.py").read_bytes(),
                     "file-monitoring.md": (ROOT / "docs/file-monitoring.md").read_bytes(),
                     "video-mapping.md": (ROOT / "docs/video-mapping.md").read_bytes(),
                     "media-verification-api.md": (ROOT / "docs/media-verification-api.md").read_bytes(),

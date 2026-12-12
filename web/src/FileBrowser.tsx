@@ -51,7 +51,7 @@ import {
   type UploadSource,
   type Volume,
 } from './api';
-import { activeVolumes, initialSelectedVolume, volumeLocation, volumePath } from './volume-paths';
+import { activeVolumes, initialSelectedVolume, volumeLocation } from './volume-paths';
 import { Breadcrumb, Empty, ErrorMessage, Modal } from './components';
 import { FileShareDialog, type ShareTarget } from './FileShareDialog';
 import { FolderPicker } from './FolderPicker';
@@ -134,7 +134,7 @@ export function FileBrowser({
   const [rootID, setRootID] = useState(() => (volume ? volumeLocation(volume, '.')?.rootID ?? '' : ''));
   const root = roots.find(item => item.id === rootID);
   const activeRootID = root?.id;
-  const [path, setPath] = useState('.');
+  const [path, setPath] = useState(() => (volume && volumeLocation(volume, '.')?.relative) || '.');
   const [items, setItems] = useState<Entry[]>([]);
   const [mappings, setMappings] = useState<Record<string, FileVideoBinding>>({});
   const [shareTarget, setShareTarget] = useState<ShareTarget>();
@@ -242,8 +242,9 @@ export function FileBrowser({
     setNotice('');
   }
 
-  const mount = volume?.locations.find(location => location.root_id === rootID)?.path ?? '';
-  const displayedPath = root ? volumePath(mount, path) : volumeDirectory;
+  // A location can start inside a root. Keep the virtual breadcrumb separate
+  // from the source path used for file operations.
+  const displayedPath = volume ? volumeDirectory : path;
 
   function openVolume(target: Volume, directory = '.') {
     if (busy) return;
@@ -448,14 +449,8 @@ export function FileBrowser({
     const shareableShares = shareCards.filter(card => card.root?.video_sharing).length;
 
     const openShareCard = (card: typeof shareCards[number]) => {
-      if (volume && !card.isDirectRoot) {
-        openVolume(volume, card.mountPath);
-      } else if (card.root) {
-        if (volume) setVolumeDirectory(card.mountPath);
-        openLocation(card.root.id);
-      } else if (volume) {
-        openVolume(volume, card.mountPath);
-      }
+      if (volume) openVolume(volume, card.mountPath);
+      else if (card.root) openLocation(card.root.id);
     };
 
     return <section className="files-page">

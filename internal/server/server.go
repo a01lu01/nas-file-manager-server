@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.0"
 
-var BuildNumber = "2"
+var BuildNumber = "3"
 
 var BuildRevision = "development"
 
@@ -48,6 +48,7 @@ type Server struct {
 	configPath       string
 	baseConfig       config.Config
 	settingsRevision string
+	webVolumeRoots   []string
 	applicationMu    sync.Mutex
 	credentialBase   []config.Principal
 	roots            map[string]*files.Root
@@ -134,7 +135,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	}
 	settings, raw, err := readConfiguredSettings(context.Background(), db)
 	if err == nil {
-		c, err = c.ApplySettings(settings)
+		c, s.webVolumeRoots, err = s.applyVolumeSettings(settings, s.volumeCatalog(), true)
 	}
 	if err != nil {
 		s.Close()
@@ -233,6 +234,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/image-shares/revoke", s.revokeImageShare)
 	s.mux.HandleFunc("POST /api/v1/admin/reload", s.reload)
 	s.mux.HandleFunc("GET /api/v1/admin/settings", s.getSettings)
+	s.mux.HandleFunc("GET /api/v1/admin/settings/folders", s.settingsFolders)
 	s.mux.HandleFunc("GET /api/v1/admin/settings/share-address/ddns", s.getShareAddressDDNS)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts/capabilities", s.accountCapabilities)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts", s.listNASAccounts)
@@ -508,7 +510,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 					fail(w, r, "permission_denied")
 					return requestAuth{}, false
 				}
-				return requestAuth{principal: session.Principal, token: cookie.Value, name: session.Name, uid: session.UID}, true
+				return requestAuth{principal: s.webPrincipal(session), token: cookie.Value, name: session.Name, uid: session.UID}, true
 			}
 		}
 	}
@@ -550,7 +552,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 func (s *Server) active(auth requestAuth, rootID, permission string) bool {
 	if auth.token != "" {
 		session, ok := s.nas.Lookup(auth.token)
-		return ok && session.ClientID == auth.clientID && permitted(session.Principal, rootID, permission)
+		return ok && session.ClientID == auth.clientID && permitted(s.webPrincipal(session), rootID, permission)
 	}
 	principal, ok := s.auth.Load().principals[auth.principal.ID]
 	if !ok || !principal.Enabled || principal.Kind == "worker" || !permitted(principal, rootID, permission) {

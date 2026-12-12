@@ -1,4 +1,4 @@
-import type { Volume } from '../api';
+import type { Volume, VolumeLocation } from '../api';
 
 export type SettingsSectionId = 'storage' | 'galleries' | 'monitoring' | 'media' | 'accounts';
 export type ConfigSectionId = Exclude<SettingsSectionId, 'accounts'>;
@@ -45,10 +45,48 @@ export interface SettingsResponse {
   volumes: Volume[] | null;
   galleries: Gallery[] | null;
   watches: Watch[];
-  roots: { id: string; label: string }[];
+  roots: { id: string; label: string; path?: string; volume_id?: string }[];
+  volume_folders?: Record<string, { id: string; path: string; scoped?: boolean }[]>;
   monitor_mounts: { id: string; root_id: string; prefix: string }[];
   media_defaults: Record<string, string>;
   registration_defaults: Record<string, Registration>;
+}
+
+export interface LocationChoice {
+  id: string;
+  label: string;
+  path: string;
+  scoped?: boolean;
+  discovered?: boolean;
+}
+
+export function locationChoices(config: SettingsResponse, volumeID: string): LocationChoice[] {
+  const folders = config.volume_folders?.[volumeID] ?? [];
+  const choices: LocationChoice[] = folders.map(folder => ({
+    ...folder, label: folder.path, discovered: !config.roots.some(root => root.id === folder.id),
+  })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  const current = config.volumes?.find(v => v.id === volumeID)?.locations ?? [];
+  for (const root of config.roots) {
+    if (choices.some(choice => choice.id === root.id)) continue;
+    const existing = current.find(location => location.root_id === root.id);
+    if (!existing && root.volume_id && root.volume_id !== volumeID) continue;
+    if (!existing && folders.length && !root.volume_id) continue;
+    const label = root.label || root.id;
+    const saved = existing?.directory ? undefined : existing;
+    choices.push({ id: root.id, label, path: root.path ?? saved?.path ?? label });
+  }
+  return choices;
+}
+
+export function chooseLocation(choice?: LocationChoice, directory = ''): VolumeLocation {
+  if (!choice || choice.scoped) return { root_id: '', path: '' };
+  return { root_id: choice.id, directory: directory || undefined, path: [choice.path, directory].filter(Boolean).join('/') };
+}
+
+function overlaps(a: string, b: string) {
+  const first = a.toLowerCase();
+  const second = b.toLowerCase();
+  return !first || !second || first === second || first.startsWith(second + '/') || second.startsWith(first + '/');
 }
 
 export interface ValidationIssue {
@@ -217,6 +255,7 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
       locations: volume.locations.map(location => ({
         root_id: location.root_id,
         path: location.path,
+        ...(location.directory ? { directory: location.directory } : {}),
       })),
     }));
   }
@@ -276,6 +315,7 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
   }
 
   if (edited.volumes !== undefined) {
+    const used: VolumeLocation[] = [];
     for (let i = 0; i < edited.volumes.length; i++) {
       const volume = edited.volumes[i];
       if (!volume.id.trim()) {
@@ -284,10 +324,23 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
       if (!volume.label.trim()) {
         return { section: 'storage', fieldId: `volume-${i}-label`, messageKey: 'settingsFieldRequired' };
       }
+      if (!volume.locations.length) {
+        return { section: 'storage', fieldId: 'volume-' + i + '-locations', messageKey: 'settingsFieldRequired' };
+      }
       for (let j = 0; j < volume.locations.length; j++) {
         if (!volume.locations[j].root_id) {
           return { section: 'storage', fieldId: `volume-${i}-loc-${j}-root`, messageKey: 'settingsFieldRequired' };
         }
+        const entry = volume.locations[j];
+        const pathField = 'volume-' + i + '-loc-' + j + '-path';
+        if (entry.path && (/[\\\r\n\0]/.test(entry.path) || entry.path.split('/').some(part => !part || part === '.' || part === '..'))) {
+          return { section: 'storage', fieldId: pathField, messageKey: 'invalid_path' };
+        }
+        if (used.some(other => other.root_id === entry.root_id && overlaps(other.directory ?? '', entry.directory ?? '')) ||
+            volume.locations.slice(0, j).some(other => overlaps(other.path, entry.path))) {
+          return { section: 'storage', fieldId: pathField, messageKey: 'settingsFolderOverlap' };
+        }
+        used.push(entry);
       }
     }
   }

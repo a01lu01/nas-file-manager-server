@@ -17,9 +17,10 @@ export function volumeLocation(volume: Volume, path: string) {
   const directory = path === '.' ? '' : path;
   for (const location of volume.locations) {
     if (!location.path || directory === location.path || directory.startsWith(location.path + '/')) {
+      const inside = location.path ? directory.slice(location.path.length + 1) : directory;
       return {
         rootID: location.root_id,
-        relative: (location.path ? directory.slice(location.path.length + 1) : directory) || '.',
+        relative: [location.directory, inside].filter(Boolean).join('/') || '.',
       };
     }
   }

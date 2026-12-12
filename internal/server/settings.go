@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
@@ -22,15 +24,17 @@ func (s *Server) settingsAllowed(auth requestAuth) bool {
 }
 
 func (s *Server) settingsAccess(w http.ResponseWriter, r *http.Request) bool {
+	_, ok := s.settingsAuth(w, r)
+	return ok
+}
+
+func (s *Server) settingsAuth(w http.ResponseWriter, r *http.Request) (requestAuth, bool) {
 	auth, ok := s.authenticate(w, r)
-	if !ok {
-		return false
-	}
-	if !s.settingsAllowed(auth) {
+	if ok && !s.settingsAllowed(auth) {
 		fail(w, r, "permission_denied")
-		return false
+		return requestAuth{}, false
 	}
-	return true
+	return auth, ok
 }
 
 func readConfiguredSettings(ctx context.Context, db *store.Store) (config.Settings, string, error) {
@@ -43,7 +47,8 @@ func readConfiguredSettings(ctx context.Context, db *store.Store) (config.Settin
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	if !s.settingsAccess(w, r) {
+	auth, ok := s.settingsAuth(w, r)
+	if !ok {
 		return
 	}
 	saved, raw, err := readConfiguredSettings(r.Context(), s.store)
@@ -53,7 +58,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	roots := make([]map[string]string, 0, len(s.baseConfig.Roots))
 	for _, root := range s.baseConfig.Roots {
-		roots = append(roots, map[string]string{"id": root.ID, "label": root.Label})
+		roots = append(roots, configuredLocation(s.baseConfig, root))
 	}
 	mounts := []map[string]string{}
 	if policy := s.baseConfig.Administration; policy != nil {
@@ -91,6 +96,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"revision": config.KeyHash(raw), "needs_restart": config.KeyHash(raw) != s.settingsRevision,
 		"settings": saved, "volumes": configured, "roots": roots, "monitor_mounts": mounts, "media_defaults": media,
 	}
+	if auth.token != "" {
+		reply["volume_folders"] = s.volumeCatalog()
+	}
 	reply["account_management"] = s.accountAdmin != nil
 	if s.baseConfig.VideoSharing != nil {
 		reply["share_ddns_available"] = s.accountAdmin != nil
@@ -103,7 +111,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
-	if !s.settingsAccess(w, r) {
+	auth, ok := s.settingsAuth(w, r)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -113,7 +122,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	_, raw, err := readConfiguredSettings(r.Context(), s.store)
+	previous, raw, err := readConfiguredSettings(r.Context(), s.store)
 	if err != nil {
 		fail(w, r, "storage_failure")
 		return
@@ -122,12 +131,21 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "precondition_failed")
 		return
 	}
-	if _, err := s.baseConfig.ApplySettings(input.Settings); err != nil {
+	catalog := s.volumeCatalog()
+	// An offline share must not block changes to other settings.
+	unchangedVolumes := reflect.DeepEqual(input.Settings.Volumes, previous.Volumes)
+	if _, _, err := s.applyVolumeSettings(input.Settings, catalog, unchangedVolumes); err != nil {
 		code := "invalid_request"
 		if errors.Is(err, config.ErrShareBaseURL) {
 			code = "invalid_share_address"
 		}
 		fail(w, r, code)
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	if err := s.checkVolumeSelections(ctx, auth, catalog, previous, input.Settings); err != nil {
+		fail(w, r, files.Code(err))
 		return
 	}
 	encoded, err := json.Marshal(input.Settings)

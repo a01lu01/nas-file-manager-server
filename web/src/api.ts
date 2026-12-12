@@ -8,7 +8,7 @@ export interface Root {
   video_sharing?: boolean;
   video_publishing?: boolean;
 }
-export interface VolumeLocation { root_id: string; path: string }
+export interface VolumeLocation { root_id: string; path: string; directory?: string }
 export interface Volume { id: string; label: string; locations: VolumeLocation[] }
 export interface FileLocations { roots: Root[]; volumes?: Volume[] }
 export interface Entry { name: string; directory: boolean; size: number; modified_ms: number; version: string }

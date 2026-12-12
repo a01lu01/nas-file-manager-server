@@ -161,3 +161,15 @@ test('single-volume FileBrowser directly shows shared folders under the volume w
     assert.ok(html.includes(t('filesPermReadOnly')));
   }
 });
+
+test('a mapped subdirectory opens its real folder and keeps virtual breadcrumbs', () => {
+  const volume = { id: 'vol', label: '/volume1', locations: [
+    { root_id: 'teaching', path: '公开课/英语', directory: '课程/英语' },
+    { root_id: 'teaching', path: '公开课/美术', directory: '课程/美术' },
+  ] };
+  assert.equal(loaded.volumeLocation(volume, '公开课'), undefined);
+  assert.deepEqual(loaded.volumeDirectories(volume, '公开课'), ['英语', '美术']);
+  assert.deepEqual(loaded.volumeLocation(volume, '公开课/英语'), {rootID: 'teaching', relative: '课程/英语'});
+  assert.deepEqual(loaded.volumeLocation(volume, '公开课/美术/班级 A'), {rootID: 'teaching', relative: '课程/美术/班级 A'});
+  assert.equal(loaded.volumeLocation(volume, '公开课/英语2'), undefined);
+});

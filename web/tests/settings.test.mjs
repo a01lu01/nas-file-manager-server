@@ -122,6 +122,13 @@ test('all new settings and nas account keys are localized in three languages', (
     'settingsEmptyGalleries',
     'settingsEmptyWatches',
     'settingsLocationsTitle',
+    'settingsBrowseFolders',
+    'settingsSelectFolder',
+    'settingsNoFolders',
+    'settingsFolderScoped',
+    'settingsFolderUnavailable',
+    'settingsFolderOverlap',
+    'settingsFolderReadOnly',
     'settingsGalleryScanBlocked',
     'settingsGalleryUntitled',
     'settingsMediaHint',
@@ -351,4 +358,59 @@ test('all section components render localized markup without errors', () => {
     });
     assert.ok(mediaHtml.includes(t('settingsMedia')) && mediaHtml.includes('role="switch"'));
   }
+});
+
+test('volume choices show only this volume, preserve scoped roots and prefill relative source paths', () => {
+  const config = sampleConfig({
+    roots: [
+      {id: 'root-a', label: '原位置', path: '教学部', volume_id: 'volume1'},
+      {id: 'pilot', label: '受限位置', path: 'docker/测试目录', volume_id: 'volume1'},
+      {id: 'other', label: '其他卷', volume_id: 'volume2'},
+      {id: 'local', label: 'API 位置'},
+    ],
+    volume_folders: {volume1: [
+      {id: 'root-a', path: '教学部'},
+      {id: 'dsm-folder-1', path: '课程资料'},
+      {id: 'dsm-folder-2', path: 'docker', scoped: true},
+    ], volume2: [{id: 'other', path: '其他卷'}]},
+  });
+  const choices = loaded.locationChoices(config, 'volume1');
+  assert.deepEqual(choices.map(c => c.id).sort(), ['dsm-folder-1', 'dsm-folder-2', 'pilot', 'root-a']);
+  const pick = (id, child) => loaded.chooseLocation(choices.find(c => c.id === id), child);
+  assert.equal(pick('root-a').path, '教学部');
+  assert.equal(config.volumes[0].locations[0].path, 'TeamA');
+  assert.equal(pick('pilot').path, 'docker/测试目录');
+  assert.equal(pick('dsm-folder-2').root_id, '');
+  const a = pick('dsm-folder-1', '培训课/中文 A');
+  const b = pick('dsm-folder-1', '培训课/中文 B');
+  assert.equal(a.path, '课程资料/培训课/中文 A');
+  a.path = '自定义/别名';
+  const volumes = [{...config.volumes[0], locations: [a, b]}];
+  assert.equal(validateSettings(config, {volumes}), null);
+  assert.deepEqual(buildSavePayload(config, {volumes}).volumes, volumes);
+  for (const language of languages) {
+    const html = renderStorage(language, {config, volumes, busy: false, onChangeVolumes() {}});
+    assert.match(html, /课程资料\/培训课\/中文 A/);
+    assert.match(html, /自定义\/别名/);
+    assert.doesNotMatch(html, /其他卷|API 位置/);
+    assert.ok(html.includes(translator(language)('settingsBrowseFolders')));
+  }
+  volumes[0].locations.push({...pick('dsm-folder-1', '培训课'), path: '新别名'});
+  assert.equal(validateSettings(config, {volumes}).messageKey, 'settingsFolderOverlap');
+  volumes[0].locations = [a, {...b, path: '自定义'}];
+  assert.equal(validateSettings(config, {volumes}).messageKey, 'settingsFolderOverlap');
+  volumes[0].locations = [{...a, path: '../课程'}];
+  assert.equal(validateSettings(config, {volumes}).messageKey, 'invalid_path');
+});
+
+test('legacy roots still work without a share index and unavailable locations keep their saved names', () => {
+  const config = sampleConfig();
+  const choices = loaded.locationChoices(config, 'volume1');
+  assert.equal(choices.length, 2);
+  assert.equal(loaded.chooseLocation(choices[0]).path, 'TeamA');
+  assert.equal(loaded.chooseLocation(choices[1]).path, 'Media Root');
+  const volumes = [{...config.volumes[0], locations: [{root_id: 'offline', path: '旧目录'}]}];
+  const html = renderStorage('zh-CN', {config, volumes, busy: false, onChangeVolumes() {}});
+  assert.match(html, /文件夹不可用 · 旧目录/);
+  assert.deepEqual(buildSavePayload(config, {volumes}).volumes, volumes);
 });

@@ -1,8 +1,9 @@
-import { useRef } from 'react';
-import { HardDrive, Plus, Trash2 } from 'lucide-react';
-import type { Volume } from '../api';
+import { useRef, useState } from 'react';
+import { FolderOpen, HardDrive, Plus, Trash2 } from 'lucide-react';
+import type { Volume, VolumeLocation } from '../api';
 import type { Translate } from '../i18n';
-import type { SettingsResponse, ValidationIssue } from './settings-model';
+import { chooseLocation, locationChoices, type SettingsResponse, type ValidationIssue } from './settings-model';
+import { FolderPicker } from './FolderPicker';
 
 interface StorageSectionProps {
   t: Translate;
@@ -21,6 +22,7 @@ export function StorageSection({
   invalidFieldId,
   onChangeVolumes,
 }: StorageSectionProps) {
+  const [picker, setPicker] = useState<string>();
   const keyMap = useRef(new WeakMap<object, string>());
   const seq = useRef(0);
   function stableKey(item: object, prefix: string) {
@@ -33,7 +35,9 @@ export function StorageSection({
   }
 
   function updateVolume(index: number, update: Partial<Volume>) {
-    onChangeVolumes(volumes.map((volume, current) => (current === index ? { ...volume, ...update } : volume)));
+    const changed = { ...volumes[index], ...update };
+    keyMap.current.set(changed, stableKey(volumes[index], 'vol'));
+    onChangeVolumes(volumes.map((volume, current) => (current === index ? changed : volume)));
   }
 
   function addVolume() {
@@ -49,10 +53,12 @@ export function StorageSection({
     updateVolume(volumeIndex, { locations: [...target.locations, { root_id: '', path: '' }] });
   }
 
-  function updateLocation(volumeIndex: number, row: number, fields: { root_id?: string; path?: string }) {
+  function updateLocation(volumeIndex: number, row: number, fields: Partial<VolumeLocation>) {
     const target = volumes[volumeIndex];
+    const changed = { ...target.locations[row], ...fields };
+    keyMap.current.set(changed, stableKey(target.locations[row], 'loc'));
     updateVolume(volumeIndex, {
-      locations: target.locations.map((item, current) => (current === row ? { ...item, ...fields } : item)),
+      locations: target.locations.map((item, current) => (current === row ? changed : item)),
     });
   }
 
@@ -88,6 +94,7 @@ export function StorageSection({
           ) : (
             <div className="settings-subcard-list">
               {volumes.map((volume, index) => {
+                const choices = locationChoices(config, volume.id);
                 const idField = `volume-${index}-id`;
                 const labelField = `volume-${index}-label`;
                 return (
@@ -141,6 +148,7 @@ export function StorageSection({
                           type="button"
                           className="text-button settings-inline-add"
                           disabled={busy}
+                          data-field-id={'volume-' + index + '-locations'}
                           onClick={() => addLocation(index)}
                         >
                           <Plus size={14} aria-hidden="true" />
@@ -149,28 +157,56 @@ export function StorageSection({
                       </div>
                       {volume.locations.map((location, row) => {
                         const rootField = `volume-${index}-loc-${row}-root`;
+                        const pathField = rootField.replace(/-root$/, '-path');
+                        const selected = choices.find(choice => choice.id === location.root_id);
+                        const key = stableKey(location, 'loc');
+                        const display = selected && [selected.label, location.directory].filter(Boolean).join('/');
                         return (
-                          <div className="settings-nested-row" key={stableKey(location, 'loc')}>
-                            <label className="settings-field">
+                          <div className="settings-nested-row" key={key}>
+                            <div className="settings-field">
                               <span>{t('locations')}</span>
-                              <select
-                                required
-                                data-field-id={rootField}
-                                aria-invalid={invalidFieldId === rootField || undefined}
-                                className={invalidFieldId === rootField ? 'is-invalid' : undefined}
-                                disabled={busy}
-                                value={location.root_id}
-                                onChange={event => updateLocation(index, row, { root_id: event.target.value })}
-                              >
-                                <option value="">{t('settingsChoose')}</option>
-                                {config.roots.map(root => (
-                                  <option key={root.id} value={root.id}>{root.label || root.id}</option>
-                                ))}
-                              </select>
-                            </label>
+                              <div className="settings-location-controls">
+                                <select
+                                  required
+                                  aria-label={t('locations')}
+                                  data-field-id={rootField}
+                                  aria-invalid={invalidFieldId === rootField || undefined}
+                                  className={invalidFieldId === rootField ? 'is-invalid' : undefined}
+                                  disabled={busy}
+                                  value={location.root_id}
+                                  title={display}
+                                  onChange={event => {
+                                    const next = choices.find(choice => choice.id === event.target.value);
+                                    updateLocation(index, row, { directory: undefined, ...chooseLocation(next) });
+                                  }}
+                                >
+                                  <option value="">{t('settingsChoose')}</option>
+                                  {location.root_id && !selected && <option disabled value={location.root_id}>
+                                    {t('settingsFolderUnavailable')} · {location.path || location.root_id}
+                                  </option>}
+                                  {choices.map(choice => (
+                                    <option key={choice.id} value={choice.id} disabled={choice.scoped}>
+                                      {choice.id === location.root_id ? display : choice.label}
+                                      {choice.scoped ? ' · ' + t('settingsFolderScoped') : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button type="button" className="button" disabled={busy || !selected || selected.scoped}
+                                  aria-label={t('settingsBrowseFolders')} title={t('settingsBrowseFolders')}
+                                  onClick={() => setPicker(key)}><FolderOpen size={17} aria-hidden="true" /></button>
+                              </div>
+                              {picker === key && selected && <FolderPicker
+                                choice={selected} volume={volume.id} initial={location.directory} t={t}
+                                onClose={() => setPicker(undefined)}
+                                onSelect={entry => { updateLocation(index, row, entry); setPicker(undefined); }}
+                              />}
+                            </div>
                             <label className="settings-field">
                               <span>{t('settingsVolumePath')}</span>
                               <input
+                                data-field-id={pathField}
+                                aria-invalid={invalidFieldId === pathField || undefined}
+                                className={invalidFieldId === pathField ? 'is-invalid' : undefined}
                                 disabled={busy}
                                 value={location.path}
                                 maxLength={4096}
@@ -190,6 +226,8 @@ export function StorageSection({
                           </div>
                         );
                       })}
+                      {volume.locations.some(loc => choices.some(item => item.id === loc.root_id && item.discovered)) &&
+                        <p className="settings-location-hint">{t('settingsFolderReadOnly')}</p>}
                     </div>
                   </div>
                 );

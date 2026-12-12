@@ -32,6 +32,9 @@ func (w *workArea) decline(ctx context.Context, api *apiClient, l lease, reason 
 		return fault("yield_unconfirmed")
 	}
 	defer reply.Body.Close()
+	if reply.StatusCode == http.StatusConflict && codeOf(serverFault(reply)) == "media_check_lease_lost" {
+		return reason
+	}
 	if reply.StatusCode != http.StatusNoContent {
 		return fault("yield_unconfirmed")
 	}

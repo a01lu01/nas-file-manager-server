@@ -131,7 +131,7 @@ func command(ctx context.Context, args []string) (any, error) {
 	}
 	api.renewals = api.separate()
 	defer api.renewals.http.CloseIdleConnections()
-	if args[0] == "run" || work.node.protocol != "legacy" {
+	if work.node.protocol != "legacy" || args[0] == "run" && (os.Getenv("NFM_MEDIA_CONSOLE_ADDR") != "" || os.Getenv("NFM_MEDIA_CONSOLE_SOCKET") != "") {
 		stopRecorder := work.startRecorder()
 		defer stopRecorder()
 	}

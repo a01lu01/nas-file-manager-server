@@ -1,0 +1,135 @@
+{
+  "heartbeat": {
+    "installation_id": "11111111111111111111111111111111",
+    "server_instance": "22222222222222222222222222222222",
+    "node_id": "33333333333333333333333333333333",
+    "name": "media-01",
+    "version": "0.2.0",
+    "build": "6",
+    "os": "linux",
+    "arch": "amd64",
+    "protocol": "managed",
+    "intake": "auto",
+    "system": {
+      "sampledAt": 1797000000000,
+      "cpu": 20,
+      "ram": 8589934592,
+      "available": 4294967296,
+      "limits": {
+        "cpus": "0-3",
+        "milliCpu": 2000,
+        "memoryBytes": 2147483648,
+        "remainingBytes": 1073741824
+      }
+    },
+    "running": [],
+    "slots": 1,
+    "free_slots": 1,
+    "disk_free_bytes": 68719476736,
+    "work_used_bytes": 1073741824,
+    "work_available_bytes": 33281802240,
+    "quota_bytes": 34359738368,
+    "reserve_bytes": 10737418240,
+    "transfer_bytes_per_second": 12582912,
+    "decode_threads": 2,
+    "cpu_set": "0,1",
+    "memory_reserve_bytes": 0,
+    "ffmpeg": "6.1.1-3ubuntu5",
+    "encoders": [
+      "libx264"
+    ],
+    "decoders": [
+      "h264",
+      "hevc"
+    ],
+    "heif": false,
+    "nvenc": false,
+    "gpu_window_seconds": 0,
+    "profiles": [
+      {
+        "name": "course-avc",
+        "revision": "0030f00c2271f13adf4310ca05afdada18e66e75fb525477a74c188482343d78"
+      }
+    ]
+  },
+  "reply": {
+    "installation_id": "11111111111111111111111111111111",
+    "server_instance": "22222222222222222222222222222222",
+    "node_id": "33333333333333333333333333333333",
+    "state": "ready",
+    "report_seconds": 30,
+    "valid_seconds": 90,
+    "allow": [
+      "verification",
+      "encoding",
+      "assessment",
+      "automatic_encoding",
+      "preview"
+    ],
+    "profiles": [
+      {
+        "name": "course-avc",
+        "revision": "0030f00c2271f13adf4310ca05afdada18e66e75fb525477a74c188482343d78",
+        "settings": {
+          "encoder": "libx264",
+          "preset": "fast",
+          "crf": 27,
+          "threads": 2,
+          "max_short_edge": 1080,
+          "max_fps": 30,
+          "keyframe_interval_seconds": 2
+        }
+      }
+    ]
+  },
+  "claim": {
+    "check": {
+      "id": "44444444444444444444444444444444",
+      "video_id": "55555555555555555555555555555555",
+      "mapping_revision": 2,
+      "state": "leased",
+      "kind": "encoding",
+      "profile": {
+        "name": "course-avc",
+        "revision": "0030f00c2271f13adf4310ca05afdada18e66e75fb525477a74c188482343d78"
+      }
+    },
+    "attempt_id": "66666666666666666666666666666666",
+    "lease_expires_ms": 1797000120000,
+    "max_range_bytes": 4194304,
+    "source": {
+      "size_bytes": 8,
+      "version": "7777777777777777777777777777777777777777777777777777777777777777",
+      "media_type": "video/quicktime"
+    },
+    "dispatch": {
+      "node_id": "33333333333333333333333333333333",
+      "profile": {
+        "name": "course-avc",
+        "revision": "0030f00c2271f13adf4310ca05afdada18e66e75fb525477a74c188482343d78",
+        "settings": {
+          "encoder": "libx264",
+          "preset": "fast",
+          "crf": 27,
+          "threads": 2,
+          "max_short_edge": 1080,
+          "max_fps": 30,
+          "keyframe_interval_seconds": 2
+        }
+      },
+      "backends": [
+        "cpu"
+      ],
+      "source_id": "8888888888888888888888888888888888888888888888888888888888888888",
+      "reuse": {
+        "check_id": "99999999999999999999999999999999",
+        "attempt_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sha256": "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+      }
+    }
+  },
+  "yield": {
+    "attempt_id": "66666666666666666666666666666666",
+    "reason": "memory_reserve"
+  }
+}

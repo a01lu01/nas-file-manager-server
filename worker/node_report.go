@@ -21,6 +21,7 @@ type nodeJob struct {
 	Done  int64  `json:"done"`
 	Total int64  `json:"total"`
 }
+
 type nodeReport struct {
 	nodeIdentity
 	Name          string             `json:"name"`
@@ -53,6 +54,7 @@ type nodeReport struct {
 	Rejected      []profileReference `json:"rejected,omitempty"`
 	Warnings      []string           `json:"warnings,omitempty"`
 }
+
 type nodeReply struct {
 	NodeID       string            `json:"node_id"`
 	Instance     string            `json:"server_instance"`
@@ -67,7 +69,15 @@ type nodeReply struct {
 func (w *workArea) pulse(ctx context.Context) nodeReport {
 	n := w.node
 	n.mu.RLock()
-	b := nodeReport{nodeIdentity: n.identity, Name: nodeLabel(), Version: version, Build: buildNumber, OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: n.protocol, Intake: n.intake.Mode, Slots: n.slots, Quota: w.c.Quota, Reserve: w.c.FreeReserve, Rate: w.c.Rate, Threads: w.c.Threads, CPUSet: w.c.CPUList, MemoryReserve: w.c.MemoryReserve, Tool: w.c.ToolVersion, Encoders: n.tools, Decoders: n.decoders, HEIF: w.c.HEIFFmpeg != "", NVENC: n.nvenc, Rejected: slices.Clone(n.blocked), Running: []nodeJob{}}
+	b := nodeReport{
+		nodeIdentity: n.identity, Name: nodeLabel(), Version: version, Build: buildNumber,
+		OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: n.protocol, Intake: n.intake.Mode,
+		Slots: n.slots, Quota: w.c.Quota, Reserve: w.c.FreeReserve, Rate: w.c.Rate,
+		Threads: w.c.Threads, CPUSet: w.c.CPUList, MemoryReserve: w.c.MemoryReserve,
+		Tool: w.c.ToolVersion, Encoders: n.tools, Decoders: n.decoders,
+		HEIF: w.c.HEIFFmpeg != "", NVENC: n.nvenc,
+		Rejected: slices.Clone(n.blocked), Running: []nodeJob{},
+	}
 	n.mu.RUnlock()
 	if b.NVENC {
 		b.GPUWindow = int64(w.c.Shared.holdBudget(time.Now()).Seconds())
@@ -106,6 +116,7 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 	}
 	return b
 }
+
 func (w *workArea) acceptReply(start time.Time, id string, r nodeReply) error {
 	n := w.node
 	n.mu.RLock()
@@ -117,7 +128,9 @@ func (w *workArea) acceptReply(start time.Time, id string, r nodeReply) error {
 	if r.State == "disabled" {
 		return fault("node_disabled")
 	}
-	if (r.State != "ready" && r.State != "paused") || r.Interval < 5 || r.Interval > 60 || r.TTL < r.Interval*2 || r.TTL > r.Interval*5 || len(r.Profiles) > profileLimit || len(r.Kinds) > 6 {
+	if (r.State != "ready" && r.State != "paused") ||
+		r.Interval < 5 || r.Interval > 60 || r.TTL < r.Interval*2 || r.TTL > r.Interval*5 ||
+		len(r.Profiles) > profileLimit || len(r.Kinds) > 6 {
 		return fault("node_reply_invalid")
 	}
 	validUntil := start.Add(time.Duration(r.TTL) * time.Second)
@@ -226,6 +239,7 @@ func (c *apiClient) separate() *apiClient {
 	other.http = &client
 	return &other
 }
+
 func (w *workArea) startReporting(ctx context.Context, api *apiClient) func() {
 	if w.node.protocol == "legacy" {
 		return func() {}

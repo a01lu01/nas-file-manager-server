@@ -18,6 +18,7 @@ type reuseGrant struct {
 	Attempt string `json:"attempt_id"`
 	SHA     string `json:"sha256"`
 }
+
 type sourceReceipt struct {
 	Node     string
 	Identity string

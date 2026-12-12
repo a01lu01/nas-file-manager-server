@@ -282,7 +282,8 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 	view := consoleView{
 		Intake: area.node.state(time.Now()), activitySnapshot: area.board.snapshot(limit), Home: c.home,
 		nodeResources: nodeResources{
-			CPUs: cfg.CPUList, Rate: cfg.Rate, MemoryReserve: cfg.MemoryReserve, Container: cfg.Container, Capacity: area.capacity(), Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads,
+			CPUs: cfg.CPUList, Rate: cfg.Rate, MemoryReserve: cfg.MemoryReserve, Container: cfg.Container,
+			Capacity: area.capacity(), Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads,
 			Tool: cfg.ToolVersion, Encoders: c.encoders, HEIF: cfg.HEIFFmpeg != "", Free: -1,
 		},
 	}

@@ -97,8 +97,13 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	if err != nil {
 		return false, err
 	}
+	tools, releaseCPU, err := w.cpuTools(ctx)
+	if err != nil {
+		return false, err
+	}
 	stage(ctx, "convert")
-	picture, err := w.c.convertImageTask(ctx, directory, source, task)
+	picture, err := tools.convertImageTask(ctx, directory, source, task)
+	releaseCPU()
 	method := http.MethodPut
 	if err != nil {
 		if ctx.Err() != nil {

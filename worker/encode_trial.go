@@ -436,7 +436,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		SamplePath: filepath.Join(path, "candidate.mp4"), SourceBytes: before.Size(), OutputBytes: output.Size(),
 		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
-	if w.shared != nil {
+	if w.shared != nil || w.node.managed() {
 		out.Execution = encodeExecution{Backend: "cpu", Version: w.c.ToolVersion, Fallback: fallback, Preset: p.Preset}
 		if gpu {
 			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}

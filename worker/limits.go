@@ -98,6 +98,7 @@ func availableRAM() int64 {
 	}
 	return -1
 }
+
 func localLimits() processLimits { return readLimits("/proc/self", "/sys/fs/cgroup") }
 
 func (l processLimits) fits(list string) bool {
@@ -173,6 +174,7 @@ func listedMount(r io.Reader, mount string) bool {
 	}
 	return false
 }
+
 func containerMount(path string) bool {
 	f, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
@@ -181,6 +183,7 @@ func containerMount(path string) bool {
 	defer f.Close()
 	return listedMount(f, path)
 }
+
 func (c settings) checkContainer(ctx context.Context) error {
 	if !c.Container {
 		return nil

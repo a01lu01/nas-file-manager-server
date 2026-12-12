@@ -28,7 +28,7 @@ func TestTwoWorkersFenceContestedLeaseAndRestart(t *testing.T) {
 		node := r.Header.Get("X-NFM-Node-ID")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/capabilities"):
-			fmt.Fprintf(w, `{"api_version":1,"instance_id":%q,"capabilities":["media.verification.worker",%q]}`, testInstance, nodeCapability)
+			fmt.Fprintf(w, `{"api_version":1,"instance_id":%q,"capabilities":["media.verification.worker","media.verification.report",%q]}`, testInstance, nodeCapability)
 		case strings.HasSuffix(r.URL.Path, "/claim"):
 			if !(node == ids[0] && r.Header.Get("Authorization") == "Bearer "+keys[0] || node == ids[1] && r.Header.Get("Authorization") == "Bearer "+keys[1]) {
 				t.Error("identity mismatch")
@@ -63,7 +63,7 @@ func TestTwoWorkersFenceContestedLeaseAndRestart(t *testing.T) {
 		}
 		wg.Go(func() {
 			client := *api
-			client.registered, client.key = ids[i], keys[i]
+			client.registered, client.key, client.reports = ids[i], keys[i], true
 			l, _, _, err := node.requestLease(t.Context(), &client, 1024)
 			if err != nil {
 				t.Error(err)
@@ -165,4 +165,45 @@ func TestRenewalIsIndependentOfBlockedSampler(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestRecoveredAttemptWithNoBudgetYieldsBeforeRenew(t *testing.T) {
+	w := testNodeWork(t, "managed")
+	if err := w.acceptReply(time.Now(), testInstance, allowedReply(w.node)); err != nil {
+		t.Fatal(err)
+	}
+	task := sampleLease()
+	task.Dispatch = &assignment{NodeID: testNode}
+	if err := writeState(w.root, "active.json", activeCheck{testInstance, task}); err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately exceed host memory even on a large CI runner.
+	w.c.MemoryReserve = 1 << 61
+	var yielded atomic.Int32
+	api := testAPI(t, func(resp http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/capabilities") {
+			fmt.Fprintf(resp, `{"api_version":1,"instance_id":%q,"capabilities":["media.verification.worker","media.verification.report",%q]}`, testInstance, nodeCapability)
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/yield") || r.Header.Get("X-NFM-Node-ID") != testNode {
+			t.Error("unexpected renewal or unscoped release", r.URL.Path)
+		}
+		if yielded.Add(1) == 1 {
+			resp.WriteHeader(503)
+			return
+		}
+		resp.WriteHeader(204)
+	})
+	if _, err := w.runOnce(t.Context(), api); codeOf(err) != "yield_unconfirmed" {
+		t.Fatal(err)
+	}
+	if _, err := w.root.Stat("active.json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.runOnce(t.Context(), api); codeOf(err) != "memory_reserve" {
+		t.Fatal(err)
+	}
+	if _, err := w.root.Stat("active.json"); err == nil || yielded.Load() != 2 {
+		t.Fatal("checkpoint retained after release")
+	}
 }

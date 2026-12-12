@@ -23,14 +23,18 @@ func (c settings) videoCodecs(ctx context.Context, program, flag string, known .
 	}
 	return found
 }
+
 func (w *workArea) canEncode(p selectedProfile) bool {
 	cpus, ok := cpuCount(w.c.CPUList)
-	if !ok || p.Settings.Threads < 1 || !p.Settings.valid(cpus) || !validProfileName(p.Name) || !slices.Contains(w.node.tools, p.Settings.Encoder) {
+	if !ok || (w.c.Container && p.Settings.Threads > w.c.Threads) ||
+		p.Settings.Threads < 1 || !p.Settings.valid(cpus) ||
+		!validProfileName(p.Name) || !slices.Contains(w.node.tools, p.Settings.Encoder) {
 		return false
 	}
 	exact, err := (settings{EncodingProfiles: map[string]encodingProfile{p.Name: p.Settings}}).selectProfile(p.Name)
 	return err == nil && exact.profileReference == p.profileReference
 }
+
 func (w *workArea) allowedProfiles() []profileReference {
 	if w.node == nil {
 		return w.profileRefs()
@@ -51,6 +55,7 @@ func (w *workArea) allowedProfiles() []profileReference {
 	}
 	return out
 }
+
 func (w *workArea) attachControl(ctx context.Context) error {
 	n, err := newControl(w, w.c.availableEncoders(ctx))
 	if err != nil {
@@ -65,6 +70,7 @@ func (w *workArea) attachControl(ctx context.Context) error {
 	}
 	return nil
 }
+
 func claimKind(l lease) string {
 	switch {
 	case l.assessing():
@@ -95,6 +101,7 @@ func (w *workArea) assignedProfile(l lease) (selectedProfile, error) {
 	}
 	return w.boundProfile(l.Check.Profile)
 }
+
 func (w *workArea) admit(l lease, fresh bool) error {
 	n := w.node
 	if n == nil {
@@ -139,9 +146,13 @@ func (w *workArea) admit(l lease, fresh bool) error {
 	}
 	return nil
 }
+
 func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int64) (lease, time.Time, time.Duration, error) {
 	if w.node == nil {
 		return api.claim(ctx, budget, w.profileRefs()...)
+	}
+	if w.node.managed() && !api.reports {
+		return lease{}, time.Time{}, 0, fault("worker_capability_missing")
 	}
 	// Fresh capability discovery has already run for this slot. Limit only
 	// this claim; do not edit the capabilities needed by an in-flight lease.

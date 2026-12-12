@@ -35,9 +35,11 @@ func testNodeWork(t *testing.T, protocol string) *workArea {
 	}
 	return w
 }
+
 func allowedReply(n *nodeControl) nodeReply {
 	return nodeReply{NodeID: testNode, Instance: testInstance, Installation: n.identity.Installation, State: "ready", Interval: 30, TTL: 90, Kinds: []string{"verification", "encoding", "assessment", "automatic_encoding", "heif", "preview"}}
 }
+
 func TestWorkerNegotiationDoesNotDowngrade(t *testing.T) {
 	w := testNodeWork(t, "observe")
 	var state atomic.Int32
@@ -102,6 +104,7 @@ func TestWorkerNegotiationDoesNotDowngrade(t *testing.T) {
 		t.Fatal("revocation not enforced")
 	}
 }
+
 func TestNodeIndependentCadenceAndNoStaleAdmission(t *testing.T) {
 	w := testNodeWork(t, "managed")
 	for _, period := range []int{5, 10, 30} {
@@ -139,6 +142,7 @@ func TestNodeIndependentCadenceAndNoStaleAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestIntakePersistsAndSkipsNewClaims(t *testing.T) {
 	w := testNodeWork(t, "")
 	if err := w.node.change("paused", 1); err != nil {
@@ -167,6 +171,7 @@ func TestIntakePersistsAndSkipsNewClaims(t *testing.T) {
 		t.Fatal("damaged setting should not resume intake")
 	}
 }
+
 func TestManagedRevisionPinAndEligibility(t *testing.T) {
 	w := testNodeWork(t, "managed")
 	p := w.library.list()[0]
@@ -219,6 +224,7 @@ func TestManagedRevisionPinAndEligibility(t *testing.T) {
 		t.Fatal("silent backend substitution")
 	}
 }
+
 func TestManualIntakeClaimPayload(t *testing.T) {
 	w := testNodeWork(t, "legacy")
 	if err := w.node.change("manual", 1); err != nil {

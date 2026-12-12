@@ -275,6 +275,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	}
 	w.board.observedNAS()
 	if w.node.managed() {
+		if !api.reports {
+			return runResult{}, fault("worker_capability_missing")
+		}
 		copy := *api
 		copy.registered = w.node.nodeID()
 		if api.renewals != nil {
@@ -409,6 +412,18 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		return w.onAdmissionError(checkpoint, err)
 	}
 	defer release()
+	// Recheck before renewing. An unsupported profile or exhausted memory
+	// must not leave a recovering slot renewing indefinitely.
+	if err := w.admit(active.Task, false); err != nil {
+		result := w.decline(ctx, api, active.Task, err)
+		if codeOf(result) == "yield_unconfirmed" {
+			return runResult{}, result
+		}
+		if rm := w.root.Remove(checkpoint); rm != nil {
+			return runResult{}, rm
+		}
+		return runResult{}, result
+	}
 	if found {
 		expires, err = api.renew(ctx, active.Task)
 		if err != nil && codeOf(err) == "media_check_lease_lost" {
@@ -420,9 +435,6 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if err != nil {
 			return runResult{}, err
 		}
-	}
-	if err := w.admit(active.Task, false); err != nil {
-		return runResult{}, err
 	}
 	report, err := w.inspectCheck(assignBackend(ctx, active.Task), api, active, dir, expires)
 	if err != nil {

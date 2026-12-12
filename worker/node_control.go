@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -20,6 +21,7 @@ type nodeIdentity struct {
 	Instance     string `json:"server_instance,omitempty"`
 	NodeID       string `json:"node_id,omitempty"`
 }
+
 type intakeSetting struct {
 	Mode     string `json:"mode"`
 	Revision uint64 `json:"revision"`
@@ -49,6 +51,7 @@ type nodeControl struct {
 	running    map[context.Context]context.CancelCauseFunc
 	wake       chan struct{}
 }
+
 type nodeView struct {
 	intakeSetting
 	Protocol   string `json:"protocol"`
@@ -61,17 +64,24 @@ type nodeView struct {
 }
 
 func newControl(w *workArea, encoders []string) (*nodeControl, error) {
-	n := &nodeControl{root: w.root, tools: encoders, protocol: w.c.NodeProtocol, slots: w.capacity(), running: make(map[context.Context]context.CancelCauseFunc), wake: make(chan struct{}, 1)}
+	n := &nodeControl{
+		root: w.root, tools: encoders, protocol: w.c.NodeProtocol, slots: w.capacity(),
+		running: make(map[context.Context]context.CancelCauseFunc), wake: make(chan struct{}, 1),
+	}
 	if n.protocol == "" {
 		n.protocol = "legacy"
 	}
-	if _, err := w.root.Lstat(intakeFile); os.IsNotExist(err) {
-		n.intake = intakeSetting{Mode: "auto", Revision: 1}
-	}
-	if _, err := readState(w.root, intakeFile, &n.intake); err != nil || !validIntake(n.intake.Mode) || n.intake.Revision == 0 {
+	found, err := readState(w.root, intakeFile, &n.intake)
+	if err != nil {
 		return nil, fault("intake_invalid")
 	}
-	found, err := readState(w.root, identityFile, &n.identity)
+	if !found {
+		n.intake = intakeSetting{Mode: "auto", Revision: 1}
+	}
+	if !validIntake(n.intake.Mode) || n.intake.Revision == 0 {
+		return nil, fault("intake_invalid")
+	}
+	found, err = readState(w.root, identityFile, &n.identity)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +109,7 @@ func newControl(w *workArea, encoders []string) (*nodeControl, error) {
 	n.status = "waiting"
 	return n, nil
 }
+
 func (w *workArea) capacity() int {
 	if w.shared != nil && w.c.Slots != 1 {
 		return 2
@@ -134,6 +145,7 @@ func (n *nodeControl) change(mode string, rev uint64) error {
 	}
 	return nil
 }
+
 func (n *nodeControl) state(now time.Time) nodeView {
 	if n == nil {
 		return nodeView{State: "legacy", Protocol: "legacy", intakeSetting: intakeSetting{Mode: "auto"}}
@@ -152,6 +164,7 @@ func (n *nodeControl) state(now time.Time) nodeView {
 	}
 	return v
 }
+
 func (n *nodeControl) fail(err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -159,6 +172,13 @@ func (n *nodeControl) fail(err error) {
 		return
 	}
 	n.status, n.reason = "waiting", safeReason(err)
+	var rpc *apiFault
+	if errors.As(err, &rpc) && rpc.status == 401 {
+		n.reason = "unauthorized"
+	}
+	if errors.As(err, &rpc) && rpc.status == 403 && n.reason != "node_disabled" {
+		n.reason = "permission_denied"
+	}
 	switch n.reason {
 	case "permission_denied", "unauthorized", "node_disabled", "node_identity_mismatch":
 		n.status = "disabled"
@@ -167,6 +187,7 @@ func (n *nodeControl) fail(err error) {
 		}
 	}
 }
+
 func (n *nodeControl) attach(ctx context.Context, instance string) (context.Context, func(), error) {
 	if n == nil {
 		return ctx, func() {}, nil
@@ -184,6 +205,7 @@ func (n *nodeControl) attach(ctx context.Context, instance string) (context.Cont
 	n.running[key] = cancel
 	return child, func() { cancel(nil); n.mu.Lock(); delete(n.running, key); n.mu.Unlock() }, nil
 }
+
 func (n *nodeControl) canStart(kind string) bool {
 	if n == nil {
 		return true
@@ -201,12 +223,15 @@ func (n *nodeControl) canStart(kind string) bool {
 	}
 	return n.protocol == "observe" || slices.Contains(n.kinds, kind)
 }
+
 func (n *nodeControl) owns(id string) bool {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return id != "" && id == n.identity.NodeID
 }
+
 func (n *nodeControl) managed() bool { return n != nil && n.protocol == "managed" }
+
 func (w *workArea) checkLocalBudget() error {
 	if w.node == nil {
 		return nil

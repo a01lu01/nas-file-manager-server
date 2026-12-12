@@ -10,9 +10,10 @@ import (
 )
 
 type Administration struct {
-	Users         []string           `json:"users"`
-	Accounts      *AccountManagement `json:"account_management,omitempty"`
-	MonitorMounts []MonitorMount     `json:"monitor_mounts,omitempty"`
+	Users          []string           `json:"users"`
+	Accounts       *AccountManagement `json:"account_management,omitempty"`
+	StorageWatches *StoragePolicy     `json:"storage_watches,omitempty"`
+	MonitorMounts  []MonitorMount     `json:"monitor_mounts,omitempty"`
 }
 
 type MonitorMount struct {
@@ -30,17 +31,21 @@ type MonitorSelection struct {
 // Settings contains administrator choices over roots and mounts already
 // provisioned in the deployment configuration.
 type Settings struct {
-	ShareBaseURL *string                      `json:"share_base_url,omitempty"`
-	Volumes      *[]Volume                    `json:"volumes,omitempty"`
-	Galleries    *[]Gallery                   `json:"galleries,omitempty"`
-	Watches      *[]MonitorSelection          `json:"watches,omitempty"`
-	Dispatch     map[string]string            `json:"dispatch,omitempty"`
-	Registration map[string]VideoRegistration `json:"registration,omitempty"`
+	ShareBaseURL   *string                      `json:"share_base_url,omitempty"`
+	Volumes        *[]Volume                    `json:"volumes,omitempty"`
+	Galleries      *[]Gallery                   `json:"galleries,omitempty"`
+	StorageWatches []StorageWatch               `json:"storage_watches,omitempty"`
+	Watches        *[]MonitorSelection          `json:"watches,omitempty"`
+	Dispatch       map[string]string            `json:"dispatch,omitempty"`
+	Registration   map[string]VideoRegistration `json:"registration,omitempty"`
 }
 
 func (c Config) validateAdministration(nasRoots map[string]bool) error {
 	if c.Administration == nil {
 		return nil
+	}
+	if err := c.validateStoragePolicy(); err != nil {
+		return err
 	}
 	if c.Administration.Accounts != nil {
 		if c.NAS == nil {

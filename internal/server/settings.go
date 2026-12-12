@@ -98,6 +98,16 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if auth.token != "" {
 		reply["volume_folders"] = s.volumeCatalog()
+		if a := s.baseConfig.Administration; a != nil && a.StorageWatches != nil {
+			statuses := slices.Clone(s.storageWatches)
+			for i, status := range statuses {
+				if status.ActiveMedia {
+					state, ok := s.monitor.Status(status.ResolvedID)
+					statuses[i].ActiveMedia = ok && s.monitor.Scoped(status.ResolvedID) && state.State != "degraded"
+				}
+			}
+			reply["storage_policy"] = map[string]any{"active": statuses}
+		}
 	}
 	reply["account_management"] = s.accountAdmin != nil
 	if s.baseConfig.VideoSharing != nil {
@@ -131,11 +141,22 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "precondition_failed")
 		return
 	}
+	if input.Settings.StorageWatches != nil && !slices.Equal(previous.StorageWatches, input.Settings.StorageWatches) &&
+		(auth.token == "" || auth.clientID != "" || !s.settingsUser(auth.name)) {
+		fail(w, r, "permission_denied")
+		return
+	}
+	if input.Settings.StorageWatches == nil {
+		input.Settings.StorageWatches = previous.StorageWatches
+	}
 	catalog := s.volumeCatalog()
 	// An offline share must not block changes to other settings.
 	unchangedVolumes := reflect.DeepEqual(input.Settings.Volumes, previous.Volumes)
-	if _, _, err := s.applyVolumeSettings(input.Settings, catalog, unchangedVolumes); err != nil {
+	if _, _, _, err := s.resolveStorage(input.Settings, catalog, unchangedVolumes && slices.Equal(input.Settings.StorageWatches, previous.StorageWatches), func(string) (bool, bool) { return true, true }); err != nil {
 		code := "invalid_request"
+		if errors.Is(err, errWatch) {
+			code = "invalid_storage_watch"
+		}
 		if errors.Is(err, config.ErrShareBaseURL) {
 			code = "invalid_share_address"
 		}
@@ -145,6 +166,10 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
 	if err := s.checkVolumeSelections(ctx, auth, catalog, previous, input.Settings); err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	if err := s.checkWatchAccess(ctx, auth, catalog, previous, input.Settings); err != nil {
 		fail(w, r, files.Code(err))
 		return
 	}

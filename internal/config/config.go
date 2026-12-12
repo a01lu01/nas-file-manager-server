@@ -42,6 +42,7 @@ type Config struct {
 }
 
 type MonitorRoot struct {
+	ManagedWatch      bool               `json:"-"`
 	RootID            string             `json:"root_id"`
 	Path              string             `json:"path"`
 	OnDemand          bool               `json:"on_demand,omitempty"`
@@ -123,12 +124,13 @@ type SMBRoot struct {
 }
 
 type Root struct {
-	ID       string   `json:"id"`
-	Label    string   `json:"label,omitempty"`
-	Path     string   `json:"path"`
-	Backend  string   `json:"backend"`
-	ReadOnly bool     `json:"read_only"`
-	SMB      *SMBRoot `json:"smb,omitempty"`
+	ID          string   `json:"id"`
+	Label       string   `json:"label,omitempty"`
+	Path        string   `json:"path"`
+	Backend     string   `json:"backend"`
+	ReadOnly    bool     `json:"read_only"`
+	WatchParent string   `json:"-"`
+	SMB         *SMBRoot `json:"smb,omitempty"`
 }
 
 type Grant struct {
@@ -157,6 +159,12 @@ func (c Config) Snapshot() Config {
 	if c.Administration != nil {
 		policy := *c.Administration
 		policy.Users = slices.Clone(policy.Users)
+		if policy.StorageWatches != nil {
+			scope := *policy.StorageWatches
+			scope.Groups = slices.Clone(scope.Groups)
+			scope.Roots = slices.Clone(scope.Roots)
+			policy.StorageWatches = &scope
+		}
 		policy.MonitorMounts = slices.Clone(policy.MonitorMounts)
 		if manager := policy.Accounts; manager != nil {
 			accounts := *manager
@@ -337,7 +345,7 @@ func (c Config) Validate() error {
 	}
 	rootIDs := map[string]bool{}
 	nasRoots := map[string]bool{}
-	var smbRoots []SMBRoot
+	var smbRoots []Root
 	paths := map[string]bool{}
 	for _, root := range c.Roots {
 		if root.Backend == "nas_smb" {
@@ -347,11 +355,16 @@ func (c Config) Validate() error {
 			rootIDs[root.ID] = true
 			nasRoots[root.ID] = true
 			for _, previous := range smbRoots {
-				if strings.EqualFold(previous.Share, root.SMB.Share) && (withinPrefix(previous.Prefix, root.SMB.Prefix) || withinPrefix(root.SMB.Prefix, previous.Prefix)) {
+				if previous.ID == root.WatchParent && previous.ReadOnly && root.WatchParent != "" &&
+					strings.EqualFold(previous.SMB.Share, root.SMB.Share) && withinPrefix(previous.SMB.Prefix, root.SMB.Prefix) &&
+					!strings.EqualFold(previous.SMB.Prefix, root.SMB.Prefix) {
+					continue // Only a runtime-generated narrower watch may sit below a read-only view.
+				}
+				if strings.EqualFold(previous.SMB.Share, root.SMB.Share) && (withinPrefix(previous.SMB.Prefix, root.SMB.Prefix) || withinPrefix(root.SMB.Prefix, previous.SMB.Prefix)) {
 					return errors.New("config_overlapping_roots")
 				}
 			}
-			smbRoots = append(smbRoots, *root.SMB)
+			smbRoots = append(smbRoots, root)
 			continue
 		}
 		path := filepath.Clean(root.Path)
@@ -450,7 +463,7 @@ func (c Config) Validate() error {
 				}
 				var prefixes []string
 				for _, watch := range item.WatchDirectories {
-					if !validVideoDirectory(watch.Prefix) || watch.Prefix == "." {
+					if !validVideoDirectory(watch.Prefix) || watch.Prefix == "." && (!item.ManagedWatch || len(item.WatchDirectories) != 1) {
 						return errors.New("config_invalid_file_monitoring")
 					}
 					for _, previous := range prefixes {

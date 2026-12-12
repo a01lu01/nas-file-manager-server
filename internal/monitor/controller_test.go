@@ -338,3 +338,35 @@ func TestMetadataAfterClosePreservesVerificationAndActiveWritersStayWaiting(t *t
 		}
 	}
 }
+
+func TestManagedRootWatchTracksNestedFilesWithoutPrefixingDot(t *testing.T) {
+	m, dir := testRoot(t)
+	m.mounts = []*watchMount{{prefix: ".", root: m.root}}
+	m.root, m.onDemand = nil, true
+	if err := os.Mkdir(filepath.Join(dir, "课程"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := "课程/video.mp4"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if root, rel := m.mountFor(name); root == nil || rel != name {
+		t.Fatal(rel)
+	}
+	m.enqueue(name, closeEvent, false)
+	now := time.Now()
+	m.probe(name, m.pending[name], now)
+	m.probe(name, m.pending[name], now.Add(2*time.Second))
+	if len(m.changes) == 0 {
+		t.Fatal("missing observation")
+	}
+	for _, item := range m.changes {
+		if item.Path != name || item.State != "awaiting_verification" {
+			t.Fatal(item)
+		}
+	}
+	m.mounts[0].disabled.Store(true)
+	if root, _ := m.mountFor(name); root != nil {
+		t.Fatal("inactive mount still resolved")
+	}
+}

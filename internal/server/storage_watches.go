@@ -1,0 +1,249 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/files"
+)
+
+var errWatch = errors.New("invalid_storage_watch")
+
+type watchPlan struct {
+	config.StorageWatch
+	share, prefix      string
+	id, parent, target string
+}
+
+func safeWatchDirectory(name string) bool {
+	if name == "" {
+		return true
+	}
+	if _, err := files.Path(name, false); err != nil || strings.IndexFunc(name, func(r rune) bool { return r < 32 }) >= 0 {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		lower := strings.ToLower(part)
+		if strings.HasPrefix(lower, "@") || lower == "#recycle" || strings.HasPrefix(lower, ".nfm-") {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) watchPlans(saved config.Settings, catalog volumeCatalog, allowOffline bool) ([]watchPlan, error) {
+	if len(saved.StorageWatches) == 0 {
+		return nil, nil
+	}
+	base := s.baseConfig
+	if base.Administration == nil || base.Administration.StorageWatches == nil || len(saved.StorageWatches) > 128 {
+		return nil, errWatch
+	}
+	volumes := base.Volumes
+	if saved.Volumes != nil {
+		volumes = *saved.Volumes
+	}
+	var plans []watchPlan
+	for _, w := range saved.StorageWatches {
+		if (!w.Jobs && !w.Finalize && !w.Media) || !safeWatchDirectory(w.LocationDirectory) || !safeWatchDirectory(w.Directory) {
+			return nil, errWatch
+		}
+		// Match the source, never the editable virtual path or an absolute path.
+		mounted := slices.ContainsFunc(volumes, func(v config.Volume) bool {
+			return v.ID == w.VolumeID && slices.ContainsFunc(v.Locations, func(l config.VolumeLocation) bool {
+				return l.RootID == w.RootID && l.Directory == w.LocationDirectory
+			})
+		})
+		if !mounted {
+			return nil, errWatch
+		}
+		f, found := catalog.lookup(w.VolumeID, w.RootID)
+		if !found {
+			if allowOffline {
+				continue
+			}
+			return nil, errWatch
+		}
+		if !f.Watchable {
+			return nil, errWatch
+		}
+		parent := f.definition(w.LocationDirectory)
+		prefix := path.Join(w.LocationDirectory, w.Directory)
+		if prefix == "." {
+			prefix = ""
+		}
+		if !safeWatchDirectory(prefix) {
+			return nil, errWatch
+		}
+		if static, ok := configuredRoot(base, w.RootID); ok {
+			// Legacy mounts and their workers are independent of web-managed watches.
+			if !slices.Contains(base.Administration.StorageWatches.Roots, w.RootID) || static.SMB == nil || static.SMB.Prefix != "" || static.SMB.Share != f.Path || !static.ReadOnly {
+				return nil, errWatch
+			}
+			parent = static
+		}
+		for _, prior := range plans {
+			if strings.EqualFold(prior.share, f.Path) && folderOverlap(prior.prefix, prefix) {
+				return nil, errWatch
+			}
+		}
+		key := config.KeyHash(f.Volume + "\x00" + f.Path + "\x00" + prefix)[:32]
+		plan := watchPlan{StorageWatch: w, share: f.Path, prefix: prefix, id: parent.ID, target: "/srv/nfm-watches/" + key}
+		if prefix != parent.SMB.Prefix {
+			plan.id = "watch-" + key
+			plan.parent = parent.ID
+		}
+		plans = append(plans, plan)
+	}
+	return plans, nil
+}
+
+func folderOverlap(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	return a == "" || b == "" || a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func (s *Server) checkWatchAccess(ctx context.Context, auth requestAuth, catalog volumeCatalog, previous, next config.Settings) error {
+	plans, err := s.watchPlans(next, catalog, slices.Equal(previous.StorageWatches, next.StorageWatches))
+	if err != nil {
+		return err
+	}
+	for _, w := range plans {
+		if slices.Contains(previous.StorageWatches, w.StorageWatch) {
+			continue
+		}
+		// Only the signed-in NAS administrator can verify a new directory via SMB.
+		if auth.token == "" || auth.clientID != "" || !s.settingsUser(auth.name) {
+			return os.ErrPermission
+		}
+		root, release, err := s.folderRoot(ctx, auth, catalog, w.VolumeID, w.RootID)
+		if err != nil {
+			return err
+		}
+		err = checkFolder(root, w.prefix)
+		release()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The host binds exactly the selected directory at a path derived from the
+// authoritative DSM share and its real prefix. An empty mountpoint is not a bind.
+func watchMount(target string) (readable, writable bool) {
+	info, err := os.Lstat(target)
+	if err != nil || !info.IsDir() {
+		return false, false
+	}
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return false, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		words := strings.Fields(line)
+		if len(words) > 6 && words[4] == target {
+			return syscall.Access(target, 5) == nil, slices.Contains(strings.Split(words[5], ","), "rw") && syscall.Access(target, 3) == nil
+		}
+	}
+	return false, false
+}
+
+type watchStatus struct {
+	config.StorageWatch
+	ActiveJobs     bool   `json:"active_jobs"`
+	ActiveFinalize bool   `json:"active_finalize"`
+	ActiveMedia    bool   `json:"active_media"`
+	ResolvedID     string `json:"resolved_id"`
+}
+
+func applyStorageWatches(c *config.Config, plans []watchPlan, probe func(string) (bool, bool)) ([]watchStatus, error) {
+	if len(plans) == 0 {
+		return nil, nil
+	}
+	policy := c.Administration.StorageWatches
+	if c.FileMonitoring == nil {
+		c.FileMonitoring = &config.FileMonitoring{}
+		c.FileMonitoring.Defaults()
+	}
+	var statuses []watchStatus
+	for _, w := range plans {
+		var read, write bool
+		if w.Media || w.Finalize {
+			read, write = probe(w.target)
+		}
+		status := watchStatus{StorageWatch: w.StorageWatch, ResolvedID: w.id, ActiveJobs: w.Jobs, ActiveFinalize: w.Finalize && read && write, ActiveMedia: w.Media && read}
+		statuses = append(statuses, status)
+		if w.parent != "" {
+			parent, ok := configuredRoot(*c, w.parent)
+			if !ok || !parent.ReadOnly || parent.SMB == nil || parent.SMB.Share != w.share {
+				return nil, errWatch
+			}
+			c.Roots = append(c.Roots, config.Root{ID: w.id, Label: path.Join(w.share, w.prefix), Backend: "nas_smb", WatchParent: w.parent, ReadOnly: true, SMB: &config.SMBRoot{Share: w.share, Prefix: w.prefix}})
+		}
+		idx := slices.IndexFunc(c.Roots, func(r config.Root) bool { return r.ID == w.id })
+		if idx < 0 || !c.Roots[idx].ReadOnly || c.Roots[idx].SMB == nil || c.Roots[idx].SMB.Share != w.share || c.Roots[idx].SMB.Prefix != w.prefix {
+			return nil, errWatch
+		}
+		c.Roots[idx].ReadOnly = !(status.ActiveJobs || status.ActiveFinalize)
+		// Only opt-in WebDAV endpoints publish DSM share-relative mappings.
+		for i := range c.ClientDiscovery.WebDAV {
+			e := &c.ClientDiscovery.WebDAV[i]
+			if e.SharesAtRoot && !slices.ContainsFunc(e.Roots, func(r config.ClientWebDAVRoot) bool { return r.RootID == w.id }) {
+				e.Roots = append(e.Roots, config.ClientWebDAVRoot{RootID: w.id, Path: path.Join(w.share, w.prefix)})
+			}
+		}
+		perms := []string{"list", "read"}
+		if status.ActiveJobs {
+			perms = append(perms, "jobs", "copy", "delete", "move")
+		}
+		if status.ActiveFinalize {
+			perms = append(perms, "upload")
+			c.UploadDelegations = append(c.UploadDelegations, config.UploadDelegation{RootID: w.id, Path: w.target})
+			if c.UploadEvents != nil && !slices.Contains(c.UploadEvents.RootIDs, w.id) {
+				c.UploadEvents.RootIDs = append(c.UploadEvents.RootIDs, w.id)
+			}
+		}
+		c.NAS.Rules = append(c.NAS.Rules, config.NASRule{Users: c.Administration.Users, Groups: policy.Groups, Grants: []config.Grant{{RootID: w.id, Permissions: perms}}})
+		monitors := c.FileMonitoring
+		i := slices.IndexFunc(monitors.Roots, func(m config.MonitorRoot) bool { return m.RootID == w.id })
+		if i < 0 {
+			i = len(monitors.Roots)
+			monitors.Roots = append(monitors.Roots, config.MonitorRoot{RootID: w.id, OnDemand: true})
+		}
+		mon := &monitors.Roots[i]
+		if !mon.OnDemand || len(mon.WatchDirectories) > 0 {
+			return nil, errWatch
+		}
+		if mon.VideoRegistration == nil {
+			mon.VideoRegistration = &config.VideoRegistration{}
+		}
+		if status.ActiveMedia {
+			mon.ManagedWatch = true
+			mon.WatchDirectories = []config.WatchDirectory{{Prefix: ".", Path: w.target}}
+		}
+		if c.VideoSharing != nil && !slices.Contains(c.VideoSharing.RootIDs, w.id) {
+			c.VideoSharing.RootIDs = append(c.VideoSharing.RootIDs, w.id)
+		}
+	}
+	return statuses, c.Validate()
+}
+
+func (s *Server) resolveStorage(saved config.Settings, catalog volumeCatalog, allowOffline bool, probe func(string) (bool, bool)) (config.Config, []string, []watchStatus, error) {
+	c, web, err := s.applyVolumeSettings(saved, catalog, allowOffline)
+	if err != nil {
+		return config.Config{}, nil, nil, err
+	}
+	plans, err := s.watchPlans(saved, catalog, allowOffline)
+	if err != nil {
+		return config.Config{}, nil, nil, err
+	}
+	statuses, err := applyStorageWatches(&c, plans, probe)
+	return c, web, statuses, err
+}

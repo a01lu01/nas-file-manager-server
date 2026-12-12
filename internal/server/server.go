@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.0"
 
-var BuildNumber = "3"
+var BuildNumber = "4"
 
 var BuildRevision = "development"
 
@@ -49,6 +49,7 @@ type Server struct {
 	baseConfig       config.Config
 	settingsRevision string
 	webVolumeRoots   []string
+	storageWatches   []watchStatus
 	applicationMu    sync.Mutex
 	credentialBase   []config.Principal
 	roots            map[string]*files.Root
@@ -108,14 +109,6 @@ func New(c config.Config, configPath string) (*Server, error) {
 		}
 		s.roots[root.ID] = r
 	}
-	for _, delegation := range c.UploadDelegations {
-		root, err := files.Open(config.Root{ID: delegation.RootID, Backend: "delegated_local", Path: delegation.Path})
-		if err != nil {
-			s.Close()
-			return nil, errors.New("upload_delegation_unavailable")
-		}
-		s.delegates[delegation.RootID] = root
-	}
 	policy := store.UploadEventPolicy{}
 	if c.UploadEvents != nil {
 		policy = store.UploadEventPolicy{RootIDs: c.UploadEvents.RootIDs, MaxRecords: c.UploadEvents.MaxRecords, RetentionDays: c.UploadEvents.RetentionDays}
@@ -126,20 +119,31 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, errors.New("database_unavailable")
 	}
 	s.store = db
+	settings, raw, err := readConfiguredSettings(context.Background(), db)
+	if err == nil {
+		c, s.webVolumeRoots, s.storageWatches, err = s.resolveStorage(settings, s.volumeCatalog(), true, watchMount)
+	}
+	if err != nil {
+		s.Close()
+		return nil, errors.New("settings_unavailable")
+	}
+	if c.UploadEvents != nil {
+		db.AddUploadEventRoots(c.UploadEvents.RootIDs)
+	}
+	for _, delegation := range c.UploadDelegations {
+		root, err := files.Open(config.Root{ID: delegation.RootID, Backend: "delegated_local", Path: delegation.Path})
+		if err != nil {
+			s.Close()
+			return nil, errors.New("upload_delegation_unavailable")
+		}
+		s.delegates[delegation.RootID] = root
+	}
 	if len(s.delegates) > 0 {
 		s.deferredKey, err = db.DeferredUploadKey(context.Background())
 		if err != nil {
 			s.Close()
 			return nil, errors.New("upload_delegation_unavailable")
 		}
-	}
-	settings, raw, err := readConfiguredSettings(context.Background(), db)
-	if err == nil {
-		c, s.webVolumeRoots, err = s.applyVolumeSettings(settings, s.volumeCatalog(), true)
-	}
-	if err != nil {
-		s.Close()
-		return nil, errors.New("settings_unavailable")
 	}
 	s.config, s.settingsRevision = c, config.KeyHash(raw)
 	s.shareUnfurls, err = newShareUnfurls(c.ShareUnfurl)
@@ -451,7 +455,7 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusForbidden
 	case "not_found", "job_record_unavailable":
 		status = http.StatusNotFound
-	case "invalid_request", "invalid_path", "request_interrupted", "invalid_share_address":
+	case "invalid_storage_watch", "invalid_request", "invalid_path", "request_interrupted", "invalid_share_address":
 		status = http.StatusBadRequest
 	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "operation_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable", "video_replacement_output_in_use", "video_replacement_pending", "video_replacement_kept", "video_replacement_output_unavailable":
 		status = http.StatusConflict

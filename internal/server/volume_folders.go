@@ -18,9 +18,11 @@ import (
 const folderPrefix = "dsm-folder-"
 
 type volumeFolder struct {
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Scoped bool   `json:"scoped,omitempty"`
+	Watchable bool   `json:"watchable,omitempty"`
+	Volume    string `json:"-"`
+	ID        string `json:"id"`
+	Path      string `json:"path"`
+	Scoped    bool   `json:"scoped,omitempty"`
 }
 
 type volumeCatalog map[string][]volumeFolder
@@ -43,10 +45,13 @@ func (s *Server) volumeCatalog() volumeCatalog {
 	for _, item := range nas.VolumeFolders(c.NAS.IdentityDirectory) {
 		volume, exists := volumeIDs[item.Volume]
 		if !exists {
-			continue
+			if c.Administration.StorageWatches == nil {
+				continue
+			}
+			volume = item.Volume
 		}
 		id := folderPrefix + config.KeyHash(item.Volume + "\x00" + item.Share)[:32]
-		folder := volumeFolder{ID: id, Path: item.Share}
+		folder := volumeFolder{ID: id, Path: item.Share, Volume: item.Volume}
 		for _, root := range c.Roots {
 			if root.SMB != nil && strings.EqualFold(root.SMB.Share, item.Share) {
 				// Do not broaden an explicitly scoped deployment to the parent share.
@@ -56,6 +61,13 @@ func (s *Server) volumeCatalog() volumeCatalog {
 					folder.ID = root.ID
 				}
 				break
+			}
+		}
+		if policy := c.Administration.StorageWatches; policy != nil && !folder.Scoped {
+			switch strings.ToLower(folder.Path) {
+			case "docker", "home", "homes", "nfm-discovery":
+			default:
+				folder.Watchable = strings.HasPrefix(folder.ID, folderPrefix) || slices.Contains(policy.Roots, folder.ID)
 			}
 		}
 		result[volume] = append(result[volume], folder)
@@ -162,6 +174,9 @@ func (s *Server) webPrincipal(session nas.Session) config.Principal {
 	}
 	p.Grants = slices.Clone(p.Grants)
 	for _, id := range s.webVolumeRoots {
+		if permitted(p, id, "list") {
+			continue
+		}
 		p.Grants = append(p.Grants, config.Grant{RootID: id, Permissions: []string{"list", "read"}})
 	}
 	return p
@@ -225,12 +240,16 @@ func (s *Server) checkVolumeSelections(ctx context.Context, auth requestAuth, ca
 	}
 	for _, v := range *next.Volumes {
 		for _, l := range v.Locations {
-			if _, base := configuredRoot(s.baseConfig, l.RootID); base && l.Directory == "" {
-				continue
-			}
 			if slices.ContainsFunc(old, func(p config.Volume) bool {
 				return v.ID == p.ID && slices.ContainsFunc(p.Locations, func(loc config.VolumeLocation) bool { return loc.RootID == l.RootID && loc.Directory == l.Directory })
 			}) {
+				continue
+			}
+			if policy := s.baseConfig.Administration; policy != nil && policy.StorageWatches != nil {
+				if _, offered := catalog.lookup(v.ID, l.RootID); !offered {
+					return files.ErrInvalidPath
+				}
+			} else if _, base := configuredRoot(s.baseConfig, l.RootID); base && l.Directory == "" {
 				continue
 			}
 			root, release, err := s.folderRoot(ctx, auth, catalog, v.ID, l.RootID)

@@ -19,8 +19,9 @@ type ClientDiscovery struct {
 }
 
 type ClientWebDAV struct {
-	BaseURL string             `json:"base_url"`
-	Roots   []ClientWebDAVRoot `json:"roots"`
+	SharesAtRoot bool               `json:"shares_at_root,omitempty"`
+	BaseURL      string             `json:"base_url"`
+	Roots        []ClientWebDAVRoot `json:"roots"`
 }
 
 type ClientWebDAVRoot struct {
@@ -160,7 +161,7 @@ func (c Config) validateClientDiscovery(nasRoots map[string]bool) error {
 	webPaths := make(map[string][]string)
 	for _, endpoint := range d.WebDAV {
 		u, ok := clientEndpoint(endpoint.BaseURL, "https")
-		if !ok || webBases[u.String()] || len(endpoint.Roots) == 0 {
+		if !ok || webBases[u.String()] || len(endpoint.Roots) == 0 && !endpoint.SharesAtRoot {
 			return invalid
 		}
 		webBases[u.String()] = true

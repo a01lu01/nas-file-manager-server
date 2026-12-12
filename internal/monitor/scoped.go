@@ -85,6 +85,9 @@ func (m *rootMonitor) mountFor(name string) (*files.Root, string) {
 		if mount.disabled.Load() {
 			continue
 		}
+		if mount.prefix == "." {
+			return mount.root, name
+		}
 		if name == mount.prefix {
 			return mount.root, "."
 		}

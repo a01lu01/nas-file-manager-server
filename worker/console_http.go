@@ -193,7 +193,23 @@ func (c *mediaConsole) save(w http.ResponseWriter, r *http.Request) {
 
 type consoleView struct {
 	activitySnapshot
-	Home     string     `json:"home"`
+	nodeResources
+	Home  string        `json:"home"`
+	Nodes []consoleNode `json:"nodes,omitempty"`
+}
+
+// Node IDs are assigned by the hub. Names and old history entries are
+// unsuitable identifiers: they can change or refer to retired machines.
+type consoleNode struct {
+	nodeResources
+	ID      string     `json:"id"`
+	Node    string     `json:"node"`
+	Online  bool       `json:"online"`
+	Running []activity `json:"running"`
+	Used    int64      `json:"used"`
+}
+
+type nodeResources struct {
 	System   hostSample `json:"system"`
 	Capacity int        `json:"capacity"`
 	Quota    int64      `json:"quota"`
@@ -214,7 +230,13 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	area := c.work
 	cfg := area.c
-	view := consoleView{activitySnapshot: area.board.snapshot(limit), Home: c.home, Capacity: 1, Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads, Tool: cfg.ToolVersion, Encoders: c.encoders, HEIF: cfg.HEIFFmpeg != "", Free: -1}
+	view := consoleView{
+		activitySnapshot: area.board.snapshot(limit), Home: c.home,
+		nodeResources: nodeResources{
+			Capacity: 1, Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads,
+			Tool: cfg.ToolVersion, Encoders: c.encoders, HEIF: cfg.HEIFFmpeg != "", Free: -1,
+		},
+	}
 	if area.shared != nil {
 		view.Capacity = 2
 	}
@@ -223,12 +245,18 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 		view.GPUCQ = cfg.Shared.GPUCQ
 	}
 	if r.URL.Query().Get("node") == "1" {
-		view.System = c.samples.sample()
+		view.System = c.samples.sample(r.Context())
 		if free, err := area.free(); err == nil {
 			view.Free = free
 		} else {
 			view.Warnings = append(view.Warnings, safeReason(err))
 		}
+		// Preserve the flattened local overview for older clients. Only
+		// publish actual nodes, never synthetic entries for historical jobs.
+		view.Nodes = []consoleNode{{
+			nodeResources: view.nodeResources, ID: "local", Node: view.Node,
+			Online: true, Running: view.Running, Used: view.Used,
+		}}
 	}
 	respond(w, 200, view)
 }

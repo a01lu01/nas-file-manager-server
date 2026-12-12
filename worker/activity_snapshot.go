@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -12,27 +13,30 @@ import (
 )
 
 type hostSample struct {
-	CPU       *float64 `json:"cpu"`
-	RAM       int64    `json:"ram"`
-	Available int64    `json:"available"`
+	SampledAt int64           `json:"sampledAt"`
+	Adapters  []adapterSample `json:"adapters,omitempty"`
+	CPU       *float64        `json:"cpu"`
+	RAM       int64           `json:"ram"`
+	Available int64           `json:"available"`
 }
 type sampler struct {
 	mu          sync.Mutex
 	last        time.Time
 	total, idle uint64
 	stats       hostSample
+	probe       func(context.Context) []adapterSample
 }
 
-// Read kernel counters on demand. Opening the page never starts FFmpeg,
-// queries a GPU, scans the work tree, or polls the NAS.
-func (s *sampler) sample() hostSample {
+// Only the authenticated node page samples the host. Share one bounded
+// driver query across tabs, outside the activity, job and session locks.
+func (s *sampler) sample(ctx context.Context) hostSample {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if time.Since(s.last) < 3*time.Second {
 		return s.stats
 	}
 	s.last = time.Now()
-	s.stats = hostSample{}
+	s.stats = hostSample{SampledAt: s.last.UnixMilli(), Available: -1}
 	if f, err := os.Open("/proc/stat"); err == nil {
 		defer f.Close()
 		var v [8]uint64
@@ -58,12 +62,21 @@ func (s *sampler) sample() hostSample {
 				fmt.Sscanf(line, "MemTotal: %d", &s.stats.RAM)
 			}
 			if strings.HasPrefix(line, "MemAvailable:") {
-				fmt.Sscanf(line, "MemAvailable: %d", &s.stats.Available)
+				var available int64
+				if n, _ := fmt.Sscanf(line, "MemAvailable: %d", &available); n == 1 && available >= 0 {
+					s.stats.Available = available * 1024
+				}
 			}
 		}
 		s.stats.RAM *= 1024
-		s.stats.Available *= 1024
 	}
+	probe := s.probe
+	if probe == nil {
+		probe = readAdapters
+	}
+	bounded, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+	s.stats.Adapters = probe(bounded)
 	return s.stats
 }
 

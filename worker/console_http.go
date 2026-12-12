@@ -1,0 +1,254 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+type mediaConsole struct {
+	work     *workArea
+	home     string
+	assets   fs.FS
+	encoders []string
+	samples  sampler
+	// Local access uses a private Unix socket behind an authenticated SSH
+	// forward. A LAN listener always requires TLS and a separate admin key.
+	origin   string
+	secret   [32]byte
+	mu       sync.Mutex
+	sessions map[[32]byte]time.Time
+}
+
+func newConsole(w *workArea, home string, assets fs.FS) *mediaConsole {
+	return &mediaConsole{work: w, home: strings.TrimRight(home, "/") + "/", assets: assets, sessions: make(map[[32]byte]time.Time)}
+}
+func respond(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func deny(w http.ResponseWriter, status int, code string) {
+	respond(w, status, map[string]string{"error": code})
+}
+func (c *mediaConsole) trustedOrigin(r *http.Request) bool {
+	host := r.Host
+	origin := c.origin
+	if origin == "" {
+		hostname, _, err := net.SplitHostPort(host)
+		if err != nil || (hostname != "localhost" && hostname != "127.0.0.1" && hostname != "::1") {
+			return false
+		}
+		origin = "http://" + host
+	} else if r.TLS == nil || origin != "https://"+host {
+		return false
+	}
+	if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != origin {
+		return false
+	}
+	if header := r.Header.Get("Origin"); header != "" && header != origin {
+		return false
+	}
+	return true
+}
+func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	if !c.trustedOrigin(r) {
+		deny(w, 403, "forbidden")
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			deny(w, 405, "invalid")
+			return
+		}
+		if r.URL.Path != "/" && r.URL.Path != "/icon.png" && (!strings.HasPrefix(r.URL.Path, "/assets/") || !fs.ValidPath(strings.TrimPrefix(r.URL.Path, "/")) || strings.HasSuffix(r.URL.Path, "/")) {
+			http.NotFound(w, r)
+			return
+		}
+		http.FileServerFS(c.assets).ServeHTTP(w, r)
+		return
+	}
+	if r.Header.Get("X-NFM-Console") != "1" || (r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin") {
+		deny(w, 403, "forbidden")
+		return
+	}
+	route := r.Method + " " + r.URL.Path
+	if route == "GET /api/info" {
+		respond(w, 200, map[string]any{"version": version, "build": buildNumber, "ssh": c.origin == ""})
+		return
+	}
+	auth, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !bearer {
+		auth = ""
+	}
+	token := sha256.Sum256([]byte(auth))
+	if route == "POST /api/session" {
+		if c.origin != "" && (len(auth) < 32 || subtle.ConstantTimeCompare(c.secret[:], token[:]) != 1) {
+			deny(w, 401, "invalid_key")
+			return
+		}
+		c.login(w)
+		return
+	}
+	if !hexToken(auth, 64) || !c.session(token, route == "DELETE /api/session") {
+		deny(w, 401, "session_expired")
+		return
+	}
+	switch route {
+	case "DELETE /api/session":
+		w.WriteHeader(204)
+	case "GET /api/overview":
+		c.overview(w, r)
+	case "GET /api/profiles":
+		c.profiles(w)
+	case "POST /api/profiles":
+		c.save(w, r)
+	default:
+		deny(w, 404, "not_found")
+	}
+}
+func (c *mediaConsole) login(w http.ResponseWriter) {
+	now := time.Now()
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		deny(w, 503, "unavailable")
+		return
+	}
+	value := hex.EncodeToString(raw[:])
+	c.mu.Lock()
+	for digest, until := range c.sessions {
+		if !now.Before(until) {
+			delete(c.sessions, digest)
+		}
+	}
+	if len(c.sessions) >= 32 {
+		c.mu.Unlock()
+		deny(w, 429, "sessions_full")
+		return
+	}
+	c.sessions[sha256.Sum256([]byte(value))] = now.Add(8 * time.Hour)
+	c.mu.Unlock()
+	respond(w, 200, map[string]string{"token": value})
+}
+func (c *mediaConsole) session(key [32]byte, revoke bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ok := time.Now().Before(c.sessions[key])
+	if !ok || revoke {
+		delete(c.sessions, key)
+	}
+	return ok
+}
+func (c *mediaConsole) profiles(w http.ResponseWriter) {
+	p := c.work.library
+	respond(w, 200, map[string]any{"items": p.list(), "baseCount": p.base, "encoders": c.encoders, "maxThreads": p.cpus, "limit": profileLimit, "broken": p.broken})
+}
+func (c *mediaConsole) save(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Content-Type") != "application/json" {
+		deny(w, 415, "profile_invalid")
+		return
+	}
+	var edit profileEdit
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d.DisallowUnknownFields()
+	if d.Decode(&edit) != nil || d.Decode(&struct{}{}) != io.EOF {
+		deny(w, 400, "profile_invalid")
+		return
+	}
+	if _, err := c.work.free(); err != nil {
+		deny(w, 503, "profile_storage")
+		return
+	}
+	saved, err := c.work.library.save(edit, c.encoders)
+	if err != nil {
+		code := codeOf(err)
+		status := 400
+		switch code {
+		case "profile_limit", "profile_exists", "profile_stale":
+			status = 409
+		case "profile_storage":
+			status = 503
+		}
+		deny(w, status, code)
+		return
+	}
+	respond(w, 200, saved)
+}
+
+type consoleView struct {
+	activitySnapshot
+	Home     string     `json:"home"`
+	System   hostSample `json:"system"`
+	Capacity int        `json:"capacity"`
+	Quota    int64      `json:"quota"`
+	Free     int64      `json:"free"`
+	Reserve  int64      `json:"reserve"`
+	Tool     string     `json:"tool"`
+	Threads  int        `json:"threads"`
+	Encoders []string   `json:"encoders"`
+	GPU      string     `json:"gpu,omitempty"`
+	GPUCQ    *float64   `json:"gpuCQ,omitempty"`
+	HEIF     bool       `json:"heif"`
+}
+
+func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
+	limit := 5
+	if r.URL.Query().Get("history") == "all" {
+		limit = historyLimit
+	}
+	area := c.work
+	cfg := area.c
+	view := consoleView{activitySnapshot: area.board.snapshot(limit), Home: c.home, Capacity: 1, Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads, Tool: cfg.ToolVersion, Encoders: c.encoders, HEIF: cfg.HEIFFmpeg != "", Free: -1}
+	if area.shared != nil {
+		view.Capacity = 2
+	}
+	if cfg.Shared != nil && cfg.Shared.GPUFFmpeg != "" {
+		view.GPU = cfg.Shared.GPUPreset
+		view.GPUCQ = cfg.Shared.GPUCQ
+	}
+	if r.URL.Query().Get("node") == "1" {
+		view.System = c.samples.sample()
+		if free, err := area.free(); err == nil {
+			view.Free = free
+		} else {
+			view.Warnings = append(view.Warnings, safeReason(err))
+		}
+	}
+	respond(w, 200, view)
+}
+
+func nodeLabel() string {
+	label := os.Getenv("NFM_MEDIA_NODE")
+	if label == "" {
+		label, _ = os.Hostname()
+	}
+	if len(label) == 0 || len(label) > 63 || strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" {
+		return "local"
+	}
+	return label
+}
+
+// Stop writing only after the slot loops have finished their last update.
+func (w *workArea) startRecorder() func() {
+	w.board = loadBoard(w.root, nodeLabel())
+	alive, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.board.persist(alive) }()
+	return func() { cancel(); <-done }
+}

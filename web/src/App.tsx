@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, Files, HardDrive, ListTodo, LogOut, LockKeyhole, LoaderCircle, Activity, Share2, Settings as SettingsIcon, KeyRound } from 'lucide-react';
+import { Cpu, ChevronRight, Files, HardDrive, ListTodo, LogOut, LockKeyhole, LoaderCircle, Activity, Share2, Settings as SettingsIcon, KeyRound } from 'lucide-react';
 import { initialLanguage, translator, type Language, type Translate } from './i18n';
 import { post, reason, request, type FileLocations } from './api';
 import { formatServerVersion } from './brand';
@@ -11,8 +11,9 @@ import { FileBrowser } from './FileBrowser';
 import { Tasks } from './Tasks';
 import { Shares } from './Shares';
 import { Monitoring } from './Monitoring';
-import { Settings } from './Settings';
 import brandIcon from './assets/nfm-app-icon.png';
+const Settings = lazy(() => import('./Settings').then(module => ({ default: module.Settings })));
+const MediaCenter = lazy(() => import('./MediaCenter'));
 const ApiCenter = lazy(() => import('./ApiCenter').then(module => ({ default: module.ApiCenter })));
 
 type Session = { username: string; settings?: boolean };
@@ -37,7 +38,10 @@ export function App() {
   const [checking, setChecking] = useState(true);
   const [locations, setLocations] = useState<FileLocations>();
   const roots = locations?.roots;
-  const [page, setPage] = useState<'files' | 'shares' | 'tasks' | 'monitoring' | 'settings' | 'apiCenter'>('files');
+  const [page, setPage] = useState<'files' | 'shares' | 'tasks' | 'monitoring' | 'settings' | 'mediaCenter' | 'apiCenter'>('files');
+  const [mediaID, setMediaID] = useState('');
+  const [mediaRules, setMediaRules] = useState(false);
+  function openMedia(id='') {setMediaID(id);setPage('mediaCenter');}
   const [error, setError] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -127,7 +131,8 @@ export function App() {
     <button className={page === 'shares' ? 'active' : ''} aria-current={page === 'shares' ? 'page' : undefined} onClick={() => setPage('shares')}><Share2 size={19} />{t('shares')}</button>
     <button className={page === 'tasks' ? 'active' : ''} onClick={() => setPage('tasks')}><ListTodo size={19} />{t('tasks')}</button>
     {roots?.some(item => item.monitoring && item.permissions.includes('read')) ? <button className={page === 'monitoring' ? 'active' : ''} onClick={() => setPage('monitoring')}><Activity size={19} />{t('monitoring')}</button> : null}
-    {session.settings ? <button className={page === 'settings' ? 'active' : ''} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')}><SettingsIcon size={19} />{t('settings')}</button> : null}
+    {session.settings && <button className={page==='mediaCenter'?'active':''} aria-current={page==='mediaCenter'?'page':undefined} onClick={()=>openMedia()}><Cpu size={19}/>{t('mediaCenter')}</button>}
+    {session.settings ? <button className={page === 'settings' ? 'active' : ''} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => {setMediaRules(false);setPage("settings")}}><SettingsIcon size={19} />{t('settings')}</button> : null}
     {session.settings ? <button className={page === 'apiCenter' ? 'active' : ''} aria-current={page === 'apiCenter' ? 'page' : undefined} onClick={() => setPage('apiCenter')}><KeyRound size={19} />{t('apiCenter')}</button> : null}
   </nav><div className="sidebar-footer"><div className="sidebar-controls"><LanguageSelect t={t} value={language} onChange={setLanguage} /><ThemeToggle theme={theme} onToggle={toggleTheme} t={t} /></div><span>{session.username}</span><button className="text-button" disabled={busy} onClick={signOut}><LogOut size={17} />{t('signOut')}</button></div></aside><div className="workspace"><main className="main-content"><header className="page-heading"><h1>{t(page)}</h1></header>{error ? <><ErrorMessage code={error} t={t} /><button className="text-button" onClick={() => setReload(value => value + 1)}>{t('retry')}</button></> : null}
     <div hidden={page !== 'files'}>
@@ -143,9 +148,10 @@ export function App() {
       /> : error ? null : <Empty loading>{t('loading')}</Empty>}
     </div>
     {page === 'shares' ? <Shares roots={roots ?? []} t={t} language={language} /> : null}
-    {page === 'tasks' ? <Tasks roots={roots ?? []} t={t} language={language} /> : null}
+    {page === 'tasks' ? <Tasks openMedia={session.settings ? openMedia : undefined} roots={roots ?? []} t={t} language={language} /> : null}
     {page === 'monitoring' ? <Monitoring roots={roots ?? []} t={t} language={language} /> : null}
-    {page === 'settings' && session.settings ? <Settings t={t} /> : null}
+    {page === 'settings' && session.settings ? <Suspense fallback={<Empty loading>{t('loading')}</Empty>}><Settings t={t} mediaRules={mediaRules} /></Suspense> : null}
+    {page === 'mediaCenter' && session.settings && <Suspense fallback={<Empty loading>{t('loading')}</Empty>}><MediaCenter t={t} roots={roots??[]} initialID={mediaID} rules={()=>{setMediaRules(true);setPage('settings')}}/></Suspense>}
     {page === 'apiCenter' && session.settings ? <Suspense fallback={<Empty loading>{t('loading')}</Empty>}><ApiCenter language={language} /></Suspense> : null}
   </main></div></div>;
 }

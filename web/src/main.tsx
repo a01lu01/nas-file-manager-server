@@ -4,5 +4,6 @@ import { App } from './App';
 import './styles.css';
 import './theme.css';
 import './settings/locations.css';
+import './media-center.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

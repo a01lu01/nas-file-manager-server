@@ -1,11 +1,13 @@
 import { Film } from 'lucide-react';
 import type { Translate } from '../i18n';
-import type { SettingsResponse } from './settings-model';
+import type { ProfileRef, SettingsResponse } from './settings-model';
 
 interface MediaSectionProps {
   t: Translate;
   config: SettingsResponse;
   dispatch: Record<string, string>;
+  profiles?: Record<string, ProfileRef>;
+  onProfile?: (root: string, profile: ProfileRef) => void;
   busy: boolean;
   onChangeDispatch: (root: string, mode: 'automatic' | 'manual') => void;
 }
@@ -16,9 +18,11 @@ export function MediaSection({
   dispatch,
   busy,
   onChangeDispatch,
+  profiles,
+  onProfile,
 }: MediaSectionProps) {
   function rootLabel(id: string) {
-    return config.roots.find(root => root.id === id)?.label || id;
+    return config.roots.find((root) => root.id === id)?.label || id;
   }
 
   return (
@@ -39,23 +43,57 @@ export function MediaSection({
             {Object.entries(config.media_defaults).map(([root, defaultMode]) => {
               const mode = dispatch[root] ?? defaultMode;
               const automatic = mode === 'automatic';
+              const preset =
+                profiles?.[root] ?? config.settings.media_profiles?.[root] ?? config.media_profiles?.[root];
+              const options = [config.media_profiles?.[root], preset, ...(config.media_presets ?? [])]
+                .filter((p): p is ProfileRef => Boolean(p))
+                .filter(
+                  (p, i, all) => all.findIndex((x) => x.revision === p.revision && x.name === p.name) === i,
+                );
               return (
-                <label className="settings-toggle-row" key={root}>
-                  <div className="settings-toggle-text">
-                    <strong>{rootLabel(root)} · {t('settingsAutoDispatch')}</strong>
-                    <span>{t(automatic ? 'settingsMediaAutoDesc' : 'settingsMediaManualDesc')}</span>
-                  </div>
-                  <span className="settings-switch">
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      disabled={busy}
-                      checked={automatic}
-                      onChange={event => onChangeDispatch(root, event.target.checked ? 'automatic' : 'manual')}
-                    />
-                    <span className="settings-switch-track" aria-hidden="true" />
-                  </span>
-                </label>
+                <div key={root}>
+                  <label className="settings-toggle-row" key={root}>
+                    <div className="settings-toggle-text">
+                      <strong>
+                        {rootLabel(root)} · {t('settingsAutoDispatch')}
+                      </strong>
+                      <span>{t(automatic ? 'settingsMediaAutoDesc' : 'settingsMediaManualDesc')}</span>
+                    </div>
+                    <span className="settings-switch">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        disabled={busy}
+                        checked={automatic}
+                        onChange={(event) =>
+                          onChangeDispatch(root, event.target.checked ? 'automatic' : 'manual')
+                        }
+                      />
+                      <span className="settings-switch-track" aria-hidden="true" />
+                    </span>
+                  </label>
+                  {preset && onProfile && (
+                    <label className="settings-field">
+                      {t('mcPreset')}
+                      <select
+                        disabled={busy}
+                        value={options.findIndex(
+                          (x) => x.revision === preset.revision && x.name === preset.name,
+                        )}
+                        onChange={(e) => {
+                          const { name, revision } = options[Number(e.target.value)];
+                          onProfile(root, { name, revision });
+                        }}
+                      >
+                        {options.map((p, i) => (
+                          <option key={i} value={i}>
+                            {p.name} · {p.revision.slice(0, 10)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
               );
             })}
           </div>

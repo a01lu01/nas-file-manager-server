@@ -84,10 +84,10 @@ const SECTION_META: Record<SettingsSectionId, SectionMeta> = {
   },
 };
 
-export function Settings({ t }: { t: Translate }) {
+export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:boolean }) {
   const [config, setConfig] = useState<SettingsResponse>();
   const [edited, setEdited] = useState<SettingsValues>({});
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>('storage');
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(mediaRules?'media':'storage');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -123,6 +123,27 @@ export function Settings({ t }: { t: Translate }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [validationIssue, activeSection]);
+
+  const watchPanel = activeSection === 'monitoring' && !!config?.storage_policy;
+  useEffect(() => {
+    if (!watchPanel) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function tick() {
+      try {
+        if (!document.hidden) {
+          const policy = await request<NonNullable<SettingsResponse['storage_policy']>>('admin/settings?section=watch_status', { signal: controller.signal });
+          if (!controller.signal.aborted) setConfig(old => old ? {...old, storage_policy:policy} : old);
+        }
+      } catch {
+        // A missed status sample must not discard unsaved edits.
+      } finally {
+        if (!controller.signal.aborted) timer=window.setTimeout(tick,15000);
+      }
+    }
+    void tick();
+    return () => {controller.abort(); window.clearTimeout(timer)};
+  }, [watchPanel]);
 
   if (!config) {
     return error ? <ErrorMessage code={error} t={t} /> : <Empty loading>{t('loading')}</Empty>;
@@ -401,6 +422,8 @@ export function Settings({ t }: { t: Translate }) {
                   t={t}
                   config={config}
                   dispatch={values.dispatch}
+                  profiles={edited.media_profiles}
+                  onProfile={(root,profile)=>change({media_profiles:{...edited.media_profiles,[root]:profile}})}
                   busy={busy}
                   onChangeDispatch={(root: string, mode: 'automatic' | 'manual') =>
                     change({ dispatch: { ...values.dispatch, [root]: mode } })

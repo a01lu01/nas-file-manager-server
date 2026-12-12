@@ -5812,6 +5812,12 @@
               "type": "string"
             },
             "description": "Restrict to one check and include attempt history."
+          },
+          {
+            "name": "watch",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["1"] },
+            "description": "An active dashboard requests faster sampling on the next heartbeat. Each snapshot retains its own valid_seconds."
           }
         ],
         "responses": {

@@ -46,6 +46,10 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 	}
 	f := &s.fleet
 	f.mu.Lock()
+	if r.URL.Query().Get("watch") == "1" {
+		// Any number of foreground clients share the same sampling window.
+		f.viewUntil = time.Now().Add(15 * time.Second).UnixMilli()
+	}
 	c := f.registry.Load()
 	ids := slices.Collect(maps.Keys(c.Policies))
 	if m := s.config.MediaVerification; m != nil {
@@ -70,7 +74,7 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 		v := nodeView{Rotatable: c.Secrets[id] != "", Principal: id, Policy: p, AllowedRoots: s.workerRoots(id)}
 		if b, ok := f.last[id]; ok {
 			v.Snapshot = &b
-			v.Online = time.Now().UnixMilli() < b.At+nodeTTL*1000
+			v.Online = time.Now().UnixMilli() < b.At+int64(b.TTL)*1000
 			credential, found := s.credential(id)
 			v.Available = v.Online && found && credential.Enabled && b.Report.FreeSlots > 0 && p.State == "ready" && b.Report.Intake != "paused" && b.Report.Budget != nil && *b.Report.Budget > 0 && len(worker.RootIDs) > 0 && len(p.Allow) > 0
 		}
@@ -78,7 +82,16 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
-	send(w, 200, map[string]any{"revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": s.workerRoots(""), "valid_seconds": nodeTTL, "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
+	hasRules := false
+	if m := s.baseConfig.FileMonitoring; m != nil {
+		for _, entry := range m.Roots {
+			if entry.AutomaticMedia != nil {
+				hasRules = true
+				break
+			}
+		}
+	}
+	send(w, 200, map[string]any{"has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": s.workerRoots(""), "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
 }
 
 type mediaChange struct {

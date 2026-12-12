@@ -2,11 +2,12 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 )
 
 func nodeFixture(t *testing.T) (*fixture, nodeReport, nodePreset) {
@@ -145,4 +146,34 @@ func TestIndependentNodeKeyAndObserve(t *testing.T) {
 	if strings.Contains(response, issued["key"]) || strings.Contains(response, config.KeyHash(issued["key"])) {
 		t.Fatal("secret in snapshot")
 	}
+}
+
+func TestManagedNodeDashboardPacing(t *testing.T) {
+	f, h, _ := nodeFixture(t)
+	w, _ := f.app.configuredWorker("worker")
+	report := func(seconds int) {
+		t.Helper()
+		var reply nodeReply
+		if err := json.Unmarshal(nodeCall(t, f, nodeURL, f.workerKey, h, 200, nil), &reply); err != nil || reply.Interval != seconds || reply.TTL != seconds*3 {
+			t.Fatalf("pacing %+v %v", reply, err)
+		}
+		h.NodeID = reply.NodeID
+	}
+	h.Running = nil
+	report(30)
+	nodeCall(t, f, centerURL+"?watch=1", f.adminKey, nil, 200, nil)
+	if _, ok := f.app.admission(w, time.Now().Add(45*time.Second)); !ok {
+		t.Fatal("viewer invalidated existing snapshot")
+	}
+	report(5)
+	if _, ok := f.app.admission(w, time.Now().Add(16*time.Second)); ok {
+		t.Fatal("expired fast snapshot")
+	}
+	f.app.fleet.mu.Lock()
+	f.app.fleet.viewUntil = 0
+	f.app.fleet.mu.Unlock()
+	h.Running = []nodeJob{{Phase: "encode"}}
+	report(10)
+	h.Running = nil
+	report(30)
 }

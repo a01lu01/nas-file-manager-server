@@ -131,7 +131,18 @@ func (p *nodePreset) normalize() bool {
 }
 
 const registryKey = "media_node_registry_v1"
-const nodeTTL = 90
+
+// Remember the TTL negotiated with each report. Opening the dashboard
+// must not retroactively shorten the validity of an idle node's snapshot.
+func nodeInterval(b nodeReport, watching bool) int {
+	if watching {
+		return 5
+	}
+	if len(b.Running) > 0 {
+		return 10
+	}
+	return 30
+}
 
 var nodeKinds = []string{"verification", "encoding", "assessment", "automatic_encoding", "preview", "heif"}
 
@@ -155,13 +166,15 @@ type nodeRegistry struct {
 type nodeSnapshot struct {
 	Report nodeReport `json:"report"`
 	At     int64      `json:"received_ms"`
+	TTL    int        `json:"valid_seconds"`
 }
 type nodeFleet struct {
-	mu       sync.Mutex
-	registry atomic.Pointer[nodeRegistry]
-	raw      string
-	last     map[string]nodeSnapshot
-	recent   []nodeLocality
+	viewUntil int64
+	mu        sync.Mutex
+	registry  atomic.Pointer[nodeRegistry]
+	raw       string
+	last      map[string]nodeSnapshot
+	recent    []nodeLocality
 }
 
 func (s *Server) loadFleet() error {
@@ -312,13 +325,15 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	b.NodeID = p.ID
-	f.last[id] = nodeSnapshot{b, time.Now().UnixMilli()}
+	now := time.Now().UnixMilli()
+	interval := nodeInterval(b, now < f.viewUntil)
+	f.last[id] = nodeSnapshot{Report: b, At: now, TTL: 3 * interval}
 	f.mu.Unlock()
 	profiles := []nodePreset{}
 	if p.Mode == "managed" && (slices.Contains(p.Allow, "encoding") || slices.Contains(p.Allow, "assessment") || slices.Contains(p.Allow, "automatic_encoding")) {
 		profiles = c.Presets
 	}
-	send(w, 200, nodeReply{NodeID: p.ID, Installation: b.Installation, Instance: b.Instance, State: p.State, Interval: 30, TTL: nodeTTL, Kinds: p.Allow, Profiles: profiles})
+	send(w, 200, nodeReply{NodeID: p.ID, Installation: b.Installation, Instance: b.Instance, State: p.State, Interval: interval, TTL: 3 * interval, Kinds: p.Allow, Profiles: profiles})
 }
 
 type nodeGrant struct {
@@ -337,7 +352,7 @@ func (s *Server) admission(worker config.MediaVerificationWorker, at time.Time) 
 	p := c.Policies[worker.PrincipalID]
 	n, ok := s.fleet.last[worker.PrincipalID]
 	b := n.Report
-	if !ok || p.State != "ready" || p.ID != b.NodeID || p.Mode != b.Protocol || at.UnixMilli() >= n.At+nodeTTL*1000 || b.Intake == "paused" || len(worker.RootIDs) == 0 || len(p.Allow) == 0 || b.Budget == nil || *b.Budget <= 0 || b.FreeSlots <= 0 {
+	if !ok || p.State != "ready" || p.ID != b.NodeID || p.Mode != b.Protocol || at.UnixMilli() >= n.At+int64(n.TTL)*1000 || b.Intake == "paused" || len(worker.RootIDs) == 0 || len(p.Allow) == 0 || b.Budget == nil || *b.Budget <= 0 || b.FreeSlots <= 0 {
 		return nodeGrant{}, false
 	}
 	return nodeGrant{p, n, c.Presets}, true

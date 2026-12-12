@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, Folder, X } from 'lucide-react';
 import type { Translate } from '../i18n';
@@ -46,6 +46,7 @@ export function BatchPicker({
   t: Translate;
 }) {
   const mode = !volume;
+  const submitted = useRef(false);
   const roots: Place[] = volume
     ? locationChoices(config, volume.id)
         .filter((c) => !config.storage_policy || config.volume_folders?.[volume.id]?.some((x) => x.id === c.id))
@@ -127,13 +128,14 @@ export function BatchPicker({
   }
   const all = visible
     .filter((e) => !picked.has(key(e)) && !blocked(e))
-    .slice(0, mode ? 128 - watches.length : undefined);
+    .slice(0, mode ? Math.max(0, 128 - watches.length - checked.length) : undefined);
   const locations = checked.map((e) => ({ ...loc(e), path: aliases[key(e)] ?? loc(e).path }));
   const added = checked.map((e) => ({ ...e.place.source, directory: e.dir, ...opts }));
   const issue = validateSettings(
     config,
     volume
       ? {
+          storage_watches: watches,
           volumes: volumes.map((v) => (v === volume ? { ...v, locations: [...v.locations, ...locations] } : v)),
         }
       : { volumes, storage_watches: [...watches, ...added] },
@@ -152,7 +154,13 @@ export function BatchPicker({
           >
             {volume?.label || t('locations')}
           </button>
-          <button type="button" className="button" aria-pressed={review} onClick={() => setReview(!review)}>
+          <button
+            type="button"
+            className="button"
+            aria-live="polite"
+            aria-pressed={review}
+            onClick={() => setReview(!review)}
+          >
             {t('pickedTotal', { n: checked.length })}
           </button>
         </div>
@@ -293,7 +301,11 @@ export function BatchPicker({
             type="button"
             className="primary"
             disabled={!checked.length || !!issue}
-            onClick={() => onAdd(locations, added)}
+            onClick={() => {
+              if (submitted.current || issue || !checked.length) return;
+              submitted.current = true;
+              onAdd(locations, added);
+            }}
           >
             {t(mode ? 'batchListen' : 'batchAdd', { n: checked.length })}
           </button>

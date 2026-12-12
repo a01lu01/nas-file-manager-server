@@ -1,0 +1,242 @@
+.mc,
+.mc-form,
+.mc-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mc dl {
+  margin: 0;
+}
+.mc > .mc-stats,
+.mc-grid,
+.mc-panel dl,
+.mc-inline {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.mc > .mc-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.mc-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(355px, 100%), 1fr));
+  align-items: start;
+}
+.mc .mc-stats div,
+.mc-panel {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+}
+.mc dt,
+.mc small,
+.mc-form p,
+.mc-form small,
+.mc-panel p {
+  display: block;
+  color: #687387;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.mc dd {
+  margin: 4px 0 0;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.mc .mc-stats dd {
+  font-size: 23px;
+  font-weight: 650;
+}
+.mc-toolbar,
+.mc header,
+.mc footer,
+.mc nav,
+.mc nav button,
+.mc-preset,
+.mc p[role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mc-toolbar {
+  justify-content: space-between;
+}
+.mc header strong {
+  font-size: 16px;
+  flex: 1;
+}
+.mc nav {
+  gap: 4px;
+}
+.mc nav button {
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: inherit;
+}
+.mc nav button[aria-pressed='true'],
+.mc-preset:hover {
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.mc-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 4px 10px;
+  border-radius: 20px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.mc .mcFree,
+.mc p[role='status'] {
+  color: #097453;
+}
+.mc .mcFree {
+  background: #e8f7f1;
+}
+.mc .mcOffline,
+.mc .mcDisabled {
+  background: #f5f5f8;
+  color: #646c7a;
+}
+.mc .mcPaused {
+  background: #fff4d6;
+  color: #91561d;
+}
+.mc-table {
+  gap: 0;
+  padding-block: 4px;
+}
+.mc-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.1fr) minmax(105px, 1fr) minmax(90px, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 0;
+}
+.mc-row + .mc-row,
+.mc-preset {
+  border-top: 1px solid var(--line);
+}
+.mc-row progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--brand);
+}
+.mc-identity,
+.mc-preset {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mc-preset {
+  padding: 12px;
+  justify-content: space-between;
+}
+.mc-identity:hover {
+  color: var(--brand);
+}
+.mc-form label,
+.mc-toolbar label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+}
+.mc select,
+.mc-form select,
+.mc-form input:not([type='radio'], [type='checkbox']) {
+  max-width: 100%;
+  min-width: 0;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  padding: 9px;
+}
+.mc-form {
+  margin-top: 12px;
+}
+.mc-form fieldset,
+.mc-list {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  max-height: 25dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+}
+.mc-list {
+  display: grid;
+}
+.mc-form input {
+  accent-color: var(--brand);
+}
+.mc-form fieldset label,
+.mc-form .mc-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+.mc-form fieldset label input,
+.mc-form .mc-check input {
+  flex: none;
+}
+:root[data-theme='dark']
+  :is(
+    .mc .mc-stats div,
+    .mc-panel,
+    .mc select,
+    .mc-form select,
+    .mc-form input:not([type='radio'], [type='checkbox'])
+  ) {
+  background: #1b202e;
+}
+:root[data-theme='dark'] :is(.mc dt, .mc small, .mc-form small, .mc-form p, .mc-panel p) {
+  color: #a5b0c5;
+}
+:root[data-theme='dark'] .mc p[role='status'] {
+  color: #72d7b1;
+}
+@media (max-width: 850px) {
+  .mc-row,
+  .mc > .mc-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mc-toolbar label {
+    flex: 1 1 120px;
+  }
+  .mc .mc-stats div,
+  .mc-panel {
+    padding: 14px;
+  }
+  .mc nav button {
+    padding: 9px;
+  }
+  .mc footer {
+    gap: 6px;
+  }
+}
+@media (max-width: 430px) {
+  .mc-row {
+    grid-template-columns: 1fr;
+  }
+  .mc nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+  .mc nav button {
+    font-size: 13px;
+    gap: 5px;
+  }
+}

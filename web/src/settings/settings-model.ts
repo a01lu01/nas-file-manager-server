@@ -50,7 +50,9 @@ export interface Registration {
   automatic_replacements?: DirectoryRule[];
 }
 
+export type ProfileRef={name:string;revision:string};
 export interface SettingsValues {
+  media_profiles?: Record<string,ProfileRef>;
   share_base_url?: string;
   registration?: Record<string, Registration>;
   galleries?: Gallery[];
@@ -76,6 +78,8 @@ export interface SettingsResponse {
   volume_folders?: Record<string, { id: string; path: string; scoped?: boolean; watchable?: boolean }[]>;
   storage_policy?: { active: WatchStatus[] | null };
   monitor_mounts: { id: string; root_id: string; prefix: string }[];
+  media_presets?: ProfileRef[];
+  media_profiles?: Record<string,ProfileRef>;
   media_defaults: Record<string, string>;
   registration_defaults: Record<string, Registration>;
 }
@@ -271,7 +275,10 @@ export function dirtySummary(config: SettingsResponse, edited: SettingsValues): 
     count += 1;
   }
 
-  let dispatchChanged = false;
+  let dispatchChanged = Object.entries(edited.media_profiles??{}).some(([id,p])=>{
+    const ref=config.settings.media_profiles?.[id]??config.media_profiles?.[id];
+    return p.name!==ref?.name||p.revision!==ref?.revision;
+  });
   if (edited.dispatch) {
     for (const [root, mode] of Object.entries(config.media_defaults)) {
       if (edited.dispatch[root] === undefined) continue;
@@ -347,6 +354,8 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
     }
   }
 
+  const profiles={...config.settings.media_profiles,...edited.media_profiles};
+  if(Object.keys(profiles).length)payload.media_profiles=profiles;
   const mergedDispatch = { ...config.settings.dispatch, ...edited.dispatch };
   if (Object.keys(mergedDispatch).length > 0) {
     payload.dispatch = { ...mergedDispatch };

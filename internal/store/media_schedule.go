@@ -102,7 +102,8 @@ func (s *Store) MediaQueue(ctx context.Context, filter string) ([]MediaSummary, 
 		where = " WHERE id=?"
 		params = append(params, filter)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,root_id,video_id,worker_id,state,kind,created_ms,updated_ms,
+	rows, err := s.db.QueryContext(ctx, `SELECT id,root_id,video_id,worker_id,state,
+ CASE WHEN kind='encoding' AND json_type(inputs_json,'$.assessment')='object' THEN 'automatic_encoding' ELSE kind END,created_ms,updated_ms,
  coalesce((SELECT priority FROM media_priorities WHERE task_id=m.id),0),
  coalesce((SELECT state FROM media_outputs WHERE task_id=m.id AND attempt_id=m.attempt_id),''),
  coalesce(json_extract(inputs_json,'$.profile.name'),''),coalesce(json_extract(inputs_json,'$.profile.revision'),''),

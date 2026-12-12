@@ -79,10 +79,12 @@ function SortIndicator({
 }
 
 export function Tasks({
+  openMedia,
   roots = [],
   t,
   language,
 }: {
+  openMedia?: (id:string)=>void;
   roots?: Root[];
   t: Translate;
   language: Language;
@@ -629,6 +631,7 @@ export function Tasks({
                                 </span>
                                 <div className="tasks-type-meta">
                                   <strong>{kindLabel(task.kind)}</strong>
+                                  {openMedia && (task.kind==='media_verification'||task.kind==='media_encoding')&&<button type="button" className="text-button" onClick={()=>openMedia(task.id)}>{t('mcFold')}</button>}
                                   {task.protocol || task.other_account ? (
                                     <div className="tasks-tag-row">
                                       {task.protocol ? (
@@ -776,6 +779,7 @@ export function Tasks({
       ) : (
         <div role="tabpanel">
           <MediaTasks
+            openMedia={openMedia}
             roots={roots}
             t={t}
             language={language}

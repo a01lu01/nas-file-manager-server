@@ -51,6 +51,15 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if r.URL.Query().Get("section") == "watch_status" {
+		if auth.token == "" || auth.clientID != "" || !s.settingsUser(auth.name) || s.baseConfig.Administration.StorageWatches == nil {
+			fail(w, r, "permission_denied")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		send(w, 200, map[string]any{"active": s.watchStatuses()})
+		return
+	}
 	saved, raw, err := readConfiguredSettings(r.Context(), s.store)
 	if err != nil {
 		fail(w, r, "storage_failure")

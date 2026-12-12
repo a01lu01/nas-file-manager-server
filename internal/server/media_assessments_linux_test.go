@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -241,6 +242,11 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	managed := os.Getenv("NFM_MANAGED_AUTO") == "1"
+	mode, command := "legacy", "check-once"
+	if managed {
+		mode, command = "managed", "run"
+	}
 	const profileJSON = `{"encoder":"libx264","preset":"fast","crf":27,"threads":1,"max_fps":30}`
 	digest := sha256.Sum256([]byte("frame-interval-selection-v1\n" + profileJSON))
 	profile := config.MediaEncodingProfile{Name: "course-avc", Revision: hex.EncodeToString(digest[:])}
@@ -249,7 +255,7 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	cfg.Principals[1].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read", config.VideoManage, config.VideoShare}}}
 	cfg.Principals[2].Grants = nil
 	cfg.VideoSharing = &config.VideoSharing{RootIDs: []string{"test"}}
-	cfg.MediaVerification = &config.MediaVerification{Workers: []config.MediaVerificationWorker{{PrincipalID: "worker", RootIDs: []string{"test"}}},
+	cfg.MediaVerification = &config.MediaVerification{Workers: []config.MediaVerificationWorker{{NodeProtocol: mode, PrincipalID: "worker", RootIDs: []string{"test"}}},
 		OutputStorage: &config.MediaOutputStorage{CapacityBytes: 256 << 20, ReserveBytes: 1 << 20}}
 	cfg.FileMonitoring = &config.FileMonitoring{QuietSeconds: 1, Roots: []config.MonitorRoot{{RootID: "test", Path: f.root,
 		VideoRegistration: &config.VideoRegistration{}, AutomaticMedia: &config.AutomaticMedia{
@@ -315,7 +321,14 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	if cpu == "" {
 		t.Fatal("unable to select a test CPU")
 	}
-	settings, _ := json.Marshal(map[string]any{"work_mount": "/data", "work_directory": work, "cpu_list": cpu, "decode_threads": 1,
+	if managed {
+		p := nodePreset{MediaEncodingProfile: profile}
+		if json.Unmarshal([]byte(profileJSON), &p.Settings) != nil {
+			t.Fatal("profile")
+		}
+		nodeCall(t, f, centerURL, f.adminKey, mediaChange{Op: "preset", Revision: "initial", Profile: p}, 200, nil)
+	}
+	settings, _ := json.Marshal(map[string]any{"node_protocol": mode, "work_mount": "/data", "work_directory": work, "cpu_list": cpu, "decode_threads": 1,
 		"tool_version": strings.Fields(string(toolsVersion))[2], "encoding_profiles": map[string]json.RawMessage{profile.Name: []byte(profileJSON)}})
 	cfgFile, certFile, keyFile := filepath.Join(f.directory, "worker.json"), filepath.Join(f.directory, "cert.pem"), filepath.Join(f.directory, "fixture.key")
 	for name, data := range map[string][]byte{cfgFile: settings, certFile: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tls.Certificate().Raw}), keyFile: []byte(f.workerKey)} {
@@ -323,11 +336,31 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 105*time.Second)
 	defer cancel()
-	check := exec.CommandContext(ctx, workerBin, "check-once", "-config", cfgFile)
+	check := exec.CommandContext(ctx, workerBin, command, "-config", cfgFile)
 	check.Env = []string{"NFM_SERVER_URL=" + tls.URL, "NFM_API_KEY_FILE=" + keyFile, "SSL_CERT_FILE=" + certFile, "TMPDIR=" + f.directory, "LANG=C"}
-	if data, err := check.CombinedOutput(); err != nil || !strings.Contains(string(data), `"status":"report_recorded"`) {
+	if managed {
+		var log bytes.Buffer
+		check.Stdout = &log
+		check.Stderr = &log
+		if err := check.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for ctx.Err() == nil {
+			tasks, err := app.store.MediaQueue(t.Context(), "")
+			if err != nil || len(tasks) > 0 && tasks[0].State == "reported" {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		expired := ctx.Err() != nil
+		cancel()
+		_ = check.Wait()
+		if expired {
+			t.Fatalf("managed automatic timeout: %s", log.String())
+		}
+	} else if data, err := check.CombinedOutput(); err != nil || !strings.Contains(string(data), `"status":"report_recorded"`) {
 		t.Fatal(string(data), err)
 	}
 
@@ -339,6 +372,10 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	result := tasks.Items[0]
 	if result.Kind != store.MediaKindEncode || result.Path != filename || !result.CanApprove || result.OutputBytes == 0 || result.Decision != "" {
 		t.Fatal(result)
+	}
+	queue, err := app.store.MediaQueue(t.Context(), result.ID)
+	if err != nil || len(queue) != 1 || queue[0].Kind != "automatic_encoding" {
+		t.Fatal("automatic work classified incorrectly", queue, err)
 	}
 	reported, err := app.store.AutomaticMediaCheck(t.Context(), "test", result.ID)
 	if err != nil || reported.Report == nil || reported.Report.Evidence.Source.VideoFrames != 240 ||

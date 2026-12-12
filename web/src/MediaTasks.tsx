@@ -48,11 +48,13 @@ function statusBadgeClass(group: Exclude<MediaStatusFilter, ''>): string {
 }
 
 export function MediaTasks({
+  openMedia,
   roots,
   t,
   embedded = false,
   onPendingCountChange,
 }: {
+  openMedia?: (id:string)=>void;
   roots: Root[];
   t: Translate;
   language?: Language;
@@ -346,6 +348,7 @@ export function MediaTasks({
                         <td data-label={t('video_source')}>
                           <div className="tasks-path-cell">
                             <span className="tasks-path-main">{task.path}</span>
+                            {openMedia && <button type="button" className="text-button" onClick={()=>openMedia(task.id)}>{t('mcFold')}</button>}
                             {task.report?.failure_code ? (
                               <span className="tasks-row-error">{t(task.report.failure_code)}</span>
                             ) : null}

@@ -13,6 +13,9 @@ const entry = [
   "import { MonitoringVideoSection } from './src/settings/MonitoringVideoSection';",
   "import { MediaSection } from './src/settings/MediaSection';",
   "export * from './src/settings/settings-model';",
+  "export * from './src/media-center-model';",
+  "import {NodePanel} from './src/MediaCenter';",
+  "export function renderNode(language,n){return renderToStaticMarkup(React.createElement(NodePanel,{n,t:translator(language)}))}",
   "export { translator };",
   "export function renderShareHero(language, props) {",
   "  return renderToStaticMarkup(React.createElement(ShareAddressHero, { ...props, t: translator(language) }));",
@@ -478,4 +481,61 @@ test('watch coverage explains access and quota separately and tracks the media s
   assert.equal(loaded.watchReason('write_denied'),'watchWriteDenied');
   assert.equal(loaded.watchReason('watch_system_limit'),'watchSysLimit');
   assert.equal(loaded.activeWatch({storage_policy:{active:[w]}},{...w,media_directory:'2026'}),undefined);
+});
+
+test('media center uses separate heartbeat status, intake and exact revision checks',()=>{
+  const p={name:'course-avc',revision:'a'.repeat(64)};
+  const node={principal:'server-worker',online:true,available:true,
+    policy:{state:'ready',mode:'managed',roots:['test'],allow:['verification','encoding'],node_id:'node'},
+    snapshot:{received_ms:1234,report:{system:{available:300,ram:1000,adapters:[{name:'GPU',index:0,load:10}]},profiles:[p],name:'<server>',slots:1,free_slots:1,intake:'auto'}}};
+  assert.equal(loaded.nodeState(node),'mcFree');
+  assert.equal(loaded.nodeState({...node,online:false}),'mcOffline');
+  assert.equal(loaded.nodeState({...node,policy:{...node.policy,state:'paused'}}),'mcPaused');
+  assert.equal(loaded.nodeState({...node,policy:{mode:'legacy'}}),'mcLegacy');
+  const task={root:'test',kind:'encoding',profile:p};
+  assert.equal(loaded.waitingReason(task,{nodes:[node]}),'mcWaiting');
+  assert.equal(loaded.waitingReason({...task,profile:{...p,revision:'b'.repeat(64)}},{nodes:[node]}),'mcNoProfile');
+  assert.equal(loaded.waitingReason({...task,root:'other'},{nodes:[node]}),'mcNoNode');
+  for(const lang of ['en','zh-CN','zh-HK']){
+    const html=loaded.renderNode(lang,node);
+    assert.match(html,/&lt;server&gt;/);
+    assert.match(html,/GPU 0/);
+    assert.doesNotMatch(html,/NaN|undefined/);
+    assert.ok(html.includes(loaded.translator(lang)('mcFree')));
+  }
+});
+test('enabling automatic encoding requires assessment, new profiles survive unrelated settings edits',()=>{
+  const enabled=loaded.nextAllow([], 'automatic_encoding',true);
+  assert.ok(enabled.includes('assessment'));
+  assert.deepEqual(loaded.nextAllow(enabled,'assessment',false),[]);
+  const cfg=sampleConfig();
+  const old={name:'class',revision:'a'.repeat(64)};
+  cfg.settings.media_profiles={root:old};
+  assert.deepEqual(buildSavePayload(cfg,{}).media_profiles,{root:old});
+  assert.equal(dirtySummary(cfg,{media_profiles:{root:{...old,revision:'b'.repeat(64)}}}).sections.includes('media'),true);
+});
+
+test('batch selection is capped, isolated and never removes a previous watch',()=>{
+ const cfg=sampleConfig();
+ const volumes=[{id:'volume1',label:'NAS',locations:[{root_id:'share',path:'alias',directory:'base'}]}];
+ cfg.storage_policy={active:[]};
+ cfg.volume_folders={volume1:[{id:'share',path:'real',watchable:true}]};
+ const [place]=loaded.watchLocations(cfg,volumes);
+ assert.equal(place.choice.path,'real/base');
+ assert.equal(place.choice.label,'NAS/alias');
+ const list=Array.from({length:128},(_,i)=>({...place.source,directory:'course/'+i,jobs:true,media:false,finalize:false}));
+ assert.equal(loaded.withWatches(cfg,volumes,list.slice(0,120),list.slice(120))?.length,128);
+ assert.equal(loaded.withWatches(cfg,volumes,list,[{...list[0],directory:'other'}]),null);
+ assert.equal(loaded.withWatches(cfg,volumes,[list[0]],[{...list[0],directory:'course/0/sub'}]),null);
+ assert.equal(loaded.withWatches(cfg,volumes,[],[{...list[0],media:true,media_directory:'../bad'}]),null);
+ assert.equal(loaded.withWatches(cfg,volumes,[],[{...list[0],jobs:false}]),null);
+ assert.equal(list[0].directory,'course/0');
+});
+
+test('editing existing presets preserves absent limits and never restores defaults',()=>{
+  const original={encoder:'libx264',crf:0,threads:2,preset:'fast'};
+  const edited=loaded.editablePreset({settings:original});
+  assert.deepEqual(edited,{...original,max_fps:0,max_short_edge:0,keyframe_interval_seconds:0});
+  assert.equal(loaded.editablePreset().max_fps,30);
+  assert.equal(loaded.editablePreset({settings:{...original,max_fps:24}}).max_fps,24);
 });

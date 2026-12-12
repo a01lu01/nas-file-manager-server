@@ -56,6 +56,8 @@ export interface SettingsValues {
 export interface SettingsResponse {
   revision: string;
   needs_restart: boolean;
+  restart_available?: boolean;
+  mount_sync_needed?: boolean;
   account_management?: boolean;
   settings: SettingsValues;
   share_address?: { candidate: string; active: string };

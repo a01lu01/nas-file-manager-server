@@ -1133,3 +1133,26 @@
 .settings-watch-switches { gap: 12px 24px; }
 .settings-watch-switches input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
 .settings-watch-source .settings-location-hint { color: var(--muted); }
+
+.settings-section-actions,
+.settings-restart-progress,
+.settings-restart-scopes li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-section-actions { flex-wrap: wrap; justify-content: flex-end; }
+.settings-restart-banner { flex-wrap: wrap; }
+.settings-restart-banner > span { flex: 1 1 240px; }
+.settings-restart-banner button, .settings-section-actions button { white-space: nowrap; }
+.settings-restart-progress { margin: 16px 0; line-height: 1.6; }
+.settings-restart-progress svg { flex-shrink: 0; }
+.settings-restart-scopes { padding: 0; margin: 12px 0; max-height: 28vh; overflow: auto; }
+.settings-restart-scopes li { justify-content: space-between; padding: 6px 0; font-size: 13px; }
+.settings-restart-scopes span { overflow-wrap: anywhere; }
+.settings-restart-scopes strong { white-space: nowrap; }
+@media (max-width: 620px) {
+  .settings-section-header { flex-wrap: wrap; }
+  .settings-section-actions { justify-content: space-between; width: 100%; }
+  .settings-restart-banner button { width: 100%; }
+}

@@ -96,7 +96,7 @@ export function StorageWatches({ t, config, volumes, watches, busy, invalidField
             <p className="settings-location-hint" role="status">{t('settingsWatchCheckMount')}</p>}
         </div>;
       })}
-      {!!watches.length && <p className="settings-location-hint">{t('settingsWatchApply')}</p>}
+      {!!watches.length && <p className="settings-location-hint">{t(config.restart_available ? 'settingsWatchApplyWeb' : 'settingsWatchApply')}</p>}
     </div>
   </section>;
 }

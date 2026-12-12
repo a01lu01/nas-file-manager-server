@@ -19,6 +19,7 @@ import { GalleriesSection } from './settings/GalleriesSection';
 import { MediaSection } from './settings/MediaSection';
 import { MonitoringVideoSection } from './settings/MonitoringVideoSection';
 import { ShareAddressHero } from './settings/ShareAddressHero';
+import { RestartButton } from './settings/RestartButton';
 import { StorageSection } from './settings/StorageSection';
 import {
   availableSections,
@@ -134,6 +135,8 @@ export function Settings({ t }: { t: Translate }) {
   const dirty = dirtySummary(config, edited);
   const shareDirty = isShareAddressDirty(config, edited);
   const volumesDirty = isVolumesDirty(config, edited);
+  const pendingRestart = config.needs_restart || !!config.mount_sync_needed;
+  const restartButton = <RestartButton t={t} config={config} busy={busy} dirty={dirty.hasChanges} pending={pendingRestart} />;
   const scanDisabled = dirty.galleryEdited || config.needs_restart;
   const shareInvalid = validationIssue?.fieldId === 'share-base-url';
   const activeFieldError =
@@ -300,10 +303,11 @@ export function Settings({ t }: { t: Translate }) {
         </div>
       ) : null}
 
-      {config.needs_restart ? (
-        <div className="settings-banner settings-banner-warning" role="status">
+      {pendingRestart ? (
+        <div className="settings-banner settings-banner-warning settings-restart-banner" role="status">
           <AlertTriangle size={18} aria-hidden="true" />
-          <span>{t('settingsRestart')}</span>
+          <span>{t(config.needs_restart ? 'settingsRestart' : 'restartMountsPending')}</span>
+          {restartButton}
         </div>
       ) : saved ? (
         <div className="settings-banner settings-banner-success" role="status">
@@ -325,9 +329,12 @@ export function Settings({ t }: { t: Translate }) {
             <h2>{t(currentMeta.titleKey)}</h2>
             <p>{t(currentMeta.descKey)}</p>
           </div>
-          <span className={`settings-apply-badge${currentMeta.immediate ? ' is-immediate' : ''}`}>
-            {t(currentMeta.immediate ? 'settingsAppliesImmediate' : 'settingsAppliesRestart')}
-          </span>
+          <div className="settings-section-actions">
+            <span className={`settings-apply-badge${currentMeta.immediate ? ' is-immediate' : ''}`}>
+              {t(currentMeta.immediate ? 'settingsAppliesImmediate' : 'settingsAppliesRestart')}
+            </span>
+            {!pendingRestart && currentSection === 'storage' && restartButton}
+          </div>
         </div>
 
           {currentSection === 'accounts' ? (

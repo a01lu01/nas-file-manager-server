@@ -13,6 +13,7 @@ import (
 )
 
 type hostSample struct {
+	Limits    processLimits   `json:"limits"`
 	SampledAt int64           `json:"sampledAt"`
 	Adapters  []adapterSample `json:"adapters,omitempty"`
 	CPU       *float64        `json:"cpu"`
@@ -70,7 +71,7 @@ func (s *sampler) sample(ctx context.Context) hostSample {
 	if age > 15*time.Second {
 		s.total, s.idle = 0, 0
 	}
-	s.stats = hostSample{SampledAt: now.UnixMilli(), Available: -1, CPU: s.cpuLoad()}
+	s.stats = hostSample{Limits: localLimits(), SampledAt: now.UnixMilli(), Available: -1, CPU: s.cpuLoad()}
 	if f, err := os.Open("/proc/meminfo"); err == nil {
 		defer f.Close()
 		scan := bufio.NewScanner(f)

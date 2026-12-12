@@ -10,6 +10,7 @@ import (
 const gibibyte = 1 << 30
 
 type settings struct {
+	Container          bool                       `json:"container,omitempty"`
 	CacheHours         int                        `json:"completed_cache_hours"`
 	GalleryWaitSeconds int                        `json:"gallery_wait_seconds,omitempty"`
 	Mount              string                     `json:"work_mount"`
@@ -49,6 +50,16 @@ func readSettings(path string) (settings, error) {
 		if err := c.Shared.configure(&c); err != nil {
 			return c, err
 		}
+	}
+	if c.Container && c.ToolVersion == "image" {
+		versions := strings.Fields(kernelText("/usr/share/nfm-media/tool-versions"))
+		if len(versions) != 3 {
+			return c, fault("container_tools_invalid")
+		}
+		c.ToolVersion = versions[0]
+	}
+	if err := c.resolveCPU(localLimits()); err != nil {
+		return c, err
 	}
 	cpus, ok := cpuCount(c.CPUList)
 	if !filepath.IsAbs(c.Mount) || c.Mount == "/" || filepath.Clean(c.Mount) != c.Mount ||

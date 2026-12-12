@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.2.0"
-const buildNumber = "5"
+const buildNumber = "6"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")
@@ -76,6 +76,9 @@ func command(ctx context.Context, args []string) (any, error) {
 			return nil, err
 		}
 	}
+	if err := settings.resourceCheck(localLimits()); err != nil {
+		return nil, err
+	}
 	work, err := openWorkArea(settings)
 	if err != nil {
 		return nil, err
@@ -96,7 +99,7 @@ func command(ctx context.Context, args []string) (any, error) {
 		return map[string]any{"status": "ready", "version": version, "build": buildNumber, "tool_version": settings.ToolVersion,
 			"mount": settings.Mount, "disk_available_bytes": free, "work_used_bytes": used,
 			"work_quota_bytes": settings.Quota, "cpu_list": settings.CPUList, "decode_threads": settings.Threads,
-			"encoding_profiles": work.profileRefs()}, nil
+			"process_limits": localLimits(), "encoders": settings.availableEncoders(ctx), "encoding_profiles": work.profileRefs()}, nil
 	}
 	if args[0] == "encode-local" {
 		return work.encodeTrial(ctx, *source, profile)

@@ -33,7 +33,7 @@ func openWorkArea(c settings) (*workArea, error) {
 		return nil, fault("work_mount_missing")
 	}
 	parent, err := os.Stat(filepath.Dir(c.Mount))
-	if err != nil || device(mount) == device(parent) {
+	if err != nil || (!c.Container && device(mount) == device(parent)) || (c.Container && !containerMount(c.Mount)) {
 		return nil, fault("work_mount_missing")
 	}
 	directory, err := filepath.EvalSymlinks(c.Directory)

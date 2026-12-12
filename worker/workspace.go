@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -105,7 +106,9 @@ func (w *workArea) used() (int64, error) {
 			return err
 		}
 		info, err := entry.Info()
-		if os.IsNotExist(err) && w.shared != nil {
+		// A console flush or preset save can rename its root-level staging
+		// file between ReadDir and Info even with a single processing slot.
+		if os.IsNotExist(err) && (w.shared != nil || (strings.HasPrefix(path, ".write-") && hexToken(path[len(".write-"):], 24))) {
 			return nil
 		}
 		if err != nil {

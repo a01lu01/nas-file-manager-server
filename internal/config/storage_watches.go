@@ -23,6 +23,7 @@ type StorageWatch struct {
 	Directory         string `json:"directory"`
 	Jobs              bool   `json:"jobs"`
 	Finalize          bool   `json:"finalize"`
+	MediaDirectory    string `json:"media_directory,omitempty"`
 	Media             bool   `json:"media"`
 }
 

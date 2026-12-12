@@ -370,3 +370,14 @@ func TestManagedRootWatchTracksNestedFilesWithoutPrefixingDot(t *testing.T) {
 		t.Fatal("inactive mount still resolved")
 	}
 }
+
+func TestIgnoreSynologyMetadata(t *testing.T) {
+	for _, name := range []string{"a/@eaDir/test.mov", "#recycle/a", "foo/#RECYCLE", "@eadir"} {
+		if observablePath(name) {
+			t.Fatal(name)
+		}
+	}
+	if !observablePath("a/@eaDir2/movie.mp4") {
+		t.Fatal("regular folder")
+	}
+}

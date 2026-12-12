@@ -102,8 +102,7 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 		file, err := openDirectory(root, relative)
 		if err != nil {
 			delete(w.queued, w.current)
-			if !errors.Is(err, os.ErrNotExist) {
-				m.invalidateMount(w.current)
+			if m.invalidateMount(w.current) || !errors.Is(err, os.ErrNotExist) {
 				m.gap("directory_unavailable", false)
 			}
 			return 0
@@ -165,7 +164,7 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 				continue
 			}
 			if !w.add(name, m.policy.MaxDirectories) {
-				m.gap("watch_limit", false)
+				m.gap("watch_queue_limit", false)
 			}
 		} else if scan {
 			m.enqueue(name, moveEvent, true)

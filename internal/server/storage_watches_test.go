@@ -213,3 +213,39 @@ func TestStorageWatchRestartResolvesAndRevokes(t *testing.T) {
 		t.Fatal("legacy alias accepted", err)
 	}
 }
+
+func TestBindingDriftIndependentOfPermissions(t *testing.T) {
+	target := "/srv/nfm-watches/" + strings.Repeat("a", 32)
+	actual := parseWatchBindings("12 11 0:1 / " + target + " rw,nosuid - btrfs disk rw")
+	plan := watchPlan{StorageWatch: config.StorageWatch{Jobs: true, Media: true, Finalize: true}, target: target}
+	if bindingsDiffer([]watchPlan{plan}, actual) || !bindingsDiffer(nil, actual) || !bindingsDiffer([]watchPlan{plan}, nil) {
+		t.Fatal(actual)
+	}
+	plan.Finalize = false
+	if !bindingsDiffer([]watchPlan{plan}, actual) {
+		t.Fatal("stale writable bind")
+	}
+}
+func TestMediaOnlySubdirectoryScope(t *testing.T) {
+	s, cat, saved := watchFixture(t)
+	saved.StorageWatches[0].MediaDirectory = "courses/2026"
+	c, _, statuses, err := s.resolveStorage(saved, cat, false, func(string) (bool, bool) { return true, true })
+	if err != nil || len(statuses) != 1 {
+		t.Fatal(err)
+	}
+	watch := c.FileMonitoring.Roots[0].WatchDirectories[0]
+	if !watch.Within || watch.Prefix != "courses/2026" || c.UploadDelegations[0].Path != watch.Path || !statuses[0].ActiveJobs {
+		t.Fatal(watch)
+	}
+	for _, bad := range []string{"../x", "@eaDir", "a/#recycle", "/x"} {
+		saved.StorageWatches[0].MediaDirectory = bad
+		if _, err := s.watchPlans(saved, cat, false); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func watchMount(target string) (bool, bool) {
+	binds, _ := watchBindings()
+	return mountedAccess(target, binds)
+}

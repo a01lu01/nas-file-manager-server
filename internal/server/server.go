@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.0"
 
-var BuildNumber = "5"
+var BuildNumber = "6"
 
 var BuildRevision = "development"
 
@@ -122,7 +122,8 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.store = db
 	settings, raw, err := readConfiguredSettings(context.Background(), db)
 	if err == nil {
-		c, s.webVolumeRoots, s.storageWatches, err = s.resolveStorage(settings, s.volumeCatalog(), true, watchMount)
+		binds, _ := watchBindings()
+		c, s.webVolumeRoots, s.storageWatches, err = s.resolveStorage(settings, s.volumeCatalog(), true, func(t string) (bool, bool) { return mountedAccess(t, binds) })
 	}
 	if err != nil {
 		s.Close()

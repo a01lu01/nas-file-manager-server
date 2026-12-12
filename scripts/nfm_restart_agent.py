@@ -59,6 +59,7 @@ def deployment(container):
     env = base / ".env"
     return {
         "container": container["Name"].lstrip("/"), "user": user,
+        **({"service_groups": sorted(container["HostConfig"]["GroupAdd"])} if container["HostConfig"].get("GroupAdd") else {}),
         "project": labels["com.docker.compose.project"], "working_dir": str(base),
         "image": container["Image"], "config": digest(cfg), "layers": manifest,
         "environment": digest(env) if env.exists() else "",

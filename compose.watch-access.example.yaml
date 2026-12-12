@@ -1,0 +1,6 @@
+# Optional deployment overlay. Choose a dedicated, restricted DSM group with
+# rights only to the intended shares. Never use an administrators group.
+services:
+  nfm-server:
+    group_add:
+      - "${NFM_WATCH_GID:?Set an approved restricted group ID}"

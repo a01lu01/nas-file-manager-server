@@ -13,6 +13,7 @@ import (
 )
 
 type watchMount struct {
+	within   bool
 	prefix   string
 	root     *files.Root
 	disabled atomic.Bool
@@ -56,7 +57,7 @@ func openMonitor(definition config.MonitorRoot, policy config.FileMonitoring, db
 			m.gap("directory_unavailable", false)
 			continue
 		}
-		m.mounts = append(m.mounts, &watchMount{prefix: watch.Prefix, root: root})
+		m.mounts = append(m.mounts, &watchMount{within: watch.Within, prefix: watch.Prefix, root: root})
 	}
 	return m, nil
 }
@@ -84,6 +85,9 @@ func (m *rootMonitor) mountFor(name string) (*files.Root, string) {
 	for _, mount := range m.mounts {
 		if mount.disabled.Load() {
 			continue
+		}
+		if mount.within && (name == mount.prefix || strings.HasPrefix(name, mount.prefix+"/")) {
+			return mount.root, name
 		}
 		if mount.prefix == "." {
 			return mount.root, name

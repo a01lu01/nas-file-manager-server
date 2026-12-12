@@ -51,6 +51,9 @@ func (s *Server) watchPlans(saved config.Settings, catalog volumeCatalog, allowO
 	}
 	var plans []watchPlan
 	for _, w := range saved.StorageWatches {
+		if w.MediaDirectory != "" && (!w.Media || !safeWatchDirectory(w.MediaDirectory) || !safeWatchDirectory(path.Join(w.LocationDirectory, w.Directory, w.MediaDirectory))) {
+			return nil, errWatch
+		}
 		if (!w.Jobs && !w.Finalize && !w.Media) || !safeWatchDirectory(w.LocationDirectory) || !safeWatchDirectory(w.Directory) {
 			return nil, errWatch
 		}
@@ -127,6 +130,9 @@ func (s *Server) checkWatchAccess(ctx context.Context, auth requestAuth, catalog
 			return err
 		}
 		err = checkFolder(root, w.prefix)
+		if err == nil && w.MediaDirectory != "" {
+			err = checkFolder(root, path.Join(w.prefix, w.MediaDirectory))
+		}
 		release()
 		if err != nil {
 			return err
@@ -137,25 +143,45 @@ func (s *Server) checkWatchAccess(ctx context.Context, auth requestAuth, catalog
 
 // The host binds exactly the selected directory at a path derived from the
 // authoritative DSM share and its real prefix. An empty mountpoint is not a bind.
-func watchMount(target string) (readable, writable bool) {
+func mountedAccess(target string, binds map[string]bool) (readable, writable bool) {
+	rw, ok := binds[target]
+	if !ok {
+		return false, false
+	}
 	info, err := os.Lstat(target)
 	if err != nil || !info.IsDir() {
 		return false, false
 	}
+	return syscall.Access(target, 5) == nil, rw && syscall.Access(target, 3) == nil
+}
+
+func watchBindings() (map[string]bool, bool) {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
-		return false, false
+		return nil, false
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		words := strings.Fields(line)
-		if len(words) > 6 && words[4] == target {
-			return syscall.Access(target, 5) == nil, slices.Contains(strings.Split(words[5], ","), "rw") && syscall.Access(target, 3) == nil
+	return parseWatchBindings(string(data)), true
+}
+func parseWatchBindings(data string) map[string]bool {
+	binds := map[string]bool{}
+	for _, line := range strings.Split(data, "\n") {
+		f := strings.Fields(line)
+		if len(f) > 6 && strings.HasPrefix(f[4], "/srv/nfm-watches/") && len(path.Base(f[4])) == 32 {
+			binds[f[4]] = slices.Contains(strings.Split(f[5], ","), "rw")
 		}
 	}
-	return false, false
+	return binds
 }
 
 type watchStatus struct {
+	target         string
+	Binding        string `json:"binding,omitempty"`
+	FinalizeReason string `json:"finalize_reason,omitempty"`
+	MediaState     string `json:"media_state,omitempty"`
+	MediaReason    string `json:"media_reason,omitempty"`
+	WatchCount     int    `json:"watch_count"`
+	WatchLimit     int    `json:"watch_limit"`
+
 	config.StorageWatch
 	ActiveJobs     bool   `json:"active_jobs"`
 	ActiveFinalize bool   `json:"active_finalize"`
@@ -178,7 +204,7 @@ func applyStorageWatches(c *config.Config, plans []watchPlan, probe func(string)
 		if w.Media || w.Finalize {
 			read, write = probe(w.target)
 		}
-		status := watchStatus{StorageWatch: w.StorageWatch, ResolvedID: w.id, ActiveJobs: w.Jobs, ActiveFinalize: w.Finalize && read && write, ActiveMedia: w.Media && read}
+		status := watchStatus{target: w.target, StorageWatch: w.StorageWatch, ResolvedID: w.id, ActiveJobs: w.Jobs, ActiveFinalize: w.Finalize && read && write, ActiveMedia: w.Media && read}
 		statuses = append(statuses, status)
 		if w.parent != "" {
 			parent, ok := configuredRoot(*c, w.parent)
@@ -226,7 +252,7 @@ func applyStorageWatches(c *config.Config, plans []watchPlan, probe func(string)
 		}
 		if status.ActiveMedia {
 			mon.ManagedWatch = true
-			mon.WatchDirectories = []config.WatchDirectory{{Prefix: ".", Path: w.target}}
+			mon.WatchDirectories = []config.WatchDirectory{{Prefix: path.Clean(w.MediaDirectory), Within: w.MediaDirectory != "", Path: w.target}}
 		}
 		if c.VideoSharing != nil && !slices.Contains(c.VideoSharing.RootIDs, w.id) {
 			c.VideoSharing.RootIDs = append(c.VideoSharing.RootIDs, w.id)

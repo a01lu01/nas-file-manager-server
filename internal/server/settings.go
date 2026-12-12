@@ -100,16 +100,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		reply["volume_folders"] = s.volumeCatalog()
 		if auth.clientID == "" && s.settingsUser(auth.name) && s.restartAvailable() {
 			reply["restart_available"] = true
-			reply["mount_sync_needed"] = s.incompleteStorage(saved)
+			reply["mount_sync_needed"] = s.mountSyncNeeded(saved)
 		}
 		if a := s.baseConfig.Administration; a != nil && a.StorageWatches != nil {
-			statuses := slices.Clone(s.storageWatches)
-			for i, status := range statuses {
-				if status.ActiveMedia {
-					state, ok := s.monitor.Status(status.ResolvedID)
-					statuses[i].ActiveMedia = ok && s.monitor.Scoped(status.ResolvedID) && state.State != "degraded"
-				}
-			}
+			statuses := s.watchStatuses()
 			reply["storage_policy"] = map[string]any{"active": statuses}
 		}
 	}
@@ -192,4 +186,60 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(w, http.StatusOK, map[string]any{"revision": config.KeyHash(string(encoded)), "needs_restart": config.KeyHash(string(encoded)) != s.settingsRevision})
+}
+
+// Report per-feature runtime status without treating a local permission
+// denial or a watch budget as a Compose configuration change.
+func (s *Server) watchStatuses() []watchStatus {
+	binds, known := watchBindings()
+	rows := slices.Clone(s.storageWatches)
+	for i := range rows {
+		w := &rows[i]
+		if !w.Finalize && !w.Media {
+			continue
+		}
+		rw, found := binds[w.target]
+		w.Binding = "mounted"
+		switch {
+		case !known:
+			w.Binding = "unknown"
+		case !found:
+			w.Binding = "missing"
+		case !rw:
+			w.Binding = "readonly"
+		}
+		if w.Finalize && !w.ActiveFinalize {
+			w.FinalizeReason = "write_denied"
+			if w.Binding != "mounted" {
+				w.FinalizeReason = w.Binding
+			}
+		}
+		if !w.Media {
+			continue
+		}
+		if s.config.FileMonitoring != nil {
+			w.WatchLimit = s.config.FileMonitoring.MaxDirectories
+		}
+		w.MediaState = "unavailable"
+		if !w.ActiveMedia {
+			w.MediaReason = "read_denied"
+			if !found {
+				w.MediaReason = w.Binding
+			}
+			continue
+		}
+		st, ok := s.monitor.Status(w.ResolvedID)
+		w.WatchCount = st.WatchCount
+		w.ActiveMedia = ok && s.monitor.Scoped(w.ResolvedID) && st.State == "watching"
+		if ok {
+			w.MediaState = st.State
+			if st.State == "degraded" {
+				w.MediaReason = st.GapCode
+				if w.MediaReason == "" {
+					w.MediaReason = st.ErrorCode
+				}
+			}
+		}
+	}
+	return rows
 }

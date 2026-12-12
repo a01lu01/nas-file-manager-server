@@ -9,6 +9,8 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
@@ -41,6 +43,7 @@ type pendingFile struct {
 }
 
 type rootMonitor struct {
+	total               *atomic.Int64
 	root                *files.Root
 	onDemand            bool
 	mounts              []*watchMount
@@ -124,12 +127,14 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 	}
 	settings := *policy
 	settings.Defaults()
+	total := new(atomic.Int64)
 	for _, definition := range settings.Roots {
 		m, err := openMonitor(definition, settings, db, factory)
 		if err != nil {
 			c.Close()
 			return nil, err
 		}
+		m.total = total
 		c.roots[definition.RootID] = m
 		if m.source == nil {
 			continue
@@ -221,7 +226,7 @@ func observablePath(name string) bool {
 		return false
 	}
 	for _, part := range strings.Split(name, "/") {
-		if part == files.InternalDirectory {
+		if part == files.InternalDirectory || strings.EqualFold(part, "@eaDir") || strings.EqualFold(part, "#recycle") {
 			return false
 		}
 	}
@@ -269,9 +274,27 @@ func (m *rootMonitor) addWatch(name string, file files.File) {
 		m.gap("watch_limit", false)
 		return
 	}
+	if m.total != nil {
+		if m.total.Add(1) > int64(m.policy.MaxTotalDirectories) {
+			m.total.Add(-1)
+			m.gap("watch_total_limit", false)
+			return
+		}
+		defer func() {
+			if _, ok := m.identities[identity]; !ok {
+				m.total.Add(-1)
+			}
+		}()
+	}
 	watch, err := m.source.Add(file)
 	if err != nil {
-		m.gap("watch_limit", false)
+		code := "watch_registration_failed"
+		if errors.Is(err, syscall.ENOSPC) {
+			code = "watch_system_limit"
+		} else if errors.Is(err, os.ErrPermission) {
+			code = "watch_denied"
+		}
+		m.gap(code, false)
 		return
 	}
 	// A rename between the bounded open and registration invalidates this name.
@@ -293,6 +316,9 @@ func (m *rootMonitor) removeWatches(name string) {
 			m.source.Remove(watch)
 			delete(m.identities, directory.identity)
 			delete(m.watches, watch)
+			if m.total != nil {
+				m.total.Add(-1)
+			}
 			m.watchDirty = true
 		}
 	}
@@ -368,7 +394,7 @@ func (m *rootMonitor) handle(event sourceEvent) {
 	if event.Kind&directoryEvent != 0 {
 		if event.Kind&(createEvent|moveEvent) != 0 {
 			if !m.registration.add(name, m.policy.MaxDirectories) {
-				m.gap("watch_limit", false)
+				m.gap("watch_queue_limit", false)
 			}
 			if !m.scanner.add(name, m.policy.MaxDirectories) {
 				m.gap("scan_limit", false)

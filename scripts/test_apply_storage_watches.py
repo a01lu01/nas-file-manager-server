@@ -59,6 +59,18 @@ path=/volume1/homes
         self.saved["storage_watches"] = []
         self.assertEqual(self.bindings(), {})
 
+    def test_media_subfolder_does_not_change_finalize_scope(self):
+        self.w["finalize"] = True
+        original = self.bindings()
+        self.w["media_directory"] = "course"
+        with self.assertRaises(ValueError):
+            self.bindings()
+        (self.source / "course").mkdir()
+        self.assertEqual(original, self.bindings())
+        self.w["media_directory"] = "../"
+        with self.assertRaises(ValueError):
+            self.bindings()
+
     def test_dynamic_share_and_exact_directory(self):
         root = self.base / "volume2/资料"
         root.mkdir(parents=True)

@@ -115,6 +115,10 @@ def plan(config, saved, shares, host=Path("/")):
             continue
         source = host.joinpath(volume, share, *parts)
         require(source.is_dir() and source.resolve(strict=True) == source, "missing_or_redirected_directory")
+        if watch.get("media_directory"):
+            child = source.joinpath(*relative(watch["media_directory"]))
+            require(watch["media"] and child.is_dir() and child.resolve(strict=True) == child,
+                    "missing_or_redirected_directory")
         dest = PREFIX + key(volume, share, "/".join(parts))
         require(dest not in bindings, "duplicate_mount")
         bindings[dest] = (str(source), watch["finalize"])
@@ -179,7 +183,38 @@ def wait_healthy(name, expected, image):
     raise ValueError("service_not_healthy")
 
 
-def synchronize(name, apply, *, revision=None, guard=None, progress=None):
+def probe_access(container, desired):
+    """Dry-run only. Test effective service IDs against preopened roots, no file writes."""
+    pid = int(container["State"]["Pid"])
+    status = dict(line.split(":", 1) for line in Path("/proc/{}/status".format(pid)).read_text().splitlines() if ":" in line)
+    uid, gid = (int(status[k].split()[1]) for k in ("Uid", "Gid"))
+    groups = [int(value) for value in status["Groups"].split()]
+    require(uid > 0 and int(container["Config"]["User"].split(":")[0]) == uid, "unexpected_service")
+    result = {"locations": len(desired), "read_denied": 0, "write_denied": 0, "supplementary_groups": len(set(groups) - {gid})}
+    for source, rw in desired.values():
+        fd = os.open(source, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            child = os.fork()
+            if child == 0:
+                try:
+                    os.setgroups(groups)
+                    os.setgid(gid)
+                    os.setuid(uid)
+                    read = os.access(".", os.R_OK | os.X_OK, dir_fd=fd)
+                    write = os.access(".", os.W_OK | os.X_OK, dir_fd=fd)
+                    os._exit(int(not read) + 2 * int(rw and not write))
+                except BaseException:
+                    os._exit(4)
+            _, status_code = os.waitpid(child, 0)
+            require(os.WIFEXITED(status_code) and os.WEXITSTATUS(status_code) < 4, "access_check_failed")
+            result["read_denied"] += os.WEXITSTATUS(status_code) & 1
+            result["write_denied"] += os.WEXITSTATUS(status_code) >> 1
+        finally:
+            os.close(fd)
+    return result
+
+
+def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_access=False):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name), "invalid_container_name")
     prior = inspect(name)
     if guard:
@@ -212,6 +247,9 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None):
     print(json.dumps({"watches": len(saved.get("storage_watches", [])), "local_mounts": len(desired),
                       "writable": sum(rw for _, rw in desired.values()), "mounts_changed": desired != old,
                       "dry_run": not apply}))
+    if check_access:
+        require(not apply, "dry_run_only")
+        print(json.dumps(probe_access(prior, desired)))
     if not apply:
         return
 
@@ -280,9 +318,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--container", required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--check-access", action="store_true", help="dry-run service UID/group checks")
     options = parser.parse_args()
     try:
-        synchronize(options.container, options.apply)
+        synchronize(options.container, options.apply, check_access=options.check_access)
     except (ValueError, OSError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as err:
         # Never disclose Docker output, configuration or database strings.
         reason = str(err) if type(err) is ValueError and re.fullmatch("[a-z_]+", str(err)) else type(err).__name__

@@ -27,23 +27,41 @@ func (s *Server) restartAvailable() bool {
 	return err == nil && f.Mode()&os.ModeSocket != 0
 }
 
-// A normal restart can load the settings without adding required bind mounts.
+// A successful restart and the coverage of a monitor are separate facts.
 func (s *Server) incompleteStorage(saved config.Settings) bool {
 	if len(saved.StorageWatches) != len(s.storageWatches) {
 		return true
 	}
-	for _, w := range s.storageWatches {
-		if w.Finalize && !w.ActiveFinalize || w.Media && !w.ActiveMedia || w.Jobs && !w.ActiveJobs {
+	return s.mountSyncNeeded(saved)
+}
+
+func (s *Server) mountSyncNeeded(saved config.Settings) bool {
+	if s.baseConfig.Administration == nil || s.baseConfig.Administration.StorageWatches == nil {
+		return false
+	}
+	plans, err := s.watchPlans(saved, s.volumeCatalog(), false)
+	if err != nil {
+		return false
+	} // Unavailable source requires correcting the mapping.
+	actual, known := watchBindings()
+	if !known {
+		return false
+	}
+	return bindingsDiffer(plans, actual)
+}
+
+func bindingsDiffer(plans []watchPlan, actual map[string]bool) bool {
+	n := 0
+	for _, p := range plans {
+		if !p.Finalize && !p.Media {
+			continue
+		}
+		n++
+		if rw, ok := actual[p.target]; !ok || rw != p.Finalize {
 			return true
 		}
-		if w.Media {
-			state, ok := s.monitor.Status(w.ResolvedID)
-			if !ok || !s.monitor.Scoped(w.ResolvedID) || state.State == "degraded" {
-				return true
-			}
-		}
 	}
-	return false
+	return n != len(actual)
 }
 
 func (s *Server) restartSettings(w http.ResponseWriter, r *http.Request) {

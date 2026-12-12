@@ -22,7 +22,7 @@ type mediaConsole struct {
 	home     string
 	assets   fs.FS
 	encoders []string
-	samples  sampler
+	samples  *sampler
 	// Local access uses a private Unix socket behind an authenticated SSH
 	// forward. A LAN listener always requires TLS and a separate admin key.
 	origin   string
@@ -32,7 +32,7 @@ type mediaConsole struct {
 }
 
 func newConsole(w *workArea, home string, assets fs.FS) *mediaConsole {
-	return &mediaConsole{work: w, home: strings.TrimRight(home, "/") + "/", assets: assets, sessions: make(map[[32]byte]time.Time)}
+	return &mediaConsole{work: w, samples: &w.samples, home: strings.TrimRight(home, "/") + "/", assets: assets, sessions: make(map[[32]byte]time.Time)}
 }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -15,6 +15,8 @@ import (
 )
 
 type workArea struct {
+	node      *nodeControl
+	samples   sampler
 	library   *profileLibrary
 	board     *activityBoard
 	imageMu   sync.Mutex

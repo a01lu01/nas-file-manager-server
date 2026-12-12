@@ -61,7 +61,8 @@ type inputDescriptor struct {
 }
 
 type lease struct {
-	Check struct {
+	Dispatch *assignment `json:"dispatch,omitempty"`
+	Check    struct {
 		ID              string            `json:"id"`
 		VideoID         string            `json:"video_id"`
 		ReplacementID   string            `json:"replacement_id"`
@@ -109,6 +110,9 @@ func (l lease) encoding() bool { return l.Check.Kind == "encoding" }
 func (l lease) assessing() bool { return l.Check.Kind == "assessment" }
 
 type apiClient struct {
+	registered  string
+	nodes       bool
+	renewals    *apiClient
 	base        string
 	key         string
 	http        *http.Client
@@ -154,6 +158,9 @@ func (c *apiClient) request(ctx context.Context, method, route string, body []by
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept-Encoding", "identity")
+	if c.registered != "" {
+		req.Header.Set("X-NFM-Node-ID", c.registered)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -196,11 +203,19 @@ func serverFault(r *http.Response) error {
 	code := "server_rejected"
 	if decodeLimited(r.Body, &response) == nil {
 		switch response.Error.Code {
-		case "unauthorized", "permission_denied", "media_check_lease_lost", "media_check_owner_unavailable",
+		case "unauthorized", "permission_denied", "node_disabled", "media_check_lease_lost", "media_check_owner_unavailable",
 			"source_changed", "precondition_failed", "media_check_invalid_range", "queue_full", "timeout",
 			"capability_unavailable", "not_found", "storage_failure", "media_report_invalid", "media_report_conflict",
 			"media_output_changed", "media_output_not_ready", "offset_mismatch", "request_interrupted", "insufficient_space":
 			code = response.Error.Code
+		}
+	}
+	if code == "server_rejected" {
+		switch r.StatusCode {
+		case http.StatusForbidden:
+			code = "permission_denied"
+		case http.StatusUnauthorized:
+			code = "unauthorized"
 		}
 	}
 	return &apiFault{r.StatusCode, code, retryDelay(r.Header.Get("Retry-After"), time.Second)}
@@ -226,6 +241,7 @@ func (c *apiClient) instance(ctx context.Context) (string, error) {
 	if info.API != 1 || !hexToken(info.ID, 32) || !slices.Contains(info.Capabilities, "media.verification.worker") {
 		return "", fault("worker_capability_missing")
 	}
+	c.nodes = slices.Contains(info.Capabilities, nodeCapability)
 	c.reports = slices.Contains(info.Capabilities, "media.verification.report")
 	c.outputs = c.reports && slices.Contains(info.Capabilities, "media.verification.output")
 	c.assessments = c.reports && slices.Contains(info.Capabilities, "media.assessment.worker")
@@ -281,6 +297,9 @@ func (c *apiClient) claim(ctx context.Context, budget int64, profiles ...profile
 }
 
 func (c *apiClient) renew(ctx context.Context, task lease) (time.Time, error) {
+	if c.renewals != nil {
+		c = c.renewals
+	}
 	start := time.Now()
 	body, _ := json.Marshal(map[string]string{"attempt_id": task.AttemptID})
 	resp, err := c.request(ctx, http.MethodPost, checksPath+"/"+task.Check.ID+"/renew", body)

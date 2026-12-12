@@ -112,8 +112,7 @@ func (w *workArea) serveConsole(ctx context.Context, api *apiClient, assets fs.F
 		fmt.Fprintln(os.Stderr, "media_console_disabled", safeReason(err))
 		return func() {}
 	}
-	c.encoders = w.c.availableEncoders(ctx)
-	stopRecorder := w.startRecorder()
+	c.encoders = w.node.tools
 	server := &http.Server{Handler: c, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 12 << 10}
 	finished := make(chan struct{})
 	go func() {
@@ -129,6 +128,5 @@ func (w *workArea) serveConsole(ctx context.Context, api *apiClient, assets fs.F
 			_ = server.Close()
 		}
 		<-finished
-		stopRecorder()
 	}
 }

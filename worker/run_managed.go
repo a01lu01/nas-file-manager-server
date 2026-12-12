@@ -12,8 +12,15 @@ import (
 
 func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, error) {
 	checkpoints := []string{"active.json"}
-	if w.shared != nil {
+	if w.capacity() == 2 {
 		checkpoints = append(checkpoints, "active-2.json")
+	}
+	if w.capacity() == 1 {
+		if _, err := w.root.Lstat("active-2.json"); err == nil {
+			return runResult{}, fault("slot_recovery_required")
+		} else if !os.IsNotExist(err) {
+			return runResult{}, err
+		}
 	}
 	var workers sync.WaitGroup
 	var reports sync.Mutex
@@ -35,8 +42,17 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 				if result.Status == "local_report_saved" {
 					delay = max(delay, 30*time.Second)
 				}
-				if delay > 0 && pause(ctx, delay) != nil {
-					return
+				if delay > 0 {
+					var wake <-chan struct{}
+					if w.node != nil {
+						wake = w.node.wake
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(delay):
+					case <-wake:
+					}
 				}
 			}
 		})
@@ -82,14 +98,14 @@ func (w *workArea) workBudget(used int64) (int64, error) {
 
 func (w *workArea) claim(ctx context.Context, api *apiClient, budget int64) (lease, time.Time, time.Duration, error) {
 	if w.shared == nil {
-		return api.claim(ctx, budget, w.profileRefs()...)
+		return w.requestLease(ctx, api, budget)
 	}
 	w.shared.claimMu.Lock()
 	defer w.shared.claimMu.Unlock()
 	if wait := time.Until(w.shared.nextClaim); wait > 0 {
 		return lease{}, time.Time{}, max(wait, time.Second), nil
 	}
-	task, deadline, wait, err := api.claim(ctx, budget, w.profileRefs()...)
+	task, deadline, wait, err := w.requestLease(ctx, api, budget)
 	if err == nil && task.Check.ID == "" {
 		wait = max(wait, time.Second)
 		w.shared.nextClaim = time.Now().Add(wait)

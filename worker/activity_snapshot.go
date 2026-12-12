@@ -56,7 +56,7 @@ func (s *sampler) cpuDelta(total, idle uint64) *float64 {
 	return &used
 }
 
-// Only the authenticated node page samples the host. Share one bounded
+// The authenticated node page and opted-in heartbeat share one bounded
 // driver query across tabs, outside the activity, job and session locks.
 func (s *sampler) sample(ctx context.Context) hostSample {
 	s.mu.Lock()

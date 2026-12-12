@@ -72,7 +72,7 @@ func nvencArgs(path string, source inspection, picture picturePlan, profile enco
 
 func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source inspection, picture picturePlan, profile encodingProfile, maxBytes int64) (bool, string) {
 	s, r := w.shared, w.c.Shared
-	if s == nil || r.GPUFFmpeg == "" {
+	if ctx.Value(cpuOnlyKey{}) == true || s == nil || r.GPUFFmpeg == "" {
 		return false, ""
 	}
 	if !nvencCompatible(source, picture, profile) {

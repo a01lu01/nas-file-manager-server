@@ -125,11 +125,24 @@ func command(ctx context.Context, args []string) (any, error) {
 			}
 			defer work.shared.close()
 		}
+	}
+	if err := work.attachControl(ctx); err != nil {
+		return nil, err
+	}
+	api.renewals = api.separate()
+	defer api.renewals.http.CloseIdleConnections()
+	if args[0] == "run" || work.node.protocol != "legacy" {
+		stopRecorder := work.startRecorder()
+		defer stopRecorder()
+	}
+	stopReporting := work.startReporting(ctx, api)
+	defer stopReporting()
+	if args[0] == "run" {
 		stopConsole := work.serveConsole(ctx, api, consoleAssets())
 		defer stopConsole()
 		return work.runManaged(ctx, api)
 	}
-	return work.runOnce(ctx, api)
+	return work.observedSlot(ctx, api, "active.json")
 }
 
 func main() {

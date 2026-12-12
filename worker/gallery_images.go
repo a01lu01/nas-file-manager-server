@@ -27,8 +27,16 @@ type galleryImageTask struct {
 
 const imageOutputReserve = 16 << 20
 
+func (w *workArea) heifEnabled() bool {
+	// Existing native installations may use a primary FFmpeg with HEIF support.
+	return w.c.HEIFFmpeg != "" || !w.c.Container && (w.node == nil || w.node.protocol == "legacy")
+}
 func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, maxInput int64) (bool, error) {
-	endpointClaim := galleryImagesAPI + "claim?heif=1"
+	start := time.Now()
+	endpointClaim := galleryImagesAPI + "claim?heif=0"
+	if w.node.canStart("heif") && w.heifEnabled() {
+		endpointClaim = galleryImagesAPI + "claim?heif=1"
+	}
 	if w.c.GalleryWaitSeconds > 0 {
 		endpointClaim += "&wait=" + strconv.Itoa(w.c.GalleryWaitSeconds)
 	}
@@ -54,7 +62,7 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 		!slices.Contains([]string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".heic", ".heif", ".bmp", ".tif", ".tiff"}, task.Extension) {
 		return false, fault("gallery_image_task_invalid")
 	}
-	deadline, err := leaseDeadline(time.Now(), reply.Header, task.ExpiresMS, 2*time.Minute, 5*time.Second)
+	deadline, err := leaseDeadline(start, reply.Header, task.ExpiresMS, 2*time.Minute, 5*time.Second)
 	if err != nil {
 		return false, err
 	}
@@ -63,6 +71,12 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	kind := "preview"
 	if task.Variant == "heif_export" {
 		kind = "heif"
+	}
+	if !w.node.canStart(kind) || task.Variant == "heif_export" && !w.heifEnabled() {
+		return false, fault("task_not_allowed")
+	}
+	if err := w.checkLocalBudget(); err != nil {
+		return false, err
 	}
 	traceFrom(ctx).start(task.ID, task.Attempt, kind, task.Bytes, profileReference{})
 	directory, err := os.MkdirTemp(w.c.Directory, "gallery-image-")

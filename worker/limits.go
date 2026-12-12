@@ -85,6 +85,19 @@ func readLimits(proc, root string) processLimits {
 	return limits
 }
 
+func availableRAM() int64 {
+	for line := range strings.SplitSeq(kernelText("/proc/meminfo"), "\n") {
+		if v, ok := strings.CutPrefix(line, "MemAvailable:"); ok {
+			f := strings.Fields(v)
+			if len(f) == 2 && f[1] == "kB" {
+				if kb, e := strconv.ParseUint(f[0], 10, 52); e == nil {
+					return int64(kb) << 10
+				}
+			}
+		}
+	}
+	return -1
+}
 func localLimits() processLimits { return readLimits("/proc/self", "/sys/fs/cgroup") }
 
 func (l processLimits) fits(list string) bool {

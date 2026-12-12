@@ -274,6 +274,30 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		return runResult{}, err
 	}
 	w.board.observedNAS()
+	if w.node.managed() {
+		copy := *api
+		copy.registered = w.node.nodeID()
+		if api.renewals != nil {
+			renewals := *api.renewals
+			renewals.registered = copy.registered
+			copy.renewals = &renewals
+		}
+		api = &copy
+	}
+	if w.node != nil && w.node.protocol != "legacy" {
+		s := w.node.state(time.Now())
+		if !api.nodes && s.State != "legacy" {
+			return runResult{}, fault("node_protocol_required")
+		}
+		if api.nodes && s.State == "legacy" {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
+		}
+	}
+	ctx, detach, err := w.node.attach(ctx, instance)
+	if err != nil {
+		return runResult{}, err
+	}
+	defer detach()
 	var active activeCheck
 	found, err := readState(w.root, checkpoint, &active)
 	if err != nil {
@@ -284,6 +308,11 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if !active.Task.valid() || active.Instance != instance {
 			return runResult{}, fault("workspace_instance_mismatch")
 		}
+		if a := active.Task.Dispatch; a != nil {
+			if !w.node.managed() || !w.node.owns(a.NodeID) {
+				return runResult{}, fault("node_identity_mismatch")
+			}
+		}
 		traceFrom(ctx).startLease(active.Task)
 		reportPath := filepath.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
 		var report checkReport
@@ -293,6 +322,15 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		}
 		if saved {
 			return w.finish(ctx, api, active, report, checkpoint)
+		}
+	}
+	if !found && w.node != nil {
+		s := w.node.state(time.Now())
+		if s.Mode == "paused" || s.State != "ready" && s.State != "legacy" {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
+		}
+		if err := w.checkLocalBudget(); err != nil {
+			return runResult{}, err
 		}
 	}
 	if err := w.sweepCache(ctx, instance, time.Now()); err != nil {
@@ -325,7 +363,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if task.Check.ID == "" {
 			// Either slot may use an idle interval, but allow a single image
 			// consumer (including long-poll) per worker.
-			if budget > imageOutputReserve && w.imageMu.TryLock() {
+			if budget > imageOutputReserve && (w.node.canStart("preview") || w.node.canStart("heif")) && w.imageMu.TryLock() {
 				completed, err := w.runGalleryImage(ctx, api, used, budget-imageOutputReserve)
 				w.imageMu.Unlock()
 				if err != nil {
@@ -341,6 +379,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{Status: "no_task", RetryAfter: int(retry.Seconds())}, nil
 		}
 		traceFrom(ctx).startLease(task)
+		if err := w.admit(task, true); err != nil {
+			return runResult{}, w.decline(ctx, api, task, err)
+		}
 		var old checkReport
 		previous, err := readState(w.root, filepath.Join(task.Check.ID, "latest-report.json"), &old)
 		if err != nil {
@@ -380,7 +421,10 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, err
 		}
 	}
-	report, err := w.inspectCheck(ctx, api, active, dir, expires)
+	if err := w.admit(active.Task, false); err != nil {
+		return runResult{}, err
+	}
+	report, err := w.inspectCheck(assignBackend(ctx, active.Task), api, active, dir, expires)
 	if err != nil {
 		return w.onAdmissionError(checkpoint, err)
 	}

@@ -10,6 +10,9 @@ import (
 const gibibyte = 1 << 30
 
 type settings struct {
+	NodeProtocol       string                     `json:"node_protocol,omitempty"`
+	Slots              int                        `json:"max_slots,omitempty"`
+	MemoryReserve      int64                      `json:"memory_reserve_bytes,omitempty"`
 	Container          bool                       `json:"container,omitempty"`
 	CacheHours         int                        `json:"completed_cache_hours"`
 	GalleryWaitSeconds int                        `json:"gallery_wait_seconds,omitempty"`
@@ -44,6 +47,9 @@ func readSettings(path string) (settings, error) {
 	}
 	defer f.Close()
 	if err := decodeLimited(f, &c); err != nil {
+		return c, fault("config_invalid")
+	}
+	if c.NodeProtocol != "" && c.NodeProtocol != "legacy" && c.NodeProtocol != "observe" && c.NodeProtocol != "managed" || c.Slots < 0 || c.Slots > 2 || c.Slots == 2 && c.Shared == nil || c.MemoryReserve < 0 || c.MemoryReserve > 1024*gibibyte {
 		return c, fault("config_invalid")
 	}
 	if c.Shared != nil {

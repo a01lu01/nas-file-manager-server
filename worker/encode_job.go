@@ -13,7 +13,7 @@ func (w *workArea) inspectEncoding(ctx context.Context, api *apiClient, dir *os.
 	if !api.outputs {
 		return checkReport{}, fault("worker_capability_missing")
 	}
-	profile, err := w.boundProfile(task.Check.Profile)
+	profile, err := w.assignedProfile(task)
 	if err != nil || profile.profileReference != task.Check.Profile {
 		return checkReport{}, fault("encoding_profile_changed")
 	}

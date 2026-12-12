@@ -2,7 +2,7 @@
 
 计划日期为 2026-11-13。本路线负责 NAS 新视频的本地压缩、检查、回传及可选图库图片派生，需求依据为[局域网媒体处理设计](lan-media-worker.md)与[图库设计](gallery-library-plan.md)。已完成项目与实测见[媒体机交接记录](media-worker-handoff.md)。
 
-**2026-12-12 下一轮已确认**。NFM Server 统一调度，专用媒体机和办公室 Worker 平级接单。详见[媒体机下一轮实施与联调](media-worker-next-round.md)。一体机双服务作为部署建议单列。
+**2026-12-12 下一轮已确认**。NFM Server 统一调度，专用媒体机和办公室 Worker 平级接单。详见[媒体机下一轮实施与联调](media-worker-next-round.md)。一体机将用一份 Compose 管理独立的 Server 和可选的 Worker。
 
 NAS 端负责准入、持久任务、授权、资产发布和 NAS 文件清理，节点负责在本地工作盘处理和检查文件，采用**HDD 默认、SSD 按实测需要启用**。两者通过受管 HTTP 及独立长期 API Key 通信，服务侧依赖见[Docker 实施计划](server-implementation-plan.md)。
 

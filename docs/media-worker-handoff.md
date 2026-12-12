@@ -4,7 +4,7 @@
 
 ## 下一轮交接
 
-2026-12-12，已确定由 NFM Server 统一调度。专用媒体机与办公室 Worker 各自直连 Server。下一轮从[两侧对接清单](media-worker-next-round.md#2-给-server-agent-的对接清单)开始，先确认样例、身份、任务尝试、预设修订及兼容规则。媒体机侧与 Server 侧分别开发和提交。现有构建 5 保持运行，一体机双服务为[部署建议](media-worker-next-round.md#4-一体机部署建议)。
+2026-12-12，已确定由 NFM Server 统一调度。专用媒体机与办公室 Worker 各自直连 Server。下一轮从[两侧对接清单](media-worker-next-round.md#2-给-server-agent-的对接清单)开始，先确认样例、身份、任务尝试、预设修订及兼容规则。媒体机侧与 Server 侧分别开发和提交。现有构建 5 保持运行，一体机双容器已纳入[下一轮部署计划](media-worker-next-round.md#4-一体机部署计划)。
 
 ## 1. 已确认方向
 

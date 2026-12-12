@@ -20,10 +20,26 @@ NFM Server 部署在自己的 NAS 或文件宿主上，负责文件操作、分�
 
 Web 后台由管理员统一管理入口、目录和授权。需要对外分享时，由管理员确认完整 HTTPS 地址。普通账号在 App 使用 NAS 服务增强，内部系统通过独立 API Key 访问已授权的范围。
 
+## 媒体处理与部署
+
+**只使用文件管理、分享和 API 时，部署 NFM Server 即可。** 视频压缩、HEIC／HEIF 转 JPEG 和图库预览图生成由可选的 NFM Media Worker 执行。Worker 将成品交回 Server 并回读校验。Server 管理成品发布、分享链接和原片保留策略。
+
+| 使用场景 | 部署方式 | 当前进度 |
+| --- | --- | --- |
+| 轻量 NAS | NAS 运行 Server，局域网内的独立媒体机直接领取任务 | 已在群晖 DS920+ 与 Linux 媒体机上联调 |
+| 高性能一体机 NAS（All-in-One） | 一份 Docker Compose 管理两个容器，默认只启动 Server，按需启用同机 Worker | 已纳入下一轮，双容器配置尚未发布 |
+| 多台电脑协作 | 专用媒体机、同机 Worker 和办公室电脑分别连接 Server，共用任务队列 | 统一调度和桌面端接入待实现 |
+
+**一体机部署计划**采用独立工作目录，允许管理员单独限制 Worker 的 CPU、内存、磁盘并发和 GPU 使用，也可以暂停本机接单，优先保障文件传输和在线播放。
+
+下一轮将由 **Server 统一调度**。管理员可在媒体中心查看各节点的负载和任务，管理压缩预设与自动派发规则。每台 Worker 都直接向 Server 领取任务、回报结果。即使专用媒体机关机，其他符合条件的节点仍可接单。
+
+当前可按[独立媒体机部署说明](worker/README.md)接入 Linux Worker，在[媒体机控制台](docs/media-console.md)查看本机任务、处理记录、CPU、内存、GPU 和显存占用。
+
 ## 后续计划
 
 - App 联调文件分享、服务端文件作业、上传收尾和可选图库。[对接说明](docs/app-next-server-handoff.md)
-- 媒体机管理页面、办公室 Worker 调度及核查通知。
+- 先验证多节点直连、掉线重派和一体机资源限制，再接入办公室 Mac 与 Windows 电脑。[媒体机实施计划](docs/media-worker-next-round.md)
 - 在实际环境配置并验收 OA 委托、DSM 账号与 ACL、欢迎邮件，以及 Slack／Teams 专属分享卡片。开发部署和验收进度见[实施记录](docs/implementation-record.md)。
 
 ## 设计文档

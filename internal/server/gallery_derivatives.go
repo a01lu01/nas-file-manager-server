@@ -117,7 +117,7 @@ func (s *Server) galleryDerivedImage(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "source_changed")
 		return
 	}
-	if d.State == "failed" {
+	if d.State == "failed" || d.State == "attempts_exhausted" {
 		fail(w, r, "unsupported_file_type")
 		return
 	}
@@ -131,7 +131,12 @@ func (s *Server) claimGalleryImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	d, err := s.claimImageTask(r, auth, worker, now)
+	maxInput, valid := workerBudget(r)
+	if !valid {
+		fail(w, r, "invalid_request")
+		return
+	}
+	d, err := s.claimImageTask(r, auth, worker, now, maxInput)
 	if errors.Is(err, os.ErrPermission) {
 		fail(w, r, "permission_denied")
 		return

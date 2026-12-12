@@ -165,12 +165,16 @@ func (n *imageTaskNotice) waitSlot(worker string) (func(), bool) {
 	}, true
 }
 
-func (s *Server) claimImageTask(r *http.Request, auth requestAuth, worker config.MediaVerificationWorker, now time.Time) (store.GalleryDerivative, error) {
+func (s *Server) claimImageTask(r *http.Request, auth requestAuth, worker config.MediaVerificationWorker, now time.Time, maxInput int64) (store.GalleryDerivative, error) {
 	claim := func(at time.Time) (store.GalleryDerivative, error) {
 		if _, ok := s.mediaWorker(auth); !ok {
 			return store.GalleryDerivative{}, os.ErrPermission
 		}
-		return s.store.ClaimImageTask(r.Context(), worker.PrincipalID, worker.RootIDs, at.UnixMilli(), at.Add(2*time.Minute).UnixMilli(), r.URL.Query().Get("heif") == "1")
+		var owners []string
+		if s.nas != nil {
+			owners = s.nas.Owners()
+		}
+		return s.store.ClaimImageTaskWithin(r.Context(), worker.PrincipalID, worker.RootIDs, at.UnixMilli(), at.Add(2*time.Minute).UnixMilli(), r.URL.Query().Get("heif") == "1", maxInput, owners)
 	}
 	wait, err := time.ParseDuration(r.URL.Query().Get("wait") + "s")
 	if err != nil || wait <= 0 {

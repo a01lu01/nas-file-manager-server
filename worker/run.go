@@ -317,8 +317,11 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, err
 		}
 		if task.Check.ID == "" {
-			if checkpoint == "active.json" {
-				completed, err := w.runGalleryImage(ctx, api, used)
+			// Either slot may use an idle interval, but allow a single image
+			// consumer (including long-poll) per worker.
+			if budget > imageOutputReserve && w.imageMu.TryLock() {
+				completed, err := w.runGalleryImage(ctx, api, used, budget-imageOutputReserve)
+				w.imageMu.Unlock()
 				if err != nil {
 					return runResult{}, err
 				}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 type GalleryDerivative struct {
@@ -41,31 +42,43 @@ func scanGalleryDerivative(row scanner) (GalleryDerivative, error) {
 	return d, err
 }
 
+func settleImageLeases(ctx context.Context, tx *sql.Tx, now int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE gallery_derivatives SET state='attempts_exhausted',
+		worker='',attempt='',expires_ms=0,updated_ms=?
+		WHERE state='leased' AND attempts>=3 AND expires_ms<=?`, now, now)
+	return err
+}
+
 func (s *Store) QueueGalleryDerivative(ctx context.Context, d GalleryDerivative, now int64) (GalleryDerivative, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return d, err
 	}
 	defer tx.Rollback()
+	if err := settleImageLeases(ctx, tx, now); err != nil {
+		return d, err
+	}
+	// A manual export is persistent work. Only disposable previews can
+	// expire or transparently restart under the same key.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM gallery_derivatives
-		WHERE id=? AND (state='failed' OR state='leased' AND attempts>=3 AND expires_ms<=?) AND updated_ms<?`,
-		d.ID, now, now-600000); err != nil {
+		WHERE id=? AND variant<>'heif_export' AND state IN ('failed','attempts_exhausted') AND updated_ms<?`,
+		d.ID, now-600000); err != nil {
 		return d, err
 	}
 	current, err := scanGalleryDerivative(tx.QueryRowContext(ctx, "SELECT "+derivativeColumns+" FROM gallery_derivatives WHERE id=?", d.ID))
 	if err == nil {
-		return current, nil
+		return current, tx.Commit()
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return d, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM gallery_derivatives
-		WHERE (state='queued' OR state='failed' OR state='leased' AND expires_ms<=?) AND updated_ms<?`, now, now-3600000); err != nil {
+		WHERE variant<>'heif_export' AND (state IN ('queued','failed','attempts_exhausted') OR state='leased' AND expires_ms<=?) AND updated_ms<?`, now, now-3600000); err != nil {
 		return d, err
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO gallery_derivatives(id,owner,root_id,path,read_revision,identity,version,variant,size,updated_ms)
-		SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM gallery_derivatives WHERE state<>'ready')<64`,
-		d.ID, d.Owner, d.RootID, d.Path, d.ReadRevision, d.Identity, d.Version, d.Variant, d.Size, now)
+		SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM gallery_derivatives WHERE state IN ('queued','leased') AND (variant='heif_export')=?)<64`,
+		d.ID, d.Owner, d.RootID, d.Path, d.ReadRevision, d.Identity, d.Version, d.Variant, d.Size, now, d.Variant == HEIFExport)
 	if err != nil {
 		return d, err
 	}
@@ -81,24 +94,43 @@ func (s *Store) ClaimGalleryDerivative(ctx context.Context, worker string, roots
 }
 
 func (s *Store) ClaimImageTask(ctx context.Context, worker string, roots []string, now, expires int64, heif bool) (GalleryDerivative, error) {
+	return s.ClaimImageTaskWithin(ctx, worker, roots, now, expires, heif, -1, nil)
+}
+
+// A missing NAS session or a full disk must not consume a conversion attempt.
+func (s *Store) ClaimImageTaskWithin(ctx context.Context, worker string, roots []string, now, expires int64, heif bool, maxInput int64, nasOwners []string) (GalleryDerivative, error) {
 	allowed, _ := json.Marshal(roots)
+	owners, _ := json.Marshal(nasOwners)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return GalleryDerivative{}, err
 	}
 	defer tx.Rollback()
+	if err := settleImageLeases(ctx, tx, now); err != nil {
+		return GalleryDerivative{}, err
+	}
+	noMatch := func() (GalleryDerivative, error) {
+		if err := tx.Commit(); err != nil {
+			return GalleryDerivative{}, err
+		}
+		return GalleryDerivative{}, ErrNotFound
+	}
 	var active int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM gallery_derivatives WHERE worker=? AND state='leased' AND expires_ms>?`,
 		worker, now).Scan(&active); err != nil {
 		return GalleryDerivative{}, err
 	}
 	if active > 0 {
-		return GalleryDerivative{}, ErrNotFound
+		return noMatch()
 	}
 	d, err := scanGalleryDerivative(tx.QueryRowContext(ctx, "SELECT "+derivativeColumns+` FROM gallery_derivatives
 		WHERE root_id IN (SELECT value FROM json_each(?)) AND attempts<3
 		AND (state='queued' OR state='leased' AND expires_ms<=?) AND (? OR variant<>'heif_export')
-		ORDER BY updated_ms,id LIMIT 1`, string(allowed), now, heif))
+		AND (?<0 OR size<=?) AND (owner NOT LIKE 'nas-%' OR owner IN (SELECT value FROM json_each(?)))
+		ORDER BY variant='heif_export' DESC,updated_ms,id LIMIT 1`, string(allowed), now, heif, maxInput, maxInput, string(owners)))
+	if errors.Is(err, ErrNotFound) {
+		return noMatch()
+	}
 	if err != nil {
 		return d, err
 	}
@@ -152,8 +184,10 @@ type GalleryDerivativeActivity struct {
 }
 
 func (s *Store) ListGalleryDerivatives(ctx context.Context, owner string) ([]GalleryDerivativeActivity, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,root_id,path,state,variant,updated_ms FROM gallery_derivatives WHERE owner=? AND (variant<>'heif_export' OR state<>'ready')
-		ORDER BY updated_ms DESC,id DESC LIMIT 32`, owner)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,root_id,path,
+	    CASE WHEN state='leased' AND attempts>=3 AND expires_ms<=? THEN 'attempts_exhausted' ELSE state END,
+	    variant,updated_ms FROM gallery_derivatives WHERE owner=? AND (variant<>'heif_export' OR state<>'ready')
+		ORDER BY (variant='heif_export' AND state IN ('queued','leased')) DESC,updated_ms DESC,id DESC LIMIT 96`, time.Now().UnixMilli(), owner)
 	if err != nil {
 		return nil, err
 	}

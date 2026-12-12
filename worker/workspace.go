@@ -14,6 +14,7 @@ import (
 )
 
 type workArea struct {
+	imageMu   sync.Mutex
 	sweepMu   sync.Mutex
 	nextSweep time.Time
 	root      *os.Root
@@ -94,6 +95,10 @@ func (w *workArea) free() (int64, error) {
 func (w *workArea) used() (int64, error) {
 	var size int64
 	err := fs.WalkDir(w.root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		// A concurrent slot may finish and retire its temporary image directory.
+		if os.IsNotExist(err) && w.shared != nil && path != "." {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

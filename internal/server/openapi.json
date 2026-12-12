@@ -6501,6 +6501,14 @@
     "/api/v1/media-worker/gallery-images/claim": {
       "post": {
         "summary": "Claim one bounded gallery image task",
+        "parameters": [
+          {
+            "name": "X-NFM-Work-Bytes",
+            "in": "header",
+            "description": "Maximum image input size after reserving JPEG output space.",
+            "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Lease summary",

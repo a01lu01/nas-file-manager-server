@@ -107,7 +107,10 @@ func (w *workArea) reserveTask(task lease, used int64) (func(), error) {
 		return nil, fault("workspace_quota")
 	}
 	name := filepath.Join(task.Check.ID, task.AttemptID)
-	ceiling := task.Source.Bytes + output + overhead
+	return w.reserveSpace(name, task.Source.Bytes+output+overhead, used)
+}
+
+func (w *workArea) reserveSpace(name string, ceiling, used int64) (func(), error) {
 	s := w.shared
 	if s == nil {
 		actual, err := w.taskBytes(name)

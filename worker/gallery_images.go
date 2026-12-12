@@ -25,12 +25,14 @@ type galleryImageTask struct {
 	Variant   string `json:"variant,omitempty"`
 }
 
-func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used int64) (bool, error) {
+const imageOutputReserve = 16 << 20
+
+func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, maxInput int64) (bool, error) {
 	endpointClaim := galleryImagesAPI + "claim?heif=1"
 	if w.c.GalleryWaitSeconds > 0 {
 		endpointClaim += "&wait=" + strconv.Itoa(w.c.GalleryWaitSeconds)
 	}
-	reply, err := api.request(ctx, http.MethodPost, endpointClaim, nil)
+	reply, err := api.request(ctx, http.MethodPost, endpointClaim, nil, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(maxInput, 10)})
 	if err != nil {
 		return false, err
 	}
@@ -58,14 +60,16 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used int
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	if err := w.reserve(task.Bytes+(16<<20), used); err != nil {
-		return false, err
-	}
 	directory, err := os.MkdirTemp(w.c.Directory, "gallery-image-")
 	if err != nil {
 		return false, err
 	}
 	defer os.RemoveAll(directory)
+	release, err := w.reserveSpace(filepath.Base(directory), task.Bytes+imageOutputReserve+taskOverhead, used)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	source := filepath.Join(directory, "source"+task.Extension)
 	endpoint := galleryImagesAPI + task.ID
 	attempt := [2]string{"X-NFM-Media-Attempt", task.Attempt}

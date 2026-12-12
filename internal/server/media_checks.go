@@ -286,6 +286,15 @@ func limitMediaScopes(scopes []store.MediaAssessmentScope, budget int64) []store
 	return eligible
 }
 
+func workerBudget(r *http.Request) (int64, bool) {
+	value := r.Header.Get("X-NFM-Work-Bytes")
+	if value == "" {
+		return -1, true
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	return n, err == nil && n >= 0
+}
+
 func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 	auth, worker, ok := s.mediaWorkerAccess(w, r)
 	var input struct {
@@ -300,14 +309,10 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	budget := int64(-1)
-	if value := r.Header.Get("X-NFM-Work-Bytes"); value != "" {
-		n, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || n < 0 {
-			fail(w, r, "invalid_request")
-			return
-		}
-		budget = n
+	budget, valid := workerBudget(r)
+	if !valid {
+		fail(w, r, "invalid_request")
+		return
 	}
 	var scopes []store.MediaAssessmentScope
 	if input.Assessments {

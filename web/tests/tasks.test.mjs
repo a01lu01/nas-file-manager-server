@@ -255,3 +255,21 @@ test('Tasks and MediaTasks render localized markup in all three languages', () =
     );
   }
 });
+
+test('only retry uncommitted output placements', () => {
+  const { placementAction } = loaded;
+  assert.equal(placementAction(), 'save');
+  for (const state of ['stopped', 'failed']) {
+    assert.equal(placementAction({ state, result: { phase: 'copying' } }), 'retry');
+    assert.equal(placementAction({ state, confirmed_bytes: 1 }), 'verify');
+    assert.equal(placementAction({ state, result: { target_path: 'output.mp4' } }), 'verify');
+    assert.equal(placementAction({ state, result: { phase: 'publish_pending' } }), 'verify');
+  }
+  for (const state of ['needs_verification', 'partial']) assert.equal(placementAction({ state }), 'verify');
+  for (const state of ['queued', 'running', 'stopping', 'succeeded']) assert.equal(placementAction({ state }), 'none');
+  for (const language of ['en', 'zh-CN', 'zh-HK']) {
+    for (const key of ['mediaPlaceRetry', 'mediaPlaceVerify', 'heifRecorded', 'heifFailed']) {
+      assert.notEqual(loaded.translator(language)(key), key);
+    }
+  }
+});

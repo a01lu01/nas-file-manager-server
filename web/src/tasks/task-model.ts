@@ -6,6 +6,18 @@ export type TaskStatusGroup = 'active' | 'attention' | 'completed' | 'cancelled'
 export type TaskSortField = 'updated' | 'kind' | 'state' | 'size';
 export type TaskSortDir = 'asc' | 'desc';
 
+export function placementAction(job?: Job): 'save' | 'retry' | 'verify' | 'none' {
+  if (!job) return 'save';
+  if (job.state === 'partial' || job.state === 'needs_verification') return 'verify';
+  if (job.state !== 'failed' && job.state !== 'stopped') return 'none';
+  const result = job.result;
+  if (job.confirmed_bytes || job.confirmed_items || result?.target_path ||
+      result?.target_identity || result?.target_version || (result?.phase && result.phase !== 'copying')) {
+    return 'verify';
+  }
+  return 'retry';
+}
+
 export interface TaskRow extends TaskActivity {
   cancel?: string;
   finish?: string;

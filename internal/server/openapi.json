@@ -226,6 +226,11 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 8760
+                  },
+                  "retry_of": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "To retry a failed or stopped placement before publication, pass its latest job ID. Replaying the same retry returns that attempt. Partial or uncertain results require verification."
                   }
                 }
               }

@@ -59,7 +59,7 @@ export interface Job {
   id: string; kind: 'copy' | 'move' | 'delete' | 'acl' | 'heif_export' | 'media_place' | 'media_cleanup'; state: string; error_code?: string; updated_ms: number;
   confirmed_items: number; confirmed_bytes: number;
   request: { root_id: string; source_path: string; target_parent?: string; target_name?: string };
-  result?: { phase?: string; target_path?: string; active_bytes?: number; active_size?: number };
+  result?: { phase?: string; target_path?: string; target_identity?: string; target_version?: string; active_bytes?: number; active_size?: number };
 }
 export interface Upload {
   id: string; root_id: string; path: string; expected_size: number; received_bytes?: number;

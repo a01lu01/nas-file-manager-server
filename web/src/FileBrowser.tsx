@@ -287,9 +287,14 @@ export function FileBrowser({
     setBusy(true);
     setError('');
     try {
-      await post('files/heif-export', { root_id: conversion.root, path: conversion.path, version: conversion.version }, undefined, conversion.key);
+      const task = await post<{ state: string }>('files/heif-export', { root_id: conversion.root, path: conversion.path, version: conversion.version }, undefined, conversion.key);
       setConversion(undefined);
-      setNotice('heifQueued');
+      if (task.state === 'failed' || task.state === 'attempts_exhausted') {
+        setNotice('');
+        setError('heifFailed');
+      } else {
+        setNotice(task.state === 'queued' ? 'heifQueued' : 'heifRecorded');
+      }
     } catch (failure) {
       setError(reason(failure));
     } finally {

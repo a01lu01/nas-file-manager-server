@@ -65,6 +65,7 @@ func (s *Server) submitMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		Root        string `json:"root_id"`
 		Directory   string `json:"directory"`
 		RetainHours int    `json:"retain_hours,omitempty"`
+		RetryOf     string `json:"retry_of,omitempty"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -79,7 +80,7 @@ func (s *Server) submitMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "permission_denied")
 		return
 	}
-	if input.RetainHours < 0 || input.RetainHours > 8760 || input.RetainHours != 0 && !s.active(auth, input.Root, "delete") {
+	if input.RetryOf != "" && !validVideoToken(input.RetryOf, 32) || input.RetainHours < 0 || input.RetainHours > 8760 || input.RetainHours != 0 && !s.active(auth, input.Root, "delete") {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -117,19 +118,23 @@ func (s *Server) submitMediaPlacement(w http.ResponseWriter, r *http.Request) {
 	targetName := mediaJPEGOrMP4Name(source.Path, " · NFM", ".mp4")
 	args := jobRequest{RootID: input.Root, Source: source.Path, SourceVersion: info.Version,
 		TargetParent: parent, TargetName: targetName, MediaID: check.ID, MediaVersion: out.Version, RetainHours: input.RetainHours}
-	s.submitPlacementJob(w, r, auth, args, root.Revision)
+	s.submitPlacementJob(w, r, auth, args, root.Revision, input.RetryOf)
 }
 
-func (s *Server) submitPlacementJob(w http.ResponseWriter, r *http.Request, auth requestAuth, args jobRequest, revision string) {
+func (s *Server) submitPlacementJob(w http.ResponseWriter, r *http.Request, auth requestAuth, args jobRequest, revision, retryOf string) {
 	body, err := json.Marshal(args)
 	if err != nil {
 		fail(w, r, "invalid_path")
 		return
 	}
 	fingerprint := config.KeyHash(revision + string(body))
-	job, created, err := s.store.Submit(r.Context(), store.Job{Owner: auth.principal.ID, Kind: "media_place", RootRevision: revision, Request: body},
-		"media-place-"+fingerprint, fingerprint, s.config.MaxQueuedJobs)
+	job, created, err := s.store.SubmitMediaPlacement(r.Context(), store.Job{Owner: auth.principal.ID, RootRevision: revision, Request: body},
+		args.RootID, args.MediaID, retryOf, fingerprint, s.config.MaxQueuedJobs)
 	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			fail(w, r, "idempotency_conflict")
+			return
+		}
 		if errors.Is(err, store.ErrQueueFull) {
 			fail(w, r, "queue_full")
 			return

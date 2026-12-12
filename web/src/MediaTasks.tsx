@@ -3,7 +3,7 @@ import { Download, Play, RotateCw, Search, X } from 'lucide-react';
 import { bytes, parentOf, post, query, reason, request, type Job, type Root } from './api';
 import { Empty, ErrorMessage, Modal } from './components';
 import type { Language, Translate } from './i18n';
-import { buildCsv, compressionSavings, downloadCsv, paginateItems } from './tasks/task-model';
+import { buildCsv, compressionSavings, downloadCsv, paginateItems, placementAction } from './tasks/task-model';
 
 interface MediaTask {
   id: string;
@@ -118,7 +118,7 @@ export function MediaTasks({
 
   function openPreview(task: MediaTask) {
     setPreview(task.id);
-    setDirectory(parentOf(task.path));
+    setDirectory(task.placement?.request.target_parent || parentOf(task.path));
     setCleanupSource(false);
     setRetention('24');
     setPlacementMessage('');
@@ -126,15 +126,19 @@ export function MediaTasks({
   }
 
   async function placeOutput(task: MediaTask) {
-    if (saving || !directory.trim()) return;
+    const action = placementAction(task.placement);
+    if (saving || !directory.trim() || (action !== 'save' && action !== 'retry')) return;
+    setPlacementMessage('');
     setSaving(true);
     setError('');
     try {
       const placement = await post<Job>('media-tasks/' + encodeURIComponent(task.id) + '/place', {
-        root_id: root, directory: directory.trim(), retain_hours: cleanupSource ? Number(retention) : 0,
+        root_id: root, directory: directory.trim(),
+        retry_of: action === 'retry' ? task.placement?.id : undefined,
+        retain_hours: cleanupSource ? Number(retention) : 0,
       });
       setItems(current => current?.map(item => item.id === task.id ? { ...item, placement } : item));
-      setPlacementMessage('mediaPlaceQueued');
+      setPlacementMessage(placement.state === 'queued' ? 'mediaPlaceQueued' : '');
     } catch (failure) {
       setError(reason(failure));
     } finally {
@@ -176,6 +180,7 @@ export function MediaTasks({
 
   if (!root) return null;
   const reviewed = items?.find(item => item.id === preview);
+  const placement = placementAction(reviewed?.placement);
   const hasFilter = Boolean(searchText.trim() || statusFilter);
 
   function exportMediaCsv() {
@@ -449,13 +454,14 @@ export function MediaTasks({
             <ul>{reviewed.report.observations.map(value => <li key={value}>{t(value)}</li>)}</ul>
           ) : null}
           {error ? <ErrorMessage code={error} t={t} /> : null}
-          {placementMessage ? <p role="status">{t(placementMessage)}</p> : null}
+          {placementMessage && (placementMessage !== 'mediaPlaceQueued' || reviewed.placement?.state === 'queued') ? <p role="status">{t(placementMessage)}</p> : null}
           {reviewed.review_mail ? <p>{t('mediaReviewMail_' + reviewed.review_mail)}</p> : null}
           {reviewed.placement ? <>
             <p>{t('mediaPlace')} · {t(reviewed.placement.state)}</p>
             {reviewed.placement.result?.target_path ? <p className="video-path">{reviewed.placement.result.target_path}</p> : null}
           </> : null}
-          {reviewed.decision !== 'rework' && reviewed.placement?.state !== 'succeeded' ? (
+          {placement === 'verify' ? <p role="alert">{t('mediaPlaceVerify')}</p> : null}
+          {reviewed.decision !== 'rework' && (placement === 'save' || placement === 'retry') ? (
             <form onSubmit={event => { event.preventDefault(); void placeOutput(reviewed); }}>
               <label className="field">{t('mediaPlaceDir')}
                 <input value={directory} onChange={event => setDirectory(event.target.value)} required disabled={saving} />
@@ -467,7 +473,7 @@ export function MediaTasks({
                   <input type="number" min={1} max={8760} value={retention} onChange={event => setRetention(event.target.value)} required disabled={saving} />
                 </label> : null}
               </> : null}
-              <button className="button" disabled={saving || ['queued', 'running', 'stopping'].includes(reviewed.placement?.state ?? '')}>{t('mediaPlace')}</button>
+              <button className="button" disabled={saving}>{t(placement === 'retry' ? 'mediaPlaceRetry' : 'mediaPlace')}</button>
             </form>
           ) : null}
           {reviewed.placement?.state === 'succeeded' && reviewed.decision === 'approved' ? <button className="primary" type="button"

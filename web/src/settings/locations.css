@@ -127,6 +127,10 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.location-summary[aria-expanded='true'] .location-name > span:first-of-type {
+  display: block;
+  overflow: visible;
+}
 .location-name > svg,
 .batch-item button > svg:first-child {
   color: var(--brand);

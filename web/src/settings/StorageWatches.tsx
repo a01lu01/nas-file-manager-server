@@ -189,7 +189,7 @@ export function StorageWatches({
                   onChange(watches.map((other, k) => (i === k ? { ...w, ...patch } : other)));
                 }
                 const count = actual?.watch_limit
-                  ? ' · ' + actual.watch_count + '/' + actual.watch_limit
+                  ? ' · ' + (actual.watch_count ?? 0) + '/' + actual.watch_limit
                   : '';
                 const scope = [w.location_directory, w.directory].filter(Boolean).join('/');
                 const path = [label, w.directory].filter(Boolean).join('/');
@@ -216,7 +216,14 @@ export function StorageWatches({
                         return (
                           <span className="watch-cell" key={key}>
                             <span className="location-mobile-label">{t(key)}</span>
-                            {label ? <StatusBadge tone={tone}>{t(label)}</StatusBadge> : '—'}
+                            {label ? (
+                              <StatusBadge tone={tone}>
+                                {t(label)}
+                                {(label === 'watchPartial' || label === 'watchInitializing') && count}
+                              </StatusBadge>
+                            ) : (
+                              '—'
+                            )}
                           </span>
                         );
                       })}

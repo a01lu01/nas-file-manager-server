@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, Folder, Search } from 'lucide-react';
+import { ListSearch } from '../admin-ui';
+import { ChevronRight, Folder } from 'lucide-react';
 import { join, query, reason, request, type VolumeLocation } from '../api';
 import { Breadcrumb, ErrorMessage, Modal } from '../components';
 import type { Translate } from '../i18n';
@@ -53,11 +54,7 @@ export function FolderPicker({ volume, choice, initial, sourceBase, onSelect, on
   const selected = chooseLocation(choice, path === '.' ? '' : path);
   return createPortal(<Modal t={t} title={t('settingsBrowseFolders')} onClose={onClose}>
     <Breadcrumb root={choice.label} path={path} navigate={navigate} t={t} />
-    <label className="settings-field settings-folder-filter">
-      <Search size={16} aria-hidden="true" />
-      <input type="search" value={filter} placeholder={t('search')} aria-label={t('search')}
-        onChange={event => setFilter(event.target.value)} />
-    </label>
+    <ListSearch label={t('search')} value={filter} change={setFilter} />
     <div key={path} className="settings-folder-items" aria-busy={loading}>
       {visible.map(name => <button key={name} type="button" title={name} onClick={() => navigate(join(path, name))}>
         <Folder size={17} aria-hidden="true" /><span>{name}</span><ChevronRight size={15} aria-hidden="true" />

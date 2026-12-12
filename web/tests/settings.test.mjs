@@ -14,7 +14,8 @@ const entry = [
   "import { MediaSection } from './src/settings/MediaSection';",
   "export * from './src/settings/settings-model';",
   "export * from './src/media-center-model';",
-  "import {NodePanel} from './src/MediaCenter';",
+  "import {NodePanel,NodeList,TaskList,MediaOverview} from './src/MediaCenter';",
+  "export function renderDashboard(view,language,props){return renderToStaticMarkup(React.createElement({NodeList,TaskList,MediaOverview}[view],{...props,t:translator(language)}))}",
   "export function renderNode(language,n){return renderToStaticMarkup(React.createElement(NodePanel,{n,t:translator(language)}))}",
   "export { translator };",
   "export function renderShareHero(language, props) {",
@@ -570,9 +571,61 @@ test('mapped locations and watches share a searchable, expandable layout with pe
     }
     assert.ok(loc.includes(t('locFind')) && loc.includes('Courses') && loc.includes('Campus'));
     assert.ok(mon.includes(t('locFindWatch')) && mon.includes(t('locUnavailable')) && mon.includes(t('watchPartial')));
+    assert.ok(mon.includes('12/12') && !mon.includes('undefined/'));
     assert.equal((mon.match(/class="location-head watch-summary"/g)??[]).length, 1);
     assert.equal((mon.match(/class="watch-cell"/g)??[]).length, 6);
     assert.ok(mon.includes('monitor-badge is-danger') && mon.includes('monitor-badge is-warn'));
     assert.ok(mon.lastIndexOf(t('settingsAddWatch')) > mon.lastIndexOf('storage-watch-1'));
+  }
+});
+
+test('overview and node cards use the shared theme and distinguish offline readings', () => {
+  const report = { name: 'worker-a', system: { sampledAt: 20, cpu: 0, available: 80, ram: 100,
+    adapters: [{ index: 0, name: 'Device <1>', load: 10, used: 7, total: 10 }] },
+    intake: 'auto', slots: 1, free_slots: 1, profiles: [], running: [] };
+  const online = { principal: 'id-a', policy: {mode:'managed',state:'ready'}, online:true, available:true,
+    snapshot: {received_ms:30, report} };
+  const legacy = { principal:'old', policy:{mode:'legacy'}, online:false, available:false };
+  const d = { nodes:[legacy,online], tasks:[{state:'queued'}], active_transfers:0, transfers:1 };
+  for (const lang of languages) {
+    const t = translator(lang);
+    const html = loaded.renderDashboard('MediaOverview',lang,{d,tab:0});
+    assert.match(html,/class="tasks-hero"/);
+    assert.equal((html.match(/class="tasks-kpi-value"/g) ?? []).length,4);
+    assert.ok(html.includes(t('mcRefreshInterval',{n:5})));
+    const history = loaded.renderDashboard('MediaOverview',lang,{d,tab:2});
+    assert.ok(history.includes(t('mcRefreshInterval',{n:30})));
+    const list = loaded.renderDashboard('NodeList',lang,d);
+    assert.match(list,/mc-single/);
+    assert.match(list,/Device &lt;1&gt;/);
+    assert.match(list,/stroke-dasharray="70 100"/);
+    assert.ok(list.includes(t('mcLegacy')) && list.includes(t('mcVram')));
+    assert.ok(list.indexOf('worker-a') < list.indexOf(t('mcLegacy')));
+    assert.ok(list.includes(t('mcHost')) && list.includes(t('mcWorkspace')));
+    const two = loaded.renderDashboard('NodeList',lang,{nodes:[online,{...online,principal:'b'}]});
+    assert.equal((two.match(/class="mc-connected"/g)??[]).length,2);
+    const stale = loaded.renderNode(lang,{...online,online:false,available:false});
+    assert.ok(stale.indexOf(t('mcStaleSample'))>stale.indexOf('<details'));
+    assert.doesNotMatch(list + stale,/NaN|undefined|Infinity/);
+  }
+});
+test('queue and history tables keep attempts and task controls apart', () => {
+  const task={root:'Root',state:'leased',id:'a1b2',worker:'node1',priority:0,kind:'verification',updated_ms:10};
+  const node={principal:'node1',online:true,policy:{mode:'managed',roots:['Root'],allow:['verification'],state:'ready'},
+    available:false,snapshot:{report:{name:'Worker',running:[{task_id:'a1b2',phase:'verify',done:1,total:4}]}}};
+  const d={nodes:[node],tasks:[task,{...task,id:'pending',state:'queued'},{...task,id:'history',state:'reported',outcome:'needs_review'}]};
+  for(const lang of languages){
+    const t=translator(lang);
+    const render=history=>loaded.renderDashboard('TaskList',lang,{d,history,rootName:id=>id});
+    const queue=render(false), past=render(true);
+    assert.match(queue,/tasks-table/);
+    assert.match(queue,/25%/);
+    assert.match(queue,/pending/);
+    assert.ok(queue.includes(t('mcPriority'))&&queue.includes(t('cancelTask')));
+    assert.match(past,/monitor-data-table/);
+    assert.match(past,/monitor-badge is-warn/);
+    assert.ok(past.includes(t('mcReview'))&&!past.includes(t('cancelTask')));
+    assert.doesNotMatch(past,/a1b2|<progress/);
+    assert.doesNotMatch(queue+past,/NaN|undefined/);
   }
 });

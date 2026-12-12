@@ -1,6 +1,10 @@
-import { useEffect, useState, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, useRef, type ReactNode } from 'react';
 import {
   Activity,
+  Clock3,
+  Cpu,
+  Settings2,
+  Layers3,
   SlidersHorizontal,
   ListOrdered,
   History,
@@ -13,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { Translate } from './i18n';
 import { bytes, request, post, reason, query, type Root, type VideoMapping } from './api';
+import { CardHeading, StatusBadge, ListSearch, OptionSwitch } from './admin-ui';
 import { Modal, ErrorMessage, Empty } from './components';
 import {
   nodeName,
@@ -54,6 +59,7 @@ function actions(t: Translate, close: () => void, disabled: boolean, submit = 's
   );
 }
 type Update = (payload: Record<string, unknown>) => Promise<void>;
+type Confirm = (title: string, target: string, run: () => void) => void;
 type EditorProps = { t: Translate; busy: boolean; save: Update; close: () => void };
 function NodeForm({
   node,
@@ -63,7 +69,8 @@ function NodeForm({
   close,
   busy,
   save,
-}: EditorProps & { node?: NodeInfo; all: string[]; rootName: (id: string) => string }) {
+  confirm,
+}: EditorProps & { confirm: Confirm; node?: NodeInfo; all: string[]; rootName: (id: string) => string }) {
   const [p, set] = useState<Policy>(
     node?.policy ?? {
       state: 'paused',
@@ -80,30 +87,28 @@ function NodeForm({
       className="mc-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (
-          node &&
-          p.state === 'disabled' &&
-          node.policy.state !== 'disabled' &&
-          !window.confirm(t('mcCareful'))
-        )
+        const submit = () => void save({ op: node ? 'policy' : 'register', id: node?.principal, policy: p });
+        if (node && p.state === 'disabled' && node.policy.state !== 'disabled') {
+          confirm(t('mcDisableNode'), nodeName(node), submit);
           return;
-        void save({ op: node ? 'policy' : 'register', id: node?.principal, policy: p });
+        }
+        submit();
       }}
     >
-      <label>
-        {t('mcLabel')}
+      <label className="settings-field">
+        <span>{t('mcLabel')}</span>
         <input maxLength={40} value={p.label ?? ''} onChange={(e) => patch({ label: e.target.value })} />
       </label>
       <div className="mc-inline">
-        <label>
-          {t('mcMode')}
+        <label className="settings-field">
+          <span>{t('mcMode')}</span>
           <select disabled={!!node} value={p.mode} onChange={(e) => patch({ mode: e.target.value })}>
             <option value="managed">{t('mcManaged')}</option>
             <option value="observe">{t('mcObserve')}</option>
           </select>
         </label>
-        <label>
-          {t('mcAction')}
+        <label className="settings-field">
+          <span>{t('mcAction')}</span>
           <select value={p.state} onChange={(e) => patch({ state: e.target.value })}>
             <option value="paused">{t('mcPaused')}</option>
             <option value="ready">{t('mcReady')}</option>
@@ -140,10 +145,7 @@ function NodeForm({
         ))}
       </fieldset>
       {p.mode === 'managed' && (
-        <label className="mc-check">
-          <input type="checkbox" checked={p.gpu} onChange={(e) => patch({ gpu: e.target.checked })} />
-          {t('mcGPU')}
-        </label>
+        <OptionSwitch label={t('mcGPU')} checked={p.gpu} disabled={busy} change={(gpu) => patch({ gpu })} />
       )}
       {actions(t, close, busy || p.roots.length === 0 || p.roots.length > 32)}
     </form>
@@ -160,8 +162,8 @@ function PresetForm({ t, busy, save, close, initial }: EditorProps & { initial?:
         void save({ op: 'preset', profile: { name, settings: p } });
       }}
     >
-      <label>
-        {t('mcPreset')}
+      <label className="settings-field">
+        <span>{t('mcPreset')}</span>
         <input
           required
           maxLength={36}
@@ -171,15 +173,15 @@ function PresetForm({ t, busy, save, close, initial }: EditorProps & { initial?:
         />
       </label>
       <div className="mc-inline">
-        <label>
-          {t('mcCores')}
+        <label className="settings-field">
+          <span>{t('mcCores')}</span>
           <select value={p.encoder} onChange={(e) => set({ ...p, encoder: e.target.value })}>
             <option>libx264</option>
             <option>libx265</option>
           </select>
         </label>
-        <label>
-          {t('mcSpeed')}
+        <label className="settings-field">
+          <span>{t('mcSpeed')}</span>
           <select value={p.preset} onChange={(e) => set({ ...p, preset: e.target.value })}>
             {'ultrafast superfast veryfast faster fast medium slow slower veryslow placebo'
               .split(' ')
@@ -197,8 +199,8 @@ function PresetForm({ t, busy, save, close, initial }: EditorProps & { initial?:
             ['keyframe_interval_seconds', 'mcInterval', 60],
           ] as const
         ).map(([key, label, max]) => (
-          <label key={key}>
-            {label === 'CRF' ? label : t(label)}
+          <label key={key} className="settings-field">
+            <span>{label === 'CRF' ? label : t(label)}</span>
             <input
               required
               type="number"
@@ -250,7 +252,9 @@ function DispatchForm({
     choose('');
     err('');
     const timer = setTimeout(() => {
-      request<{ videos: VideoMapping[] }>('videos?' + query({ root, q: term.trim() }), { signal: ctrl.signal })
+      request<{ videos: VideoMapping[] }>('videos?' + query({ root, q: term.trim() }), {
+        signal: ctrl.signal,
+      })
         .then((v) => {
           if (!ctrl.signal.aborted) setList(v.videos.filter((item) => item.state === 'tracked' && item.path));
         })
@@ -275,20 +279,17 @@ function DispatchForm({
         if (video) submit(video, d.presets[index], token + '-' + video.id + '-' + index);
       }}
     >
-      <select aria-label={t('mcRoots')} value={root} onChange={(e) => pick(e.target.value)}>
-        {choices.map((r) => (
-          <option value={r.id} key={r.id}>
-            {r.label || r.id}
-          </option>
-        ))}
-      </select>
-      <input
-        type="search"
-        placeholder={t('mcSearch')}
-        aria-label={t('mcSearch')}
-        value={term}
-        onChange={(e) => search(e.target.value)}
-      />
+      <label className="settings-field">
+        <span>{t('mcRoots')}</span>
+        <select aria-label={t('mcRoots')} value={root} onChange={(e) => pick(e.target.value)}>
+          {choices.map((r) => (
+            <option value={r.id} key={r.id}>
+              {r.label || r.id}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ListSearch label={t('mcSearch')} value={term} change={search} />
       {error ? (
         <ErrorMessage t={t} code={error} />
       ) : loading ? (
@@ -305,8 +306,8 @@ function DispatchForm({
           ))}
         </div>
       )}
-      <label>
-        {t('mcPreset')}
+      <label className="settings-field">
+        <span>{t('mcPreset')}</span>
         <select value={index} onChange={(e) => setIndex(Number(e.target.value))}>
           {d.presets.map((p, i) => (
             <option key={i} value={i}>
@@ -320,130 +321,297 @@ function DispatchForm({
     </form>
   );
 }
-function Fact({ title, children, value }: { title: string; children: ReactNode; value?: number | null }) {
-  const fill = value != null && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
+export function MediaOverview({
+  d,
+  t,
+  tab,
+  busy,
+  refresh,
+}: {
+  d: Dashboard;
+  t: Translate;
+  tab: number;
+  busy: boolean;
+  refresh: () => void;
+}) {
+  const stats = [
+    ['mcOnline', d.nodes.filter((n) => n.online).length + ' / ' + d.nodes.length, ''],
+    ['mcFree', d.nodes.filter((n) => n.available).length, 'is-done'],
+    ['mcQueued', d.tasks.filter((x) => x.state === 'queued').length, 'is-running'],
+    ['mcTransfer', d.active_transfers + ' / ' + d.transfers, ''],
+  ] as const;
   return (
-    <div>
+    <section className="tasks-hero" aria-label={t('mcOverview')}>
+      <div className="tasks-hero-intro">
+        <div className="tasks-hero-heading">
+          <Cpu size={18} aria-hidden="true" />
+          <h2>{t('mcOverview')}</h2>
+        </div>
+        <p className="tasks-hero-desc">{t('mcOverviewHint')}</p>
+        <div className="tasks-polling-meta">
+          <span className="tasks-polling-pill">
+            <span className={'tasks-polling-dot' + (busy ? '' : ' is-live')} aria-hidden="true" />
+            {busy ? t('busy') : t('mcRefreshInterval', { n: refreshSeconds(tab) })}
+          </span>
+        </div>
+      </div>
+      <div className="tasks-hero-right">
+        <dl className="tasks-kpi-grid">
+          {stats.map(([key, value, tone]) => (
+            <div key={key} className={'tasks-kpi ' + tone}>
+              <dt className="tasks-kpi-label">{t(key)}</dt>
+              <dd className="tasks-kpi-value">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <button className="button tasks-hero-refresh" disabled={busy} onClick={refresh}>
+          <RefreshCw size={15} aria-hidden="true" />
+          {t('refresh')}
+        </button>
+      </div>
+    </section>
+  );
+}
+const refreshSeconds = (tab: number) => (tab < 2 ? 5 : 30);
+function taskTone(task: Task) {
+  if (['attempts_exhausted', 'invalidated'].includes(task.state) || task.outcome === 'input_failed')
+    return 'danger';
+  if (task.outcome === 'needs_review' || task.outcome === 'encode_recommended') return 'warn';
+  if (task.state === 'reported') return 'ok';
+  return task.state === 'leased' ? 'active' : '';
+}
+function Fact({
+  title,
+  children,
+  value,
+  subtitle,
+}: {
+  title: string;
+  children: ReactNode;
+  value?: number | null;
+  subtitle?: ReactNode;
+}) {
+  const fill = value != null && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
+  return (
+    <div className="mc-fact">
       <dt>
         {fill != null && (
-          <svg className="mc-meter" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
+          <svg className="mc-meter" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+            <circle cx="20" cy="20" r="17" />
             <circle
-              cx="12"
-              cy="12"
-              r="9"
+              cx="20"
+              cy="20"
+              r="17"
               pathLength="100"
-              strokeDasharray={`${fill} 100`}
-              transform="rotate(-90 12 12)"
+              strokeDasharray={fill + ' 100'}
+              transform="rotate(-90 20 20)"
             />
           </svg>
         )}
         {title}
       </dt>
-      <dd>{children}</dd>
+      <dd>
+        {children}
+        {subtitle && <small>{subtitle}</small>}
+      </dd>
     </div>
   );
 }
+function ratio(used?: number | null, total?: number | null) {
+  return used != null && total != null && total > 0 ? (100 * used) / total : null;
+}
+function Resources({
+  b,
+  online,
+  t,
+}: {
+  b: NonNullable<NodeInfo['snapshot']>['report'];
+  online: boolean;
+  t: Translate;
+}) {
+  const { cpu, ram, available, adapters, limits } = b.system;
+  return (
+    <div className="mc-resources">
+      <section>
+        <h4>
+          {t('mcHost')}
+          {!online && <StatusBadge tone="warn">{t('mcStaleSample')}</StatusBadge>}
+        </h4>
+        <dl className="mc-metrics">
+          <Fact title="CPU" value={cpu}>
+            {percent(cpu)}
+          </Fact>
+          <Fact title={t('mcMemory')} value={ratio(available, ram)}>
+            {ram > 0 ? size(available) + ' / ' + size(ram) : '—'}
+          </Fact>
+          {adapters?.map((g) => (
+            <Fragment key={g.index}>
+              <Fact title={'GPU ' + g.index} value={g.load} subtitle={g.name}>
+                {percent(g.load)}
+              </Fact>
+              <Fact title={t('mcVram')} value={ratio(g.used, g.total)}>
+                {size(g.used)} / {size(g.total)}
+              </Fact>
+            </Fragment>
+          ))}
+        </dl>
+      </section>
+      <section>
+        <h4>{t('mcWorkspace')}</h4>
+        <dl className="mc-metrics">
+          <Fact title={t('mcSlots')}>
+            {online ? b.free_slots : '—'} / {b.slots}
+          </Fact>
+          <Fact title={t('mcAction')}>
+            {t(b.intake === 'auto' ? 'mcAutoLocal' : b.intake === 'manual' ? 'mcManualLocal' : 'mcPaused')}
+          </Fact>
+          <Fact title={t('mcBudget')}>{size(b.work_available_bytes)}</Fact>
+          <Fact title={t('mcData')}>{size(b.disk_free_bytes)}</Fact>
+        </dl>
+        {limits && (limits.milliCpu != null || limits.memoryBytes != null || limits.cpus) && (
+          <p className="mc-process">
+            <strong>{t('mcProcessBudget')}</strong>
+            {(limits.milliCpu != null || limits.cpus) && (
+              <span>
+                CPU {limits.milliCpu != null ? limits.milliCpu / 1000 : '—'}
+                {limits.cpus && ' (' + limits.cpus + ')'}
+              </span>
+            )}
+            {limits.memoryBytes != null && (
+              <span>
+                {t('mcMemory')} {size(limits.remainingBytes)} / {size(limits.memoryBytes)}
+              </span>
+            )}
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function NodePanel({
   n,
   t,
   edit,
   rotate,
+  busy = false,
 }: {
   n: NodeInfo;
   t: Translate;
   edit: () => void;
   rotate: () => void;
+  busy?: boolean;
 }) {
   const b = n.snapshot?.report;
   const state = nodeState(n);
+  const current = n.online ? b : undefined;
+  const tone = state === 'mcFree' ? 'ok' : state === 'mcPaused' || state === 'mcBusy' ? 'warn' : '';
   return (
-    <article className="mc-panel">
-      <header>
-        <Server size={19} />
-        <strong>{nodeName(n)}</strong>
-        <span className={'mc-badge ' + state}>{t(state)}</span>
-      </header>
-      <small>
-        {n.principal}
-        {b?.version && b.build ? ' · ' + b.version + ' (' + b.build + ')' : ''}
-      </small>
-      {b ? (
-        <>
-          <dl>
-            <Fact title="CPU" value={b.system.cpu}>
-              {percent(b.system.cpu)}
-            </Fact>
-            <Fact
-              title={t('mcMemory')}
-              value={b.system.ram > 0 ? (100 * b.system.available) / b.system.ram : null}
-            >
-              {b.system.ram > 0 ? size(b.system.available) + ' / ' + size(b.system.ram) : '—'}
-            </Fact>
-            <Fact title={t('mcSlots')} value={n.online && b.slots > 0 ? (100 * b.free_slots) / b.slots : null}>
-              {n.online ? b.free_slots : '—'} / {b.slots}
-            </Fact>
-            <Fact title={t('mcBudget')}>{size(b.work_available_bytes)}</Fact>
-            <Fact title={t('mcData')}>{size(b.disk_free_bytes)}</Fact>
-            <Fact title={t('mcAction')}>
-              {t(b.intake === 'auto' ? 'mcAutoLocal' : b.intake === 'manual' ? 'mcManualLocal' : 'mcPaused')}
-            </Fact>
-            {b.system.adapters?.map((g) => (
-              <Fact key={g.index} value={g.load} title={'GPU ' + g.index + ' · ' + g.name}>
-                {percent(g.load)} · {size(g.used)} / {size(g.total)}
-              </Fact>
-            ))}
-          </dl>
-          {(b.system.limits?.milliCpu != null ||
-            b.system.limits?.memoryBytes != null ||
-            b.system.limits?.cpus) && (
-            <small>
-              {t('mcProcessBudget')} · CPU{' '}
-              {b.system.limits?.milliCpu != null ? b.system.limits.milliCpu / 1000 : '—'}
-              {b.system.limits?.cpus && ' (' + b.system.limits.cpus + ')'} · {t('mcMemory')}{' '}
-              {size(b.system.limits?.remainingBytes)} / {size(b.system.limits?.memoryBytes)}
-            </small>
+    <article className="settings-card mc-node">
+      <CardHeading icon={Server} title={nodeName(n)}>
+        <div className="mc-badges">
+          {n.online && <StatusBadge tone="active">{t('mcOnline')}</StatusBadge>}
+          <StatusBadge tone={tone}>{t(state)}</StatusBadge>
+          {!!b?.rejected?.length && (
+            <StatusBadge tone="warn">
+              {t('mcRejected')} · {b.rejected.length}
+            </StatusBadge>
           )}
-          {!!b.profiles?.length && (
-            <small>
-              {t('mcCurrent')} · {b.profiles.map(profile).join(', ')}
-            </small>
+        </div>
+      </CardHeading>
+      {current && <Resources t={t} b={current} online />}
+      {(n.snapshot || n.policy.mode !== 'legacy' || n.rotatable) && (
+        <footer className="mc-node-actions">
+          {n.snapshot && (
+            <span className="mc-last">
+              <Clock3 size={14} aria-hidden="true" />
+              {t('mcSample')} · {date(n.snapshot.received_ms)}
+            </span>
           )}
-          {!!b.rejected?.length && (
-            <small>
-              {t('mcRejected')} · {b.rejected.map(profile).join(', ')}
-            </small>
+          {n.policy.mode !== 'legacy' && (
+            <button className="button" onClick={edit} disabled={busy}>
+              <SlidersHorizontal size={15} />
+              {t('mcNodeAccess')}
+            </button>
           )}
-          <small>
-            {t('mcLastSample')} · {date(b.system.sampledAt)}
-          </small>
-          <small>
-            {t('mcSample')} · {date(n.snapshot?.received_ms)}
-          </small>
-        </>
-      ) : null}
-      <footer>
-        {n.policy.mode !== 'legacy' && (
-          <button className="button" onClick={edit}>
-            <SlidersHorizontal size={15} />
-            {t('mcNodeAccess')}
-          </button>
-        )}
-        {n.rotatable && (
-          <button className="text-button" onClick={rotate}>
-            <KeyRound size={15} />
-            {t('mcRotate')}
-          </button>
-        )}
-      </footer>
+          {n.rotatable && (
+            <button className="text-button" onClick={rotate} disabled={busy}>
+              <KeyRound size={15} />
+              {t('mcRotate')}
+            </button>
+          )}
+        </footer>
+      )}
+      <details className="mc-details">
+        <summary>
+          <ChevronRight size={15} aria-hidden="true" />
+          {t('mcNodeDetails')}
+        </summary>
+        {!n.online && b && <Resources t={t} b={b} online={false} />}
+        <dl>
+          <Fact title={t('mcNodeName')}>
+            {n.principal}
+            {b?.version && b.build ? ' · ' + b.version + ' (' + b.build + ')' : ''}
+          </Fact>
+          <Fact title={t('mcMode')}>
+            {t(
+              n.policy.mode === 'managed'
+                ? 'mcManaged'
+                : n.policy.mode === 'observe'
+                  ? 'mcObserve'
+                  : 'mcLegacy',
+            )}
+          </Fact>
+          {b && <Fact title={t('mcLastSample')}>{date(b.system.sampledAt)}</Fact>}
+          {!!b?.profiles?.length && <Fact title={t('mcCurrent')}>{b.profiles.map(profile).join(', ')}</Fact>}
+          {!!b?.rejected?.length && <Fact title={t('mcRejected')}>{b.rejected.map(profile).join(', ')}</Fact>}
+        </dl>
+      </details>
     </article>
   );
 }
-function TaskList({
+
+export function NodeList({
+  nodes,
+  t,
+  busy,
+  edit,
+  rotate,
+}: {
+  nodes: NodeInfo[];
+  t: Translate;
+  busy: boolean;
+  edit: (n: NodeInfo) => void;
+  rotate: (n: NodeInfo) => void;
+}) {
+  if (!nodes.length)
+    return (
+      <div className="tasks-card">
+        <Empty>{t('mcWorkersEmpty')}</Empty>
+      </div>
+    );
+  const onlineCount = nodes.filter((n) => n.online).length;
+  const ordered = [...nodes].sort((a, b) => Number(b.online) - Number(a.online));
+  return (
+    <div className="mc-grid">
+      {ordered.map((n) => (
+        <div
+          className={n.online ? (onlineCount > 1 ? 'mc-connected' : 'mc-single') : 'mc-disconnected'}
+          key={n.principal}
+        >
+          <NodePanel t={t} n={n} busy={busy} edit={() => edit(n)} rotate={() => rotate(n)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function TaskList({
   d,
   t,
   history,
   rootName,
+  confirm,
   inspect,
   save,
   busy,
@@ -451,6 +619,7 @@ function TaskList({
   d: Dashboard;
   t: Translate;
   history: boolean;
+  confirm: Confirm;
   rootName: (s: string) => string;
   inspect: (s: string) => void;
   save: Update;
@@ -465,119 +634,172 @@ function TaskList({
       (!filter.kind || task.kind === filter.kind) &&
       (!filter.state || task.state === filter.state),
   );
-  const node = (id: string) => d.nodes.find((n) => n.principal === id);
+  const nodes = new Map(d.nodes.map((n) => [n.principal, n]));
+  const workerName = (id: string) => {
+    const n = nodes.get(id);
+    return n ? nodeName(n) : id;
+  };
   return (
     <>
-      <div className="mc-toolbar">
-        {(
-          [
-            ['root', 'mcRoots'],
-            ['worker', 'mcNode'],
-            ['kind', 'mcKinds'],
-            ['state', 'mcStatus'],
-          ] as const
-        ).map(([key, label]) => (
-          <label key={key}>
-            {t(label)}
-            <select onChange={(e) => set({ ...filter, [key]: e.target.value })} value={filter[key] ?? ''}>
-              <option value="">{t('mcAll')}</option>
-              {[...new Set([...filtered.map((v) => v[key]), filter[key]])].filter(Boolean).map((v) => (
-                <option key={v} value={v}>
-                  {key === 'root'
-                    ? rootName(v)
-                    : key === 'worker'
-                      ? node(v)?.policy.label || v
-                      : t(key === 'state' ? phases[v] : kinds[v as Kind])}
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
-      </div>
-      {!rows.length ? (
-        <Empty>{t('mcEmpty')}</Empty>
-      ) : (
-        <div className="mc-panel mc-table">
-          {rows.map((task) => {
-            const worker = node(task.worker);
-            const active =
-              task.state === 'leased' && worker?.online
-                ? worker.snapshot?.report.running?.find((r) => r.task_id === task.id)
-                : undefined;
-            return (
-              <div className="mc-row" key={task.id}>
-                <button className="mc-identity" onClick={() => inspect(task.id)}>
-                  <strong>
-                    {t(kinds[task.kind])} · {rootName(task.root)}
-                  </strong>
-                  <small>
-                    {task.id.slice(0, 12)} · {date(task.updated_ms)}
-                  </small>
-                </button>
-                <div>
-                  {worker ? nodeName(worker) : task.worker || '—'}
-                  <small>{task.profile ? profile(task.profile) : t(kinds[task.kind])}</small>
-                </div>
-                <div>
-                  <span className="mc-badge">{t(phases[active?.phase || task.state] ?? 'mcUnknown')}</span>
-                  {active && active.total > 0 && (
-                    <progress aria-label={t('mcTask')} value={active.done} max={active.total} />
-                  )}
-                  <small>
-                    {task.state === 'queued'
-                      ? t(waitingReason(task, d))
-                      : task.outcome
-                        ? t(phases[task.outcome] ?? 'mcUnknown')
-                        : ''}
-                  </small>
-                </div>
-                <footer>
-                  {task.state === 'queued' && (
-                    <select
-                      disabled={busy}
-                      value={task.priority}
-                      aria-label={t('mcPriority')}
-                      onChange={(e) =>
-                        void save({ op: 'priority', id: task.id, priority: Number(e.target.value) })
-                      }
-                    >
-                      {['mcLow', 'mcNormal', 'mcHigh'].map((s, i) => (
-                        <option key={s} value={i - 1}>
-                          {t(s)}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  {!history && (
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      onClick={() =>
-                        window.confirm(t('cancelTask') + '?') && void save({ op: 'cancel', id: task.id })
-                      }
-                    >
-                      {t('cancelTask')}
-                    </button>
-                  )}
-                  {['cancelled', 'attempts_exhausted'].includes(task.state) && (
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      onClick={() => void save({ op: 'retry', id: task.id })}
-                    >
-                      {t('retry')}
-                    </button>
-                  )}
-                  <button className="icon-button" aria-label={t('details')} onClick={() => inspect(task.id)}>
-                    <ChevronRight size={17} />
-                  </button>
-                </footer>
-              </div>
-            );
-          })}
+      <section className={history ? 'monitor-card' : 'tasks-card'}>
+        <div className="tasks-toolbar">
+          {(
+            [
+              ['root', 'mcRoots'],
+              ['worker', 'mcNode'],
+              ['kind', 'mcKinds'],
+              ['state', 'mcStatus'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="tasks-filter-field">
+              <span>{t(label)}</span>
+              <select onChange={(e) => set({ ...filter, [key]: e.target.value })} value={filter[key] ?? ''}>
+                <option value="">{t('mcAll')}</option>
+                {[...new Set([...filtered.map((v) => v[key]), filter[key]])].filter(Boolean).map((v) => (
+                  <option key={v} value={v}>
+                    {key === 'root'
+                      ? rootName(v)
+                      : key === 'worker'
+                        ? workerName(v)
+                        : t(key === 'state' ? phases[v] : kinds[v as Kind])}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
         </div>
-      )}
-      <small>{t('mcLimits')}</small>
+        {!rows.length ? (
+          <Empty>{t('mcEmpty')}</Empty>
+        ) : (
+          <div className={history ? 'monitor-table-wrap' : 'tasks-table-wrap'}>
+            <table className={'mc-table ' + (history ? 'monitor-data-table' : 'tasks-table')}>
+              <thead>
+                <tr>
+                  {['mcTask', 'mcNode', 'mcStatus', 'monitor_col_actions'].map((key) => (
+                    <th key={key} scope="col">
+                      {t(key)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((task) => {
+                  const worker = nodes.get(task.worker);
+                  const active =
+                    task.state === 'leased' && worker?.online
+                      ? worker.snapshot?.report.running?.find((r) => r.task_id === task.id)
+                      : undefined;
+                  return (
+                    <tr
+                      key={task.id}
+                      className={taskTone(task) === 'danger' ? 'is-attention-row' : undefined}
+                    >
+                      <td>
+                        <button className="mc-identity" onClick={() => inspect(task.id)}>
+                          <strong>
+                            {t(kinds[task.kind])} · {rootName(task.root)}
+                          </strong>
+                          <small>
+                            {task.id.slice(0, 12)} · {date(task.updated_ms)}
+                          </small>
+                        </button>
+                      </td>
+                      <td data-label={t('mcNode')}>
+                        <div>
+                          {worker ? nodeName(worker) : task.worker || '—'}
+                          <small>{task.profile ? profile(task.profile) : t(kinds[task.kind])}</small>
+                        </div>
+                      </td>
+                      <td data-label={t('mcStatus')}>
+                        <div>
+                          <StatusBadge tone={taskTone(task)}>
+                            {t(phases[active?.phase || task.state] ?? 'mcUnknown')}
+                          </StatusBadge>
+                          {active && active.total > 0 && (
+                            <div className="mc-progress">
+                              <progress aria-label={t('mcTask')} value={active.done} max={active.total} />
+                              <span>
+                                {percent(
+                                  ratio(Math.min(active.total, Math.max(0, active.done)), active.total),
+                                )}
+                              </span>
+                            </div>
+                          )}
+                          <small>
+                            {task.state === 'queued'
+                              ? t(waitingReason(task, d))
+                              : task.outcome
+                                ? t(phases[task.outcome] ?? 'mcUnknown')
+                                : ''}
+                          </small>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="mc-row-actions">
+                          {task.state === 'queued' && (
+                            <span className="settings-field">
+                              <select
+                                disabled={busy}
+                                value={task.priority}
+                                aria-label={t('mcPriority')}
+                                onChange={(e) =>
+                                  void save({ op: 'priority', id: task.id, priority: Number(e.target.value) })
+                                }
+                              >
+                                {['mcLow', 'mcNormal', 'mcHigh'].map((s, i) => (
+                                  <option key={s} value={i - 1}>
+                                    {t(s)}
+                                  </option>
+                                ))}
+                              </select>
+                            </span>
+                          )}
+                          {!history && (
+                            <button
+                              className="text-button danger-text"
+                              disabled={busy}
+                              onClick={() =>
+                                confirm(
+                                  t('cancelTask'),
+                                  t(kinds[task.kind]) +
+                                    ' · ' +
+                                    rootName(task.root) +
+                                    ' · ' +
+                                    task.id.slice(0, 12),
+                                  () => void save({ op: 'cancel', id: task.id }),
+                                )
+                              }
+                            >
+                              {t('cancelTask')}
+                            </button>
+                          )}
+                          {['cancelled', 'attempts_exhausted'].includes(task.state) && (
+                            <button
+                              className="text-button"
+                              disabled={busy}
+                              onClick={() => void save({ op: 'retry', id: task.id })}
+                            >
+                              {t('retry')}
+                            </button>
+                          )}
+                          <button
+                            className="icon-button"
+                            aria-label={t('details')}
+                            onClick={() => inspect(task.id)}
+                          >
+                            <ChevronRight size={17} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="tasks-pagination mc-footnote">{t('mcLimits')}</div>
+      </section>
     </>
   );
 }
@@ -602,13 +824,17 @@ export default function MediaCenter({
   const [tab, view] = useState<number>(initialID ? 1 : 0);
   const [d, setData] = useState<Dashboard>();
   const [detail, setDetail] = useState<Task>();
-  const [form, show] = useState<Edit | undefined>(initialID ? { action: 'detail', id: initialID } : undefined);
+  const [form, show] = useState<Edit | undefined>(
+    initialID ? { action: 'detail', id: initialID } : undefined,
+  );
   const [secret, reveal] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, refresh] = useState(0);
   const [notice, announce] = useState('');
   const gate = useRef(false);
+  const [approval, ask] = useState<{ title: string; target: string; run: () => void }>();
+  const confirm: Confirm = (title, target, run) => ask({ title, target, run });
   const rootName = (id: string) => roots.find((r) => r.id === id)?.label || id;
   const close = () => {
     if (!gate.current) {
@@ -619,7 +845,7 @@ export default function MediaCenter({
     }
   };
   useEffect(() => {
-    if (secret || busy || (form && form.action !== 'detail')) return;
+    if (approval || secret || busy || (form && form.action !== 'detail')) return;
     const ctrl = new AbortController();
     let timer: number;
     async function load() {
@@ -646,7 +872,7 @@ export default function MediaCenter({
       } catch (e) {
         if (!ctrl.signal.aborted) setError(reason(e));
       } finally {
-        if (!ctrl.signal.aborted) timer = window.setTimeout(load, tab < 2 || form ? 5000 : 30000);
+        if (!ctrl.signal.aborted) timer = window.setTimeout(load, (form ? 5 : refreshSeconds(tab)) * 1000);
       }
     }
     void load();
@@ -654,7 +880,7 @@ export default function MediaCenter({
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [reload, form, busy, secret, tab]);
+  }, [reload, form, busy, secret, tab, approval]);
   async function update(
     command: Record<string, unknown>,
     dispatch?: { v: VideoMapping; p: Preset; key: string },
@@ -699,7 +925,7 @@ export default function MediaCenter({
       <Modal title={t('details')} t={t} onClose={close}>
         {problem}
         {detail ? (
-          <div className="mc-form">
+          <div className="mc-form mc-task-detail">
             <strong>
               {t(kinds[detail.kind])} · {rootName(detail.root)}
             </strong>
@@ -727,7 +953,7 @@ export default function MediaCenter({
             )}
             <strong>{t('mcAttempts')}</strong>
             {detail.attempts?.map((a) => (
-              <div key={a.id}>
+              <div className="mc-attempt" key={a.id}>
                 <span>
                   {a.worker} · {t(phases[a.state] ?? 'mcUnknown')}
                 </span>
@@ -752,99 +978,81 @@ export default function MediaCenter({
         </button>
       </>
     );
-  const editor = { t, close, busy, save: update };
-  const stats = [
-    ['mcOnline', d.nodes.filter((n) => n.online).length + ' / ' + d.nodes.length],
-    ['mcFree', d.nodes.filter((n) => n.available).length],
-    ['mcQueued', d.tasks.filter((x) => x.state === 'queued').length],
-    ['mcTransfer', d.active_transfers + ' / ' + d.transfers],
-  ] as const;
+  const editor = { t, close, busy, save: update, confirm };
   const canStart =
     d.output_enabled &&
     d.presets.length > 0 &&
     roots.some((r) => d.roots.includes(r.id) && r.capabilities?.includes('media.verification.manage'));
   return (
-    <div className="mc">
-      <dl className="mc-stats">
-        {stats.map(([key, value]) => (
-          <Fact key={key} title={t(key)}>
-            {value}
-          </Fact>
-        ))}
-      </dl>
-      <div className="mc-toolbar">
-        <nav aria-label={t('mediaCenter')}>
+    <div className="mc tasks-page">
+      <MediaOverview t={t} d={d} tab={tab} busy={busy} refresh={() => refresh((x) => x + 1)} />
+      <div className="mc-nav">
+        <nav className="tasks-tabs" aria-label={t('mediaCenter')}>
           {views.map(([key, Icon], i) => (
             <button
               key={key}
+              className={'tasks-tab' + (tab === i ? ' active' : '')}
               aria-pressed={tab === i}
               onClick={() => {
                 view(i);
                 announce('');
               }}
             >
-              <Icon size={16} />
+              <Icon size={16} aria-hidden="true" />
               {t(key)}
             </button>
           ))}
         </nav>
-        <footer>
-          <button className="button" disabled={busy} onClick={() => refresh((x) => x + 1)}>
-            <RefreshCw size={15} />
-            {t('refresh')}
+        {tab === 0 && (
+          <button
+            className="primary"
+            disabled={busy || !d.roots.length}
+            onClick={() => show({ action: 'register' })}
+          >
+            <Plus size={16} />
+            {t('mcNew')}
           </button>
-          {tab === 0 && (
-            <button
-              className="primary"
-              disabled={busy || !d.roots.length}
-              onClick={() => show({ action: 'register' })}
-            >
-              <Plus size={16} />
-              {t('mcNew')}
-            </button>
-          )}
-          {tab === 1 && (
-            <button
-              className="primary"
-              disabled={busy || !canStart}
-              onClick={() => show({ action: 'dispatch' })}
-            >
-              <Plus size={16} />
-              {t('mcStart')}
-            </button>
-          )}
-        </footer>
+        )}
+        {tab === 1 && (
+          <button
+            className="primary"
+            disabled={busy || !canStart}
+            onClick={() => show({ action: 'dispatch' })}
+          >
+            <Plus size={16} />
+            {t('mcStart')}
+          </button>
+        )}
       </div>
       {!form && problem}
       {notice && !form && !error && (
-        <p role="status">
+        <p className="settings-banner settings-banner-success" role="status">
           <Check size={15} />
           {t(notice)}
         </p>
       )}
-      {!d.roots.length && <p>{t('mcNoRoots')}</p>}
+      {!d.roots.length && <p className="settings-inline-hint">{t('mcNoRoots')}</p>}
       {tab === 0 && (
-        <div className="mc-grid">
-          {d.nodes.map((n) => (
-            <NodePanel
-              key={n.principal}
-              n={n}
-              t={t}
-              edit={() => show({ action: 'policy', node: n })}
-              rotate={() => {
-                if (window.confirm(t('mcCareful'))) void update({ op: 'rotate', id: n.principal });
-              }}
-            />
-          ))}
-        </div>
+        <NodeList
+          nodes={d.nodes}
+          t={t}
+          busy={busy}
+          edit={(node) => show({ action: 'policy', node })}
+          rotate={(node) =>
+            confirm(t('mcRotate'), nodeName(node), () => void update({ op: 'rotate', id: node.principal }))
+          }
+        />
       )}
-      {tab === 1 && !canStart && <small>{!d.presets.length ? t('mcPresetNote') : t('mcNoRoots')}</small>}
+      {tab === 1 && !canStart && !!d.roots.length && (
+        <p className="settings-inline-hint">{!d.presets.length ? t('mcNoPresets') : t('mcNoRoots')}</p>
+      )}
       {(tab === 1 || tab === 2) && (
         <TaskList
           key={tab}
           d={d}
           t={t}
           history={tab === 2}
+          confirm={confirm}
           rootName={rootName}
           inspect={(id) => show({ action: 'detail', id })}
           save={update}
@@ -853,36 +1061,42 @@ export default function MediaCenter({
       )}
       {tab === 3 && (
         <>
-          <div className="mc-panel">
-            <header>
-              <strong>{t('mcRules')}</strong>
+          <section className="settings-card">
+            <CardHeading icon={Settings2} title={t('mcGrant')} description={t('mcStaged')}>
               {d.has_rules && (
                 <button className="button" onClick={rules}>
                   {t('mcSetRules')}
                   <ChevronRight size={15} />
                 </button>
               )}
-            </header>
-            {!d.has_rules && <p>{t('mcNoDispatch')}</p>}
-            <p>{t('mcStaged')}</p>
-            {d.max_transfers > 0 && (
-              <label>
-                {t('mcTransfer')}{' '}
-                <select
-                  disabled={busy}
-                  value={d.transfers}
-                  onChange={(e) => void update({ op: 'transfers', transfers: Number(e.target.value) })}
-                >
-                  {Array.from({ length: d.max_transfers }, (_, i) => (
-                    <option key={i}>{i + 1}</option>
-                  ))}
-                </select>
-              </label>
+            </CardHeading>
+            {(!d.has_rules || d.max_transfers > 0) && (
+              <div className="settings-card-body">
+                {!d.has_rules && <p className="settings-inline-hint">{t('mcNoDispatch')}</p>}
+                {d.max_transfers > 0 && (
+                  <label className="settings-field mc-transfer">
+                    <span>{t('mcTransfer')}</span>
+                    <select
+                      disabled={busy}
+                      value={d.transfers}
+                      onChange={(e) => void update({ op: 'transfers', transfers: Number(e.target.value) })}
+                    >
+                      {Array.from({ length: d.max_transfers }, (_, i) => (
+                        <option key={i}>{i + 1}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
             )}
-          </div>
-          <div className="mc-panel">
-            <header>
-              <strong>{t('mcPreset')}</strong>
+          </section>
+          <section className="settings-card">
+            <CardHeading
+              icon={Layers3}
+              title={t('mcPreset')}
+              count={d.presets.length + ' / 16'}
+              description={t('mcPresetNote')}
+            >
               <button
                 className="button"
                 disabled={d.presets.length >= 16}
@@ -891,31 +1105,39 @@ export default function MediaCenter({
                 <Plus size={14} />
                 {t('mcAddPreset')}
               </button>
-            </header>
-            <p>{t('mcPresetNote')}</p>
-            {d.presets.map((p) => (
-              <button
-                className="mc-preset"
-                disabled={d.presets.length >= 16}
-                key={p.name + p.revision}
-                onClick={() => show({ action: 'preset', item: p })}
-              >
-                <strong>{profile(p)}</strong>
-                <span>
-                  {p.settings.encoder} · {p.settings.preset} · CRF {p.settings.crf} · {p.settings.threads}{' '}
-                  {t('mcThreads')} {p.settings.max_short_edge ? ' · ' + p.settings.max_short_edge + ' px' : ''}{' '}
-                  {p.settings.max_fps ? ' · ' + p.settings.max_fps + ' fps' : ''}
-                </span>
-                <ChevronRight size={15} />
-              </button>
-            ))}
-          </div>
+            </CardHeading>
+            <div className="settings-card-body mc-presets">
+              {!d.presets.length && <p className="settings-empty-inline">{t('mcNoPresets')}</p>}
+              {d.presets.map((p) => (
+                <button
+                  className="mc-preset"
+                  disabled={d.presets.length >= 16}
+                  key={p.name + p.revision}
+                  onClick={() => show({ action: 'preset', item: p })}
+                >
+                  <strong>
+                    {p.name}
+                    <span className="settings-count-pill">{p.revision.slice(0, 10)}</span>
+                  </strong>
+                  <span>
+                    {p.settings.encoder} · {p.settings.preset} · CRF {p.settings.crf} · {p.settings.threads}{' '}
+                    {t('mcThreads')}{' '}
+                    {p.settings.max_short_edge ? ' · ' + p.settings.max_short_edge + ' px' : ''}{' '}
+                    {p.settings.max_fps ? ' · ' + p.settings.max_fps + ' fps' : ''}
+                  </span>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+            </div>
+          </section>
         </>
       )}
       {form && (
         <Modal
           title={t(
-            { register: 'mcNew', policy: 'mcNodeAccess', dispatch: 'mcStart', preset: 'mcPreset' }[form.action],
+            { register: 'mcNew', policy: 'mcNodeAccess', dispatch: 'mcStart', preset: 'mcPreset' }[
+              form.action
+            ],
           )}
           t={t}
           busy={busy}
@@ -938,14 +1160,41 @@ export default function MediaCenter({
           )}
         </Modal>
       )}
+      {approval && (
+        <Modal title={approval.title} t={t} onClose={() => ask(undefined)}>
+          <div className="mc-form">
+            <strong>{approval.target}</strong>
+            <p>{t('mcCareful')}</p>
+            <div className="modal-actions">
+              <button className="button" onClick={() => ask(undefined)}>
+                {t('cancel')}
+              </button>
+              <button
+                className="danger"
+                disabled={busy}
+                onClick={() => {
+                  ask(undefined);
+                  approval.run();
+                }}
+              >
+                {approval.title}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {secret && (
         <Modal title={t('mcKey')} t={t} onClose={close}>
           <div className="mc-form">
             <p>{t('mcKeyHint')}</p>
-            <input aria-label={t('mcKey')} readOnly onFocus={(e) => e.target.select()} value={secret} />
-            <button className="button" onClick={close}>
-              {t('close')}
-            </button>
+            <label className="settings-field">
+              <input aria-label={t('mcKey')} readOnly onFocus={(e) => e.target.select()} value={secret} />
+            </label>
+            <div className="modal-actions">
+              <button className="button" onClick={close}>
+                {t('close')}
+              </button>
+            </div>
           </div>
         </Modal>
       )}

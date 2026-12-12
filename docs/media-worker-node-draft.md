@@ -1,19 +1,19 @@
 # 媒体机 0.2.0 构建 6 · Docker Server 对接说明
 
-2026-12-12。Worker 已完成独立实现和隔离测试。现场专用媒体机仍运行构建 5。新协议默认关闭，待 Server Agent 确认字段、路径与授权后联调。Server 负责队列、任务归属、发布和清理，所有 Worker 直接向 Server 领取任务。
+2026-12-12。Worker 已完成独立实现和隔离测试。现场专用媒体机仍运行构建 5。新协议默认关闭。[构建 6 服务端与媒体机联合测试](media-center-build6.md)已通过隔离验证，生产切换和跨机接替仍待确认。Server 负责队列、任务归属、发布和清理，所有 Worker 直接向 Server 领取任务。
 
 - [双方分工和验收清单](media-worker-next-round.md)与[Server 媒体中心 D13.6～D13.10](server-implementation-plan.md#下轮媒体中心与统一调度)
 - [可执行的脱敏样例](../worker/testdata/node-v1-draft.json)含上报、响应、视频任务及让出请求。示例 ID、时间和数据来自模拟环境。测试 [TestDraftWireExamples](../worker/node_draft_test.go) 会校验字段、版本、预算与预设摘要。
 - [原有任务接口](media-verification-api.md)与[本机控制台](media-console.md)继续可用。
 
-## 1. Server Agent 先确认的四件事
+## 1. 双方对接约定
 
 1. 确认能力标识、心跳地址和节点绑定规则。一个安装实例只绑定一个 Server 实例和一个节点 ID。节点密钥的目录、任务种类和停用状态由 Server 核对。
 2. 确认视频领取响应的 `dispatch`、不可变预设和主动让出接口。按节点和尝试校验续租、输入、成品和报告。在数据库内原子分配，旧尝试即便有本地文件也无权提交。
 3. 确认原片复用授权、会话有效期和转移节点的条件。只有 Server 能决定重派。优先同机复用属于调度策略，不能让等待缓存的节点长期占用队列。
 4. 确认图片任务按授权筛选、全局传输并发、节点管理页面与可选 Compose 服务。全局大文件传输建议从单路试测，与每台机器的计算槽分开设置。
 
-以下路径相对 `NFM_SERVER_URL`，可保留反代子目录。新增能力和字段均为**联调草案**。正式变更应同时更新样例、两端测试与接口文档。
+以下路径相对 `NFM_SERVER_URL`，可保留反代子目录。本轮按构建 6 联调协议实现。四组既有样例保持原样。受管节点的可选执行方式上报见下文与两端回归测试。
 
 ## 2. 协商和上报
 
@@ -36,8 +36,9 @@
 - **视频**。统一调度继续使用 `POST /api/v1/media-checks/claim` 和 `X-NFM-Work-Bytes`。任务请求额外带 `X-NFM-Node-ID`，Server 须和当前密钥核对。无任务返回 `204`，可带 `Retry-After`。成功响应保留 `Date`、`attempt_id`、`lease_expires_ms` 等原字段，新增 `dispatch.node_id`。Server 在选择任务时要核对允许种类，不能仅靠领取请求是否包含预设来区分权限。
 - **预设**。心跳响应最多 16 个完整修订。Worker 下一次上报返回支持的 `profiles` 与不支持的 `rejected`，仅向 Server 申领支持的修订。评估与编码任务在 `dispatch.profile` 带完整设置，并与 `check.profile` 的名称及修订匹配。执行中保持原修订。修订算法见 [selectProfile](../worker/encode_config.go)。按结构体字段顺序紧凑序列化设置，线程数明确为正值，省略带 `omitempty` 的零值。限制帧率时在 JSON 前加 `frame-interval-selection-v1\n`，其中末尾为一个换行字节，再取 SHA-256 小写十六进制。可用样例中的 `course-avc` 对照。
 - **计算方式**。编码的 `dispatch.backends` 至少含 `cpu`。可另允许 `nvdec-nvenc`，仍受本地工具、云龙授权、可用时段和输出核验约束。仅 GPU 的任务当前拒领。CPU 镜像不会声明 GPU 或 HEIF 导出能力。
-- **图片**。继续用现有图片领取路径。`heif=1` 需要本机工具和 HEIF 接单权限。Server 还需按节点过滤预览与导出，Worker 在收到任务时会复核种类。每台最多一个图片消费者。领取路径为 `POST /api/v1/media-worker/gallery-images/claim?heif=0` 或相同路径的 `heif=1`，可附加短等待参数。
+- **图片**。继续用现有图片领取路径。`heif=1` 需要本机工具和 HEIF 接单权限。Server 按节点过滤预览与导出，Worker 在收到任务时会复核种类。每台最多一个图片消费者。领取路径为 `POST /api/v1/media-worker/gallery-images/claim?heif=0` 或相同路径的 `heif=1`，可附加短等待参数。
 - **让出与恢复**。接单后开工前复核，因本地资源或预设不匹配无法开工时，对归属明确的视频尝试调用 `POST /api/v1/media-checks/{check_id}/yield`。正文见样例 `yield`。返回 `204` 表示已释放，`409 media_check_lease_lost` 表示旧尝试已失效。未确认释放时由 Server 按租约裁决。重启后先核对实例、节点、资源和原任务尝试。已保存的报告可以幂等补交。其余任务需续租成功才恢复读写，不能给无力开工的尝试反复续租。
+- **可选执行记录**。服务端向受管节点声明 `media.worker.execution.v1`。支持此扩展且已绑定的 Worker 在压缩报告中发送 `report.execution_backend`，取 `cpu` 或 `nvdec-nvenc`。按实际成片方式记录，显卡忙时回退成功应报 `cpu`。旧 Worker、旧 Server、未协商和无结果的情况均可省略，原片核验和自动评估无需此字段。
 - **本机接单**。`auto` 按授权处理，`manual` 跳过自动评估与自动压缩，`paused` 暂停新领取。设置与修订存于 `node-intake.json`。本地限制和 Server 授权同时生效。`max_slots` 可设 1，已有共享资源调度的专用节点可设 2。`memory_reserve_bytes` 可设置额外可用内存下限，默认值 0 关闭此项。
 
 ## 4. 原片复用
@@ -69,7 +70,8 @@ sh deploy/check-container.sh nfm-media-worker:local
 | 本地与控制台 | Go 竞态测试、主机与 Linux amd64 静态检查通过。19 项前端测试、类型检查和生产构建通过。视觉与交互待用户验收 |
 | 专用媒体机隔离测试 | 58 项 Linux 顶层测试通过。含 HDD、横竖屏与旋转、可变帧率、时间戳抖动、HEIF、GPU 与资源回退。无明确色彩标记的合成片触发 `gpu_layout_differs` 并回退 CPU，明确标记 BT.709 的样片通过 GPU 编码与忙时回退。保留输出检查 |
 | 原 Server 的临时 HTTPS 实例 | 读取 57,952,526 字节并完成两段各 540 帧带音频的核验。模拟报告和写入偏移回执丢失，恢复后回传并回读 12,714,458 字节，SHA-256 一致。未连接生产 NAS |
-| 新节点模拟服务 | 两个独立身份争用同一任务仅一个取得执行权。旧尝试重启后停止读写。模拟命中原片副本时没有发起原片 GET。真实 Server 的原子领取和跨机重派仍需联调 |
+| 新节点模拟服务 | 两个独立身份争用同一任务仅一个取得执行权。旧尝试重启后停止读写。模拟命中原片副本时没有发起原片 GET。后续已用构建 6 Server 验证原子领取，跨物理机重派仍待测 |
+| 构建 6 双方联调 | 在专用媒体机临时 HTTPS 服务上测试，两个独立 Worker 只产生一份有效尝试。同节点编码未重复请求原片，成品回读摘要一致。新旧协议自动压缩均通过。样例与前一轮独立测试不同，见[分项记录](media-center-build6.md) |
 | Linux CPU 容器 | 1.5 核配额、1 GiB 内存下选择 1 个解码线程。挂载缺失、错误密钥权限、工具清单、本地编码和重启自检通过。测试镜像 FFmpeg 与 ffprobe 为 `6.1.1-3ubuntu5`，taskset 为 `2.39.3` |
 
 联调按旧协议回归、独立节点观察、受管手动任务、双节点竞争和故障恢复、自动任务的顺序推进。首次使用可丢弃样例，保留原片。先核对发布与分享连续性，再考虑自动清理。停止试验时暂停接单，核对所有未决尝试，保留原工作区和构建 5 的独立运行方式。

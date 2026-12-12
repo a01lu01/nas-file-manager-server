@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.0"
 
-var BuildNumber = "4"
+var BuildNumber = "5"
 
 var BuildRevision = "development"
 
@@ -48,6 +48,7 @@ type Server struct {
 	configPath       string
 	baseConfig       config.Config
 	settingsRevision string
+	restartDir       string
 	webVolumeRoots   []string
 	storageWatches   []watchStatus
 	applicationMu    sync.Mutex
@@ -94,7 +95,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, err
 	}
 	c = c.Snapshot()
-	s := &Server{config: c, baseConfig: c, configPath: configPath, roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1)}
+	s := &Server{config: c, baseConfig: c, configPath: configPath, restartDir: "/run/nfm-restart", roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1)}
 	if c.MediaVerification != nil {
 		s.mediaReaders = make(chan struct{}, max(1, c.MediaVerification.MaxReadStreams))
 	}
@@ -253,6 +254,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/nas/shares/{share}/permissions", s.nasSharePermissions)
 	s.mux.HandleFunc("POST /api/v1/nas/shares/{share}/permissions", s.nasSharePermissions)
 	s.mux.HandleFunc("POST /api/v1/admin/settings", s.saveSettings)
+	s.mux.HandleFunc("POST /api/v1/admin/settings/restart", s.restartSettings)
 	s.mux.HandleFunc("GET /api/v1/admin/applications", s.listApplications)
 	s.mux.HandleFunc("POST /api/v1/admin/applications", s.saveApplication)
 	s.mux.HandleFunc("POST /api/v1/file-deletions", s.submitDeletion)
@@ -457,7 +459,7 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusNotFound
 	case "invalid_storage_watch", "invalid_request", "invalid_path", "request_interrupted", "invalid_share_address":
 		status = http.StatusBadRequest
-	case "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "operation_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable", "video_replacement_output_in_use", "video_replacement_pending", "video_replacement_kept", "video_replacement_output_unavailable":
+	case "restart_busy", "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "operation_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable", "video_replacement_output_in_use", "video_replacement_pending", "video_replacement_kept", "video_replacement_output_unavailable":
 		status = http.StatusConflict
 	case "unsupported_file_type", "capability_unavailable", "nas_management_rejected", "video_format_required", "video_replacement_mp4_required", "media_report_invalid":
 		status = http.StatusUnprocessableEntity
@@ -618,6 +620,14 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := s.store.Ping(ctx); err != nil {
 		fail(w, r, "storage_failure")
+		return
+	}
+	if token := r.Header.Get("X-NFM-Restart"); token != "" {
+		if !s.sameOrigin(r) || !validReceipt(token) {
+			fail(w, r, "invalid_request")
+			return
+		}
+		send(w, http.StatusOK, map[string]string{"status": "ok", "restart": s.restartResult(ctx, token)})
 		return
 	}
 	s.health(w, r)

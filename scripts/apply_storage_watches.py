@@ -129,7 +129,8 @@ def override(bindings):
     ]}}}
 
 
-def read_settings(state, idle=False):
+def read_settings(state, idle=False, revision=None):
+    require((state / "nfm.db").resolve() == state / "nfm.db", "unexpected_storage")
     with closing(sqlite3.connect((state / "nfm.db").as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
         db.execute("BEGIN")
         if idle:
@@ -145,7 +146,12 @@ def read_settings(state, idle=False):
                 require(not db.execute("SELECT 1 FROM " + table + " WHERE " + cond + " LIMIT 1", args).fetchone(),
                         "active_tasks_try_later")
         row = db.execute("SELECT value FROM metadata WHERE key='web_administration_settings'").fetchone()
-        return json.loads(row[0]) if row and row[0] else {}
+        raw = (row[0] or "") if row else ""
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        if revision is not None:
+            require(hashlib.sha256(raw.encode()).hexdigest() == revision, "settings_changed")
+        return json.loads(raw) if raw else {}
 
 
 def run(*args):
@@ -173,9 +179,11 @@ def wait_healthy(name, expected, image):
     raise ValueError("service_not_healthy")
 
 
-def synchronize(name, apply):
+def synchronize(name, apply, *, revision=None, guard=None, progress=None):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name), "invalid_container_name")
     prior = inspect(name)
+    if guard:
+        guard(prior)
     labels = prior["Config"]["Labels"]
     require(labels["com.docker.compose.service"] == SERVICE and not prior["HostConfig"]["Privileged"]
             and prior["State"]["Health"]["Status"] == "healthy", "unexpected_service")
@@ -195,7 +203,7 @@ def synchronize(name, apply):
         config = json.loads(cfg.read_text(encoding="utf-8"))
         identity = config["nas"]["identity_directory"]
         require(current[identity] == ("/etc", False), "unexpected_identity_source")
-        saved = read_settings(state, idle)
+        saved = read_settings(state, idle, revision)
         return saved, plan(config, saved, share_index(index))
 
     saved, desired = read_plan(apply)
@@ -240,10 +248,15 @@ def synchronize(name, apply):
                 updated_config["image"] == prior["Config"]["Image"] and
                 json.loads(run("image", "inspect", updated_config["image"]))[0]["Id"] == prior["Image"],
                 "unexpected_compose_changes")
-    require(inspect(name)["Id"] == prior["Id"] and read_plan(True) == (saved, desired), "settings_changed")
+    latest = inspect(name)
+    if guard:
+        guard(latest)
+    require(latest["Id"] == prior["Id"] and read_plan(True) == (saved, desired), "settings_changed")
     start = ["up", "-d", "--no-build", "--pull", "never", "--no-deps", SERVICE]
-    run("stop", "-t", "20", name)
+    if progress:
+        progress("restarting")
     try:
+        run("stop", "-t", "20", name)
         require(read_plan(True) == (saved, desired), "settings_changed_during_restart")
         if changed:
             run(*updated, *start)
@@ -251,8 +264,13 @@ def synchronize(name, apply):
             run("start", name)
         wait_healthy(name, expected, prior["Image"])
     except Exception:
-        run(*previous, *start)
+        if changed:
+            run(*previous, *start)
+        else:
+            run("start", name)
         wait_healthy(name, current, prior["Image"])
+        if progress:
+            progress("restored")
         raise
     print("NFM Server healthy")
 

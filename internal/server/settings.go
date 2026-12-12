@@ -98,6 +98,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if auth.token != "" {
 		reply["volume_folders"] = s.volumeCatalog()
+		if auth.clientID == "" && s.settingsUser(auth.name) && s.restartAvailable() {
+			reply["restart_available"] = true
+			reply["mount_sync_needed"] = s.incompleteStorage(saved)
+		}
 		if a := s.baseConfig.Administration; a != nil && a.StorageWatches != nil {
 			statuses := slices.Clone(s.storageWatches)
 			for i, status := range statuses {

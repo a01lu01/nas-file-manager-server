@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { ChevronDown, FolderOpen, HardDrive, Plus, Trash2 } from 'lucide-react';
+import { CardHeading, FolderGroup, ListSearch, StatusBadge } from '../admin-ui';
+import { ChevronDown, FolderOpen, HardDrive, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Volume, VolumeLocation } from '../api';
 import type { Translate } from '../i18n';
 import { watchLocations, locationChoices, type SettingsResponse, type StorageWatch } from './settings-model';
@@ -57,55 +58,75 @@ export function StorageSection({
     setQuery('');
   }
   return (
-    <section className="settings-card">
-      <header className="settings-card-header">
-        <div className="settings-card-title">
-          <HardDrive size={18} />
-          <h3>
-            {t('settingsVolumes')} <span className="settings-count-pill">{volumes.length}</span>
-          </h3>
-        </div>
-        <input
-          type="search"
-          placeholder={t('search')}
-          aria-label={t('search')}
+    <section className="settings-card locations-card">
+      <CardHeading
+        icon={HardDrive}
+        title={t('settingsVolumes')}
+        count={volumes.length}
+        description={t('settingsFolderReadOnly')}
+      >
+        <ListSearch
+          label={t('locFind')}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          change={(value) => {
+            collapse([]);
+            setQuery(value);
+          }}
         />
-      </header>
+      </CardHeading>
       <div className="settings-card-body">
         <datalist id="storage-volumes">
           {known.map((id) => (
             <option key={id} value={id} />
           ))}
         </datalist>
-        {!volumes.length && <p>{t('settingsEmptyVolumes')}</p>}
+        {!volumes.length && <p className="settings-empty-inline">{t('settingsEmptyVolumes')}</p>}
         {volumes.map((v, i) => {
           const id = 'volume-' + i,
             choices = locationChoices(config, v.id);
           const used = v.locations.some((l) => linked(v, l).length);
-          const closed = collapsed.includes(i) && !query;
+          const closed = collapsed.includes(i);
           const update = (row: number, next: VolumeLocation) =>
             change(i, { locations: v.locations.map((l, k) => (k === row ? next : l)) });
+          const rows = v.locations
+            .map((l, j) => {
+              const choice = choices.find((c) => c.id === l.root_id);
+              const real = choice
+                ? [choice.label, l.directory].filter(Boolean).join('/')
+                : t('settingsFolderUnavailable') + ' · ' + (l.path || l.root_id);
+              return { l, j, choice, real };
+            })
+            .filter(({ l, real }) =>
+              [real, l.path, v.label, v.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+            );
           return (
-            <section className="location-group" key={id}>
-              <div className="location-tools">
+            <FolderGroup
+              key={id}
+              label={v.label || v.id || t('settingsVolumes')}
+              count={rows.length}
+              closed={closed}
+              toggle={() => {
+                collapse(closed ? collapsed.filter((n) => n !== i) : [...collapsed, i]);
+              }}
+              action={
                 <button
                   type="button"
-                  aria-expanded={!closed}
-                  onClick={() => collapse(closed ? collapsed.filter((n) => n !== i) : [...collapsed, i])}
+                  className="text-button"
+                  aria-expanded={!closed && open === id}
+                  onClick={() => {
+                    collapse(collapsed.filter((n) => n !== i));
+                    setOpen(!closed && open === id ? '' : id);
+                  }}
                 >
-                  <ChevronDown size={15} />
-                  <strong>{v.label || v.id || t('settingsVolumes')}</strong> · {v.locations.length}
+                  <Pencil size={14} aria-hidden="true" />
+                  {t('locEditVolume')}
                 </button>
-                <button type="button" className="text-button" onClick={() => setOpen(open === id ? '' : id)}>
-                  {t('settingsID')} / {t('settingsLabel')}
-                </button>
-              </div>
+              }
+            >
               {open === id && (
                 <div className="location-edit">
                   <label className="settings-field">
-                    {t('settingsID')}
+                    <span>{t('settingsID')}</span>
                     <input
                       data-field-id={id + '-id'}
                       list="storage-volumes"
@@ -116,7 +137,7 @@ export function StorageSection({
                     />
                   </label>
                   <label className="settings-field">
-                    {t('settingsLabel')}
+                    <span>{t('settingsLabel')}</span>
                     <input
                       data-field-id={id + '-label'}
                       value={v.label}
@@ -127,7 +148,8 @@ export function StorageSection({
                   </label>
                   <button
                     type="button"
-                    title={used ? t('usedByWatch') : t('delete')}
+                    className="text-button danger-text"
+                    title={used ? t('usedByWatch') : t('locRemoveVolume')}
                     disabled={busy || used}
                     onClick={() => {
                       setOpen('');
@@ -136,145 +158,146 @@ export function StorageSection({
                     }}
                   >
                     <Trash2 size={16} />
-                    {t('delete')}
+                    {t('locRemoveVolume')}
                   </button>
                 </div>
               )}
-              {!closed && (
-                <>
-                  <div className="location-head">
-                    {t('settingsLocationsTitle')} · {t('settingsVolumePath')}
-                  </div>
-                  {v.locations.map((l, j) => {
-                    const field = id + '-loc-' + j;
-                    const choice = choices.find((c) => c.id === l.root_id);
-                    const real = choice
-                      ? [choice.label, l.directory].filter(Boolean).join('/')
-                      : t('settingsFolderUnavailable') + ' · ' + (l.path || l.root_id);
-                    if (
-                      query &&
-                      !(l.path + ' ' + real + ' ' + v.label).toLowerCase().includes(query.trim().toLowerCase())
-                    )
-                      return null;
-                    const refs = linked(v, l),
-                      expanded = open === field;
-                    return (
-                      <div
-                        key={JSON.stringify([v.id, l.root_id, l.directory])}
-                        className={'location-line' + (recent.includes(l) ? ' is-new' : '')}
-                      >
+              {!!rows.length && (
+                <div className="location-head location-columns" aria-hidden="true">
+                  <span>{t('settingsLocationsTitle')}</span>
+                  <span>{t('settingsVolumePath')}</span>
+                  <span>{t('locLinked')}</span>
+                </div>
+              )}
+              {!rows.length && query.trim() && <p className="location-empty">{t('settingsNoFolders')}</p>}
+              {rows.map(({ l, j, choice, real }) => {
+                const field = id + '-loc-' + j;
+                const refs = linked(v, l),
+                  expanded = open === field;
+                return (
+                  <div
+                    key={JSON.stringify([v.id, l.root_id, l.directory])}
+                    className={'location-line' + (recent.includes(l) ? ' is-new' : '')}
+                  >
+                    <button
+                      type="button"
+                      className="location-summary location-columns"
+                      aria-expanded={expanded}
+                      onClick={() => setOpen(expanded ? '' : field)}
+                      title={t('settingsBrowseFolders')+' · '+real}
+                    >
+                      <span className="location-name">
+                        <FolderOpen size={17} aria-hidden="true" />
+                        <span>{real}</span>
+                        {recent.includes(l) && <StatusBadge tone="active">{t('locNew')}</StatusBadge>}
+                      </span>
+                      <span className="location-alias">
+                        {l.path !== real ? l.path || '/' : <span aria-hidden="true">—</span>}
+                      </span>
+                      <span className="location-refs">
+                        <span className="settings-count-pill">{refs.length}</span>
+                        <span className="location-mobile-label">{t('locLinked')}</span>
+                      </span>
+                      <ChevronDown size={15} aria-hidden="true" />
+                    </button>
+                    {expanded && (
+                      <div className="location-edit">
+                        <div className="settings-field">
+                          <span>{t('settingsWatchSource')}</span>
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={busy || !choice || choice.scoped || !!refs.length}
+                            data-field-id={field + '-root'}
+                            onClick={() => setPick(field)}
+                          >
+                            {real}
+                          </button>
+                        </div>
+                        {pick === field && choice && (
+                          <FolderPicker
+                            t={t}
+                            volume={v.id}
+                            choice={choice}
+                            initial={l.directory}
+                            onClose={() => setPick('')}
+                            onSelect={(value) => {
+                              update(j, value);
+                              setPick('');
+                            }}
+                          />
+                        )}
+                        <label className="settings-field">
+                          <span>{t('settingsVolumePath')}</span>
+                          <input
+                            data-field-id={field + '-path'}
+                            value={l.path}
+                            disabled={busy}
+                            onChange={(e) => update(j, { ...l, path: e.target.value })}
+                          />
+                        </label>
                         <button
                           type="button"
-                          className="location-summary"
-                          aria-expanded={expanded}
-                          onClick={() => setOpen(expanded ? '' : field)}
-                          title={t('settingsBrowseFolders')}
+                          className="text-button danger-text"
+                          disabled={busy || !!refs.length}
+                          title={refs.length ? t('usedByWatch') : undefined}
+                          onClick={() => {
+                            change(i, { locations: v.locations.filter((_, k) => k !== j) });
+                            setOpen('');
+                          }}
                         >
-                          <FolderOpen size={17} />
-                          <span>{real}</span>
-                          {real !== l.path && <span>{l.path || '/'}</span>}
-                          <small>
-                            {t('settingsWatches')} · {refs.length}
-                          </small>
-                          <ChevronDown size={15} />
+                          <Trash2 size={17} />
+                          {t('locRemove')}
                         </button>
-                        {expanded && (
-                          <div className="location-edit">
-                            <div className="settings-field">
-                              {t('settingsWatchSource')}
-                              <button
-                                type="button"
-                                className="button"
-                                disabled={busy || !choice || choice.scoped || !!refs.length}
-                                data-field-id={field + '-root'}
-                                onClick={() => setPick(field)}
-                              >
-                                {real}
-                              </button>
-                            </div>
-                            {pick === field && choice && (
-                              <FolderPicker
-                                t={t}
-                                volume={v.id}
-                                choice={choice}
-                                initial={l.directory}
-                                onClose={() => setPick('')}
-                                onSelect={(value) => {
-                                  update(j, value);
-                                  setPick('');
-                                }}
-                              />
-                            )}
-                            <label className="settings-field">
-                              {t('settingsVolumePath')}
-                              <input
-                                data-field-id={field + '-path'}
-                                value={l.path}
-                                disabled={busy}
-                                onChange={(e) => update(j, { ...l, path: e.target.value })}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              disabled={busy || !!refs.length}
-                              onClick={() => {
-                                change(i, { locations: v.locations.filter((_, k) => k !== j) });
-                                setOpen('');
-                              }}
-                            >
-                              <Trash2 size={17} />
-                              {t('delete')}
-                            </button>
-                            {!!refs.length && (
-                              <small>
-                                {t('usedByWatch')} ·{' '}
-                                {refs.map((w) => w.directory || t('settingsWatchEntire')).join('、')}
-                              </small>
-                            )}
-                          </div>
+                        {!!refs.length && (
+                          <small className="settings-location-hint">
+                            {t('usedByWatch')} ·{' '}
+                            {refs.map((w) => w.directory || t('settingsWatchEntire')).join('、')}
+                          </small>
                         )}
                       </div>
-                    );
-                  })}
-                  {recent.some((l) => v.locations.includes(l)) && (
-                    <div className="location-tools">
-                      {query && (
-                        <button type="button" className="text-button" onClick={() => setQuery('')}>
-                          {t('batchRecent')}
-                        </button>
-                      )}
-                      {!!initial.length && onWatches && (
-                        <button
-                          type="button"
-                          className="text-button"
-                          disabled={busy || watches.length >= 128}
-                          onClick={() => setBatch('listen')}
-                        >
-                          {t('reuseLocations', { n: Math.min(initial.length, 128 - watches.length) })}
-                        </button>
-                      )}
-                    </div>
+                    )}
+                  </div>
+                );
+              })}
+              {recent.some((l) => v.locations.includes(l)) && (
+                <div className="location-tools">
+                  {query && (
+                    <button type="button" className="text-button" onClick={() => setQuery('')}>
+                      {t('batchRecent')}
+                    </button>
                   )}
-                  <button
-                    type="button"
-                    className="location-add"
-                    data-field-id={id + '-locations'}
-                    disabled={busy || !v.id.trim()}
-                    onClick={() => setBatch(i)}
-                  >
-                    <Plus size={16} />
-                    {t('settingsAddLocation')}
-                  </button>
-                </>
+                  {!!initial.length && onWatches && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy || watches.length >= 128}
+                      onClick={() => setBatch('listen')}
+                    >
+                      {t('reuseLocations', { n: Math.min(initial.length, 128 - watches.length) })}
+                    </button>
+                  )}
+                </div>
               )}
-            </section>
+              <button
+                type="button"
+                className="location-add"
+                data-field-id={id + '-locations'}
+                disabled={busy || !v.id.trim()}
+                onClick={() => setBatch(i)}
+              >
+                <Plus size={16} />
+                {t('settingsAddLocation')}
+              </button>
+            </FolderGroup>
           );
         })}
-        <button type="button" className="button" disabled={busy} onClick={addVolume}>
-          <Plus size={16} />
-          {t('settingsAddVolume')}
-        </button>
-        <p className="settings-location-hint">{t('settingsFolderReadOnly')}</p>
+        <div className="location-actions">
+          <button type="button" className="button" disabled={busy} onClick={addVolume}>
+            <Plus size={16} />
+            {t('settingsAddVolume')}
+          </button>
+        </div>
         {batch !== undefined && (
           <BatchPicker
             config={config}

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Activity, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { CardHeading, FolderGroup, ListSearch, OptionSwitch, StatusBadge } from '../admin-ui';
+import { Activity, ChevronDown, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import type { Volume } from '../api';
 import type { Translate } from '../i18n';
 import { FolderPicker } from './FolderPicker';
@@ -9,9 +10,30 @@ import {
   watchKey,
   watchLocations,
   watchReason,
+  type WatchStatus,
   type StorageWatch,
   type SettingsResponse,
 } from './settings-model';
+
+const columns = ['watchJobsShort', 'watchSubmitShort', 'watchMediaShort'] as const;
+function watchCell(actual: WatchStatus | undefined, index: number, init: boolean) {
+  const field = flags[index][0];
+  if (!actual) return { label: '', tone: '' } as const;
+  if (!actual[field]) return { label: 'stateOff', tone: '' } as const;
+  if (actual[(['active_jobs', 'active_finalize', 'active_media'] as const)[index]])
+    return { label: 'settingsWatchRunning', tone: 'ok' } as const;
+  if (field === 'media' && init) return { label: 'watchInitializing', tone: 'active' } as const;
+  if (field === 'media' && actual.watch_count) return { label: 'watchPartial', tone: 'warn' } as const;
+  const reason =
+    field === 'media' ? actual.media_reason : field === 'finalize' ? actual.finalize_reason : undefined;
+  return {
+    label:
+      reason && ['write_denied', 'read_denied', 'watch_denied'].includes(reason)
+        ? 'locUnavailable'
+        : 'settingsWatchNotReady',
+    tone: 'danger',
+  } as const;
+}
 
 export function StorageWatches({
   t,
@@ -89,28 +111,41 @@ export function StorageWatches({
     setClosed([]);
   };
   return (
-    <section className="settings-card">
-      <div className="settings-card-header">
-        <div className="settings-card-title">
-          <Activity size={18} />
-          <h3>
-            {t('settingsWatches')} · {watches.length} / 128
-          </h3>
-        </div>
-        <input
-          type="search"
+    <section className="settings-card locations-card">
+      <CardHeading
+        icon={Activity}
+        title={t('settingsWatches')}
+        count={watches.length + ' / 128'}
+        description={t('settingsWatchScope')}
+      >
+        <ListSearch
+          label={t('locFindWatch')}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t('search')}
-          aria-label={t('search')}
+          change={(value) => {
+            setClosed([]);
+            setQuery(value);
+          }}
         />
-      </div>
+      </CardHeading>
       <div className="settings-card-body">
-        <p className="settings-location-hint">{t('settingsWatchScope')}</p>
-        <div className="location-tools tabs">
+        <div className="tasks-tabs location-filters" role="group" aria-label={t('settingsWatches')}>
           {['watchAll', 'watchProblem', 'watchPending'].map((name, n) => (
-            <button type="button" key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>
-              {t(name)} · {list.filter((r) => !n || (n === 1 ? r.problem : r.pending)).length}
+            <button
+              type="button"
+              key={name}
+              className={'tasks-tab' + (filter === name ? ' active' : '')}
+              aria-pressed={filter === name}
+              onClick={() => {
+                setClosed([]);
+                setFilter(name);
+              }}
+            >
+              {t(name)}{' '}
+              <span
+                className={'tasks-tab-pill' + (n === 1 && list.some((r) => r.problem) ? ' is-attention' : '')}
+              >
+                {list.filter((r) => !n || (n === 1 ? r.problem : r.pending)).length}
+              </span>
             </button>
           ))}
         </div>
@@ -120,177 +155,170 @@ export function StorageWatches({
           </button>
         )}
         {!shown.length && (
-          <p className="settings-location-hint">
+          <div className="location-empty">
             {t(watches.length ? 'settingsNoFolders' : 'settingsEmptyWatches')}
-          </p>
+            {(query || filter !== 'watchAll') && (
+              <button type="button" className="text-button" onClick={reset}>
+                {t('locReset')}
+              </button>
+            )}
+          </div>
         )}
         {Array.from(new Set(shown.map((r) => r.w.volume_id))).map((vol) => {
           const group = shown.filter((r) => r.w.volume_id === vol);
-          const hidden = closed.includes(vol) && !query;
+          const hidden = closed.includes(vol);
+          const volumeName = volumes.find((v) => v.id === vol)?.label || vol;
           return (
-            <section className="location-group" key={vol}>
-              <button
-                type="button"
-                className="location-tools"
-                aria-expanded={!hidden}
-                onClick={() => setClosed(hidden ? closed.filter((v) => v !== vol) : [...closed, vol])}
-              >
-                <ChevronDown size={15} />
-                {vol} · {group.length}
-              </button>
-              {!hidden &&
-                group.map(({ w, i, place, label, full, actual, init, problem, status }) => {
-                  function update(patch: Partial<StorageWatch>) {
-                    onChange(watches.map((other, k) => (i === k ? { ...w, ...patch } : other)));
-                  }
-                  const count = actual?.watch_limit
-                    ? ' · ' + actual.watch_count + '/' + actual.watch_limit
-                    : '';
-                  const scope = [w.location_directory, w.directory].filter(Boolean).join('/');
-                  return (
-                    <div
-                      key={watchKey(w) + '/' + w.directory}
-                      className={'location-line' + (recent.includes(w) ? ' is-new' : '')}
+            <FolderGroup
+              key={vol}
+              label={volumeName}
+              count={group.length}
+              closed={hidden}
+              toggle={() => {
+                setClosed(hidden ? closed.filter((v) => v !== vol) : [...closed, vol]);
+              }}
+            >
+              <div className="location-head watch-summary" aria-hidden="true">
+                <span>{t('locName')}</span>
+                {columns.map((key) => (
+                  <span key={key}>{t(key)}</span>
+                ))}
+              </div>
+              {group.map(({ w, i, place, label, full, actual, init, problem, status }) => {
+                function update(patch: Partial<StorageWatch>) {
+                  onChange(watches.map((other, k) => (i === k ? { ...w, ...patch } : other)));
+                }
+                const count = actual?.watch_limit
+                  ? ' · ' + actual.watch_count + '/' + actual.watch_limit
+                  : '';
+                const scope = [w.location_directory, w.directory].filter(Boolean).join('/');
+                const path = [label, w.directory].filter(Boolean).join('/');
+                const short = path.startsWith(volumeName + '/') ? path.slice(volumeName.length + 1) : path;
+                return (
+                  <div
+                    key={watchKey(w) + '/' + w.directory}
+                    className={'location-line' + (recent.includes(w) ? ' is-new' : '')}
+                  >
+                    <button
+                      type="button"
+                      className="location-summary watch-summary"
+                      data-field-id={'storage-watch-' + i}
+                      aria-expanded={open === i}
+                      onClick={() => setOpen(open === i ? -1 : i)}
                     >
-                      <button
-                        type="button"
-                        className="location-summary watch-summary"
-                        data-field-id={'storage-watch-' + i}
-                        aria-expanded={open === i}
-                        onClick={() => setOpen(open === i ? -1 : i)}
-                      >
-                        <span title={full}>
-                          {[label, w.directory].filter(Boolean).join('/')}
-                          {status && <small>{status}</small>}
-                        </span>
-                        {flags.map(([f], j) => {
-                          const enabled = actual?.[f],
-                            running =
-                              actual?.[(['active_jobs', 'active_finalize', 'active_media'] as const)[j]];
-                          const value = !actual
-                            ? '—'
-                            : !enabled
-                              ? t('stateOff')
-                              : running
-                                ? t('settingsWatchRunning')
-                                : f === 'media' && init
-                                  ? t('watchInitializing')
-                                  : f === 'media' && actual.watch_count
-                                    ? t('watchPartial')
-                                    : t('settingsWatchNotReady');
-                          return (
-                            <small
-                              key={f}
-                              className={enabled && !running && problem ? 'issue' : running ? 'ok' : ''}
-                            >
-                              {t(['watchJobsShort', 'watchSubmitShort', 'watchMediaShort'][j])}
-                              <b>
-                                {value}
-                                {f === 'media' && enabled && !running && count}
-                              </b>
-                            </small>
-                          );
-                        })}
-                        <ChevronDown size={16} />
-                      </button>
-                      {open === i && (
-                        <div className="location-edit watch-details">
-                          <span>
-                            {t('settingsWatchSource')} · {full}
+                      <span className="location-name" title={full}>
+                        <FolderOpen size={17} aria-hidden="true" />
+                        <span title={path}>{short}</span>
+                        {status && <StatusBadge tone={problem ? 'warn' : 'active'}>{status}</StatusBadge>}
+                      </span>
+                      {columns.map((key, j) => {
+                        const { label, tone } = watchCell(actual, j, init);
+                        return (
+                          <span className="watch-cell" key={key}>
+                            <span className="location-mobile-label">{t(key)}</span>
+                            {label ? <StatusBadge tone={tone}>{t(label)}</StatusBadge> : '—'}
                           </span>
-                          {!place && <p role="alert">{t('settingsWatchSourceMissing')}</p>}
-                          {actual?.finalize_reason && (
-                            <p role="status">
-                              {t('settingsWatchFinalize')} · {t(watchReason(actual.finalize_reason))}
-                            </p>
-                          )}
-                          {actual?.media && (
-                            <p>
-                              {t('watchProgress')}
-                              {count}
-                              {actual.media_reason && ' · ' + t(watchReason(actual.media_reason))}
-                            </p>
-                          )}
-                          <div className="bulk-options">
-                            {flags.map(([key, text]) => (
-                              <label key={key}>
-                                <input
-                                  type="checkbox"
-                                  checked={w[key]}
-                                  disabled={busy}
-                                  onChange={() =>
-                                    update(
-                                      key === 'media'
-                                        ? { media: !w.media, media_directory: undefined }
-                                        : { [key]: !w[key] },
-                                    )
-                                  }
-                                />
-                                {t(text)}
-                              </label>
-                            ))}
-                          </div>
-                          <div className="location-tools">
+                        );
+                      })}
+                      <ChevronDown size={16} />
+                    </button>
+                    {open === i && (
+                      <div className="location-edit watch-details">
+                        <div className="settings-info-strip">
+                          <span className="settings-info-label">{t('settingsWatchSource')}</span>
+                          <span className="settings-info-value">{full}</span>
+                        </div>
+                        {!place && <p role="alert">{t('settingsWatchSourceMissing')}</p>}
+                        {actual?.finalize_reason && (
+                          <p className="location-reason" role="status">
+                            {t('settingsWatchFinalize')} · {t(watchReason(actual.finalize_reason))}
+                          </p>
+                        )}
+                        {actual?.media && (
+                          <p className={actual.media_reason ? 'location-reason' : ''}>
+                            {t('watchProgress')}
+                            {count}
+                            {actual.media_reason && ' · ' + t(watchReason(actual.media_reason))}
+                          </p>
+                        )}
+                        <div className="bulk-options">
+                          {flags.map(([key, text]) => (
+                            <OptionSwitch
+                              key={key}
+                              checked={w[key]}
+                              disabled={busy}
+                              label={t(text)}
+                              change={(next) =>
+                                update(
+                                  key === 'media'
+                                    ? { media: next, media_directory: undefined }
+                                    : { [key]: next },
+                                )
+                              }
+                            />
+                          ))}
+                        </div>
+                        <div className="location-tools">
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={!place || busy}
+                            onClick={() => setPicker('directory')}
+                          >
+                            {w.directory || t('settingsWatchEntire')}
+                          </button>
+                          {w.media && (
                             <button
                               type="button"
                               className="button"
-                              disabled={!place || busy}
-                              onClick={() => setPicker('directory')}
+                              disabled={busy || !place}
+                              onClick={() => setPicker('media')}
                             >
-                              {w.directory || t('settingsWatchEntire')}
+                              {t('onlyMedia')} · {w.media_directory || t('settingsWatchEntire')}
                             </button>
-                            {w.media && (
-                              <button
-                                type="button"
-                                className="button"
-                                disabled={busy || !place}
-                                onClick={() => setPicker('media')}
-                              >
-                                {t('onlyMedia')} · {w.media_directory || t('settingsWatchEntire')}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="text-button"
-                              disabled={busy}
-                              onClick={() => {
-                                setOpen(-1);
-                                onChange(watches.filter((_, idx) => idx !== i));
-                              }}
-                            >
-                              <Trash2 size={16} />
-                              {t('settingsRemoveWatch')}
-                            </button>
-                          </div>
-                          {place && picker && picker !== 'batch' && (
-                            <FolderPicker
-                              t={t}
-                              choice={{
-                                ...place.choice,
-                                path: [place.choice.path, picker === 'media' && w.directory]
-                                  .filter(Boolean)
-                                  .join('/'),
-                              }}
-                              volume={vol}
-                              sourceBase={picker === 'media' ? scope : w.location_directory}
-                              initial={picker === 'media' ? w.media_directory : w.directory}
-                              onClose={() => setPicker(undefined)}
-                              onSelect={(loc) => {
-                                update(
-                                  picker === 'media'
-                                    ? { media_directory: loc.directory }
-                                    : { directory: loc.directory || '', media_directory: undefined },
-                                );
-                                setPicker(undefined);
-                              }}
-                            />
                           )}
+                          <button
+                            type="button"
+                            className="text-button danger-text"
+                            disabled={busy}
+                            onClick={() => {
+                              setOpen(-1);
+                              onChange(watches.filter((_, idx) => idx !== i));
+                            }}
+                          >
+                            <Trash2 size={16} />
+                            {t('settingsRemoveWatch')}
+                          </button>
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-            </section>
+                        {place && picker && picker !== 'batch' && (
+                          <FolderPicker
+                            t={t}
+                            choice={{
+                              ...place.choice,
+                              path: [place.choice.path, picker === 'media' && w.directory]
+                                .filter(Boolean)
+                                .join('/'),
+                            }}
+                            volume={vol}
+                            sourceBase={picker === 'media' ? scope : w.location_directory}
+                            initial={picker === 'media' ? w.media_directory : w.directory}
+                            onClose={() => setPicker(undefined)}
+                            onSelect={(loc) => {
+                              update(
+                                picker === 'media'
+                                  ? { media_directory: loc.directory }
+                                  : { directory: loc.directory || '', media_directory: undefined },
+                              );
+                              setPicker(undefined);
+                            }}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </FolderGroup>
           );
         })}
         {!!recent.length && (filter !== 'watchAll' || query) && (

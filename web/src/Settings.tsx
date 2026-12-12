@@ -38,7 +38,6 @@ import {
   type ValidationIssue,
   type Watch,
 } from './settings/settings-model';
-import './settings.css';
 
 const NasAccounts = lazy(() => import('./NasAccounts'));
 

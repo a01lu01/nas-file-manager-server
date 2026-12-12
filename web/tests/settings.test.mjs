@@ -544,3 +544,35 @@ test('editing existing presets preserves absent limits and never restores defaul
   assert.equal(loaded.editablePreset().max_fps,30);
   assert.equal(loaded.editablePreset({settings:{...original,max_fps:24}}).max_fps,24);
 });
+
+test('mapped locations and watches share a searchable, expandable layout with per-feature status', () => {
+  const config = sampleConfig({
+    volume_folders: { volume1: [{ id: 'root-a', path: 'Courses', watchable: true }] },
+    storage_policy: { active: [] },
+  });
+  const volumes = [{ ...config.volumes[0], locations: [{root_id:'root-a', path:'Campus'}] }];
+  const source = loaded.watchLocations(config, volumes)[0].source;
+  const watches = ['a','b'].map(directory => ({...source,directory,jobs:true,media:true,finalize:true}));
+  config.settings.storage_watches = watches;
+  config.storage_policy.active = [
+    {...watches[0],active_jobs:true,active_finalize:false,finalize_reason:'write_denied',active_media:true},
+    {...watches[1],active_jobs:true,active_finalize:true,active_media:false,media_reason:'watch_limit',watch_count:12,watch_limit:12},
+  ];
+  for (const lang of languages) {
+    const t = translator(lang);
+    const loc = renderStorage(lang,{config,volumes,watches,busy:false,onChangeVolumes(){}});
+    const mon = renderMonitoring(lang,{config,volumes,storageWatches:watches,watches:config.watches,registration:{},busy:false,onChangeStorageWatches(){},onChangeWatches(){},onChangeRegistration(){}});
+    for(const page of [loc,mon]) {
+      assert.match(page, /search admin-search/);
+      assert.match(page, /settings-accordion-title/);
+      assert.match(page, /settings-count-pill/);
+      assert.match(page, /location-add/);
+    }
+    assert.ok(loc.includes(t('locFind')) && loc.includes('Courses') && loc.includes('Campus'));
+    assert.ok(mon.includes(t('locFindWatch')) && mon.includes(t('locUnavailable')) && mon.includes(t('watchPartial')));
+    assert.equal((mon.match(/class="location-head watch-summary"/g)??[]).length, 1);
+    assert.equal((mon.match(/class="watch-cell"/g)??[]).length, 6);
+    assert.ok(mon.includes('monitor-badge is-danger') && mon.includes('monitor-badge is-warn'));
+    assert.ok(mon.lastIndexOf(t('settingsAddWatch')) > mon.lastIndexOf('storage-watch-1'));
+  }
+});

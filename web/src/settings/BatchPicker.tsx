@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronRight, Folder, X } from 'lucide-react';
 import type { Translate } from '../i18n';
 import { query, request, reason, type Volume, type VolumeLocation } from '../api';
+import { ListSearch, OptionSwitch } from '../admin-ui';
 import { Breadcrumb, Modal, ErrorMessage } from '../components';
 import {
   chooseLocation,
@@ -20,7 +21,9 @@ export const flags = [
   ['finalize', 'settingsWatchFinalize'],
   ['media', 'settingsWatchMedia'],
 ] as const;
-type Place = ReturnType<typeof watchLocations>[number] & { choice: import('./settings-model').LocationChoice };
+type Place = ReturnType<typeof watchLocations>[number] & {
+  choice: import('./settings-model').LocationChoice;
+};
 type Entry = { place: Place; dir: string; label: string };
 const key = (e: Entry) => JSON.stringify([e.place.key, e.dir]);
 const loc = (e: Entry) => chooseLocation(e.place.choice, e.dir);
@@ -49,7 +52,9 @@ export function BatchPicker({
   const submitted = useRef(false);
   const roots: Place[] = volume
     ? locationChoices(config, volume.id)
-        .filter((c) => !config.storage_policy || config.volume_folders?.[volume.id]?.some((x) => x.id === c.id))
+        .filter(
+          (c) => !config.storage_policy || config.volume_folders?.[volume.id]?.some((x) => x.id === c.id),
+        )
         .map((choice) => ({
           key: choice.id,
           choice,
@@ -136,7 +141,9 @@ export function BatchPicker({
     volume
       ? {
           storage_watches: watches,
-          volumes: volumes.map((v) => (v === volume ? { ...v, locations: [...v.locations, ...locations] } : v)),
+          volumes: volumes.map((v) =>
+            v === volume ? { ...v, locations: [...v.locations, ...locations] } : v,
+          ),
         }
       : { volumes, storage_watches: [...watches, ...added] },
   );
@@ -171,14 +178,22 @@ export function BatchPicker({
                 <div>
                   {path(e.place.choice.label, e.dir)}
                   {volume && (
-                    <input
-                      aria-label={t('settingsVolumePath')}
-                      value={locations[i].path}
-                      onChange={(v) => setAliases({ ...aliases, [key(e)]: v.target.value })}
-                    />
+                    <label className="settings-field">
+                      <span>{t('settingsVolumePath')}</span>
+                      <input
+                        aria-label={t('settingsVolumePath')}
+                        value={locations[i].path}
+                        onChange={(v) => setAliases({ ...aliases, [key(e)]: v.target.value })}
+                      />
+                    </label>
                   )}
                 </div>
-                <button type="button" aria-label={t('delete')} onClick={() => toggle(e)}>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={t('delete')}
+                  onClick={() => toggle(e)}
+                >
                   <X size={16} />
                 </button>
               </div>
@@ -194,13 +209,7 @@ export function BatchPicker({
                 navigate={(s) => navigate(place, s === '.' ? '' : s)}
               />
             )}
-            <input
-              type="search"
-              aria-label={t('search')}
-              placeholder={t('search')}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
+            <ListSearch label={t('search')} value={filter} change={setFilter} />
             <button
               type="button"
               className="text-button"
@@ -249,6 +258,7 @@ export function BatchPicker({
                   <ErrorMessage t={t} code={error} />
                   <button
                     type="button"
+                    className="text-button"
                     onClick={() => {
                       setLoading(true);
                       setError('');
@@ -279,17 +289,17 @@ export function BatchPicker({
           <>
             <div className="bulk-options">
               {flags.map(([f, label]) => (
-                <label key={f}>
-                  <input
-                    type="checkbox"
-                    checked={opts[f]}
-                    onChange={() => setOpts({ ...opts, [f]: !opts[f] })}
-                  />
-                  {t(label)}
-                </label>
+                <OptionSwitch
+                  key={f}
+                  label={t(label)}
+                  checked={opts[f]}
+                  change={(value) => setOpts({ ...opts, [f]: value })}
+                />
               ))}
             </div>
-            <small>{t(opts.finalize ? 'watchWritable' : opts.media ? 'watchReadOnly' : 'watchNoLocal')}</small>
+            <small>
+              {t(opts.finalize ? 'watchWritable' : opts.media ? 'watchReadOnly' : 'watchNoLocal')}
+            </small>
           </>
         )}
         {!!checked.length && issue && <p role="alert">{t(issue.messageKey)}</p>}

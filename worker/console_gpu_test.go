@@ -106,3 +106,22 @@ func TestConsoleNodeProbeShared(t *testing.T) {
 		t.Fatal("cancelled sample")
 	}
 }
+
+func TestConsoleCPUDeltas(t *testing.T) {
+	var s sampler
+	if s.cpuDelta(300, 100) != nil {
+		t.Fatal("no first baseline")
+	}
+	if load := s.cpuDelta(400, 175); load == nil || *load != 25 {
+		t.Fatal("load")
+	}
+	if load := s.cpuDelta(450, 225); load == nil || *load != 0 {
+		t.Fatal("idle")
+	}
+	if load := s.cpuDelta(500, 225); load == nil || *load != 100 {
+		t.Fatal("full")
+	}
+	if s.cpuDelta(1, 0) != nil || s.cpuDelta(1, 0) != nil || s.cpuDelta(3, 5) != nil {
+		t.Fatal("counter reset")
+	}
+}

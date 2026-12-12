@@ -27,32 +27,50 @@ type sampler struct {
 	probe       func(context.Context) []adapterSample
 }
 
+// CPU load is a delta across two snapshots of the same counters.
+func (s *sampler) cpuLoad() *float64 {
+	f, err := os.Open("/proc/stat")
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var v [8]uint64
+	if n, _ := fmt.Fscanf(f, "cpu %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]); n != 8 {
+		return nil
+	}
+	var total uint64
+	for _, value := range v {
+		total += value
+	}
+	return s.cpuDelta(total, v[3]+v[4])
+}
+
+func (s *sampler) cpuDelta(total, idle uint64) *float64 {
+	lastTotal, lastIdle := s.total, s.idle
+	s.total, s.idle = total, idle
+	if lastTotal == 0 || total <= lastTotal || idle < lastIdle || idle-lastIdle > total-lastTotal {
+		return nil
+	}
+	used := 100 * (1 - float64(idle-lastIdle)/float64(total-lastTotal))
+	return &used
+}
+
 // Only the authenticated node page samples the host. Share one bounded
 // driver query across tabs, outside the activity, job and session locks.
 func (s *sampler) sample(ctx context.Context) hostSample {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if time.Since(s.last) < 3*time.Second {
+	now := time.Now()
+	age := now.Sub(s.last)
+	if age < 3*time.Second {
 		return s.stats
 	}
-	s.last = time.Now()
-	s.stats = hostSample{SampledAt: s.last.UnixMilli(), Available: -1}
-	if f, err := os.Open("/proc/stat"); err == nil {
-		defer f.Close()
-		var v [8]uint64
-		if n, _ := fmt.Fscanf(f, "cpu %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]); n == 8 {
-			var total uint64
-			for _, value := range v {
-				total += value
-			}
-			idle := v[3] + v[4]
-			if s.total > 0 && total > s.total && idle >= s.idle && idle-s.idle <= total-s.total {
-				used := 100 * (1 - float64(idle-s.idle)/float64(total-s.total))
-				s.stats.CPU = &used
-			}
-			s.total, s.idle = total, idle
-		}
+	// A long gap between visits must not turn the first reading into a
+	// several-hour average. Use a short baseline overlapping the GPU query.
+	if age > 15*time.Second {
+		s.total, s.idle = 0, 0
 	}
+	s.stats = hostSample{SampledAt: now.UnixMilli(), Available: -1, CPU: s.cpuLoad()}
 	if f, err := os.Open("/proc/meminfo"); err == nil {
 		defer f.Close()
 		scan := bufio.NewScanner(f)
@@ -77,6 +95,23 @@ func (s *sampler) sample(ctx context.Context) hostSample {
 	bounded, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	defer cancel()
 	s.stats.Adapters = probe(bounded)
+	if s.stats.CPU == nil && s.total > 0 && ctx.Err() == nil {
+		if wait := 200*time.Millisecond - time.Since(now); wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+			}
+		}
+		if ctx.Err() == nil {
+			s.stats.CPU = s.cpuLoad()
+		}
+	}
+	// Don't reuse an interrupted tab's partial snapshot in a new request.
+	if ctx.Err() == nil {
+		s.last = now
+	} else {
+		s.last = time.Time{}
+	}
 	return s.stats
 }
 

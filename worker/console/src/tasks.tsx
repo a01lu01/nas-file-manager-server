@@ -83,7 +83,17 @@ function Savings({ row, t }: { row: Task; t: T }) {
   )
 }
 type Props = { view: View; t: T; lang: string; all?: () => void }
-export function Running({ view, t, home }: Pick<Props, 'view' | 't'> & { home?: string }) {
+export function Running({
+  view,
+  t,
+  home,
+  remote = false,
+}: {
+  view: Pick<View, 'now' | 'running'>
+  t: T
+  home?: string
+  remote?: boolean
+}) {
   return (
     <section className="tasks-card" aria-label={t('current')}>
       <div className="tasks-toolbar">
@@ -91,7 +101,7 @@ export function Running({ view, t, home }: Pick<Props, 'view' | 't'> & { home?: 
           <ListTodo size={17} />
           <div className="tasks-type-meta">
             <strong>{t('current')}</strong>
-            <span className="tasks-path-sub">{t('localOnly')}</span>
+            <span className="tasks-path-sub">{t(remote ? 'remoteOnly' : 'localOnly')}</span>
           </div>
         </div>
         {home && (

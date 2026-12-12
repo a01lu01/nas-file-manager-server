@@ -53,15 +53,20 @@ export interface Task {
     gpu_cq?: number
   }
 }
-export interface View {
-  now: number
+export interface Adapter {
+  index: number
+  name: string
+  load: number | null
+  used: number | null
+  total: number | null
+  encode: number | null
+  decode: number | null
+}
+
+interface Resources {
   node: string
   running: Task[]
-  history: Task[]
-  warnings: string[]
   used: number
-  lastNAS: number
-  home: string
   capacity: number
   quota: number
   free: number
@@ -72,7 +77,27 @@ export interface View {
   gpu?: string
   gpuCQ?: number
   heif: boolean
-  system: { cpu: number | null; ram: number; available: number }
+  system: {
+    sampledAt?: number
+    cpu: number | null
+    ram: number
+    available: number
+    adapters?: Adapter[]
+  }
+}
+
+export interface NodeSnapshot extends Resources {
+  id: string
+  online: boolean
+}
+
+export interface View extends Resources {
+  now: number
+  history: Task[]
+  warnings: string[]
+  lastNAS: number
+  home: string
+  nodes?: NodeSnapshot[]
 }
 
 export async function call<T>(

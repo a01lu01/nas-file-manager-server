@@ -1,98 +1,302 @@
-import { Activity, Cpu, Server } from 'lucide-react'
-import { bytes, stamp, type View } from './model'
+import { useState } from 'react'
+import { Activity, Check, Cpu, Server } from 'lucide-react'
+import { bytes, stamp, type NodeSnapshot, type View } from './model'
+import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } from './node-metrics'
 import { Refresh, OpenNAS, type Controls } from './shell'
 import { Running } from './tasks'
+import type { T } from './text'
 
-export function Node({
-  view: v,
+type NodeProps = Controls & { view: View; lang: string; online: boolean }
+
+function Availability({ state, t }: { state: ReturnType<typeof nodeState>; t: T }) {
+  return (
+    <span
+      className={'status ' + (state === 'availableNode' ? 'status-completed' : 'status-needs_verification')}
+    >
+      {t(state)}
+    </span>
+  )
+}
+
+function Compare({
+  nodes,
+  selected,
+  choose,
   t,
-  lang,
-  refresh,
-  loading,
   online,
-}: Controls & { view: View; lang: string; online: boolean }) {
-  const { cpu, ram, available } = v.system
-  const meters = [
-    ['CPU', cpu, typeof cpu === 'number' ? cpu.toFixed(1) + '%' : '—'],
-    [
-      t('ram'),
-      ram && available ? 100 * (1 - available / ram) : null,
-      ram && available ? bytes(ram - available) + ' / ' + bytes(ram) : '—',
-    ],
-    [
-      t('quota'),
-      v.used >= 0 && v.quota > 0 ? (100 * v.used) / v.quota : null,
-      bytes(v.used) + ' / ' + bytes(v.quota),
-    ],
-  ] as const
+  now,
+}: {
+  nodes: NodeSnapshot[]
+  selected: string
+  choose: (id: string) => void
+  t: T
+  online: boolean
+  now: number
+}) {
+  const labels = [t('node'), t('nodeStatus'), t('usedSlots'), 'CPU', t('ram'), 'GPU', t('memoryGPU')]
+  return (
+    <section className="settings-card">
+      <div className="settings-card-header">
+        <div className="settings-card-title">
+          <Server size={18} aria-hidden="true" />
+          <div>
+            <h3>
+              {t('hosts')} <span className="settings-count-pill">{nodes.length}</span>
+            </h3>
+            {nodes.some((n) => (n.system.adapters?.length ?? 0) > 1) && (
+              <p className="settings-card-desc">{t('peakAdapter')}</p>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="tasks-table-wrap node-compare">
+        <table className="tasks-table" aria-label={t('hosts')}>
+          <thead>
+            <tr>
+              {labels.map((name) => (
+                <th key={name} scope="col">
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {nodes.map((node) => {
+              const state = nodeState(node, online, now)
+              const live = state === 'availableNode'
+              const metrics = counters(node)
+              const active = node.id === selected
+              return (
+                <tr key={node.id} data-active={active}>
+                  <td>
+                    <button
+                      className="button node-choose"
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => choose(node.id)}
+                    >
+                      {active ? (
+                        <Check size={15} aria-hidden="true" />
+                      ) : (
+                        <Server size={15} aria-hidden="true" />
+                      )}
+                      <span>
+                        {node.node}
+                        {node.id === 'local' && ' · ' + t('host')}
+                      </span>
+                    </button>
+                  </td>
+                  <td data-label={labels[1]}>
+                    <Availability state={state} t={t} />
+                  </td>
+                  <td data-label={labels[2]}>{live ? node.running.length + ' / ' + node.capacity : '—'}</td>
+                  {[metrics.cpu, metrics.ram, metrics.gpu, metrics.vram].map((value, i) => (
+                    <td key={labels[i + 3]} data-label={labels[i + 3]} className="tasks-num-cell">
+                      {displayPercent(live ? value : null)}
+                    </td>
+                  ))}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function Ring({ title, value, detail }: { title: string; value: number | null; detail: string }) {
+  const text = displayPercent(value)
+  return (
+    <div className="node-reading">
+      <div
+        className="node-ring"
+        role={value === null ? 'img' : 'meter'}
+        aria-label={value === null ? title + ' · ' + detail : title}
+        aria-valuemin={value === null ? undefined : 0}
+        aria-valuemax={value === null ? undefined : 100}
+        aria-valuenow={value ?? undefined}
+        aria-valuetext={value === null ? undefined : text}
+      >
+        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+          <circle className="node-track" cx="50" cy="50" r="46" />
+          {value !== null && value > 0 && (
+            <circle
+              className="node-arc"
+              cx="50"
+              cy="50"
+              r="46"
+              pathLength="100"
+              strokeLinecap={value < 2.5 || value > 97.5 ? 'butt' : 'round'}
+              strokeDasharray="100 100"
+              strokeDashoffset={100 - value}
+              transform="rotate(-90 50 50)"
+            />
+          )}
+        </svg>
+        <div className="node-ring-text" aria-hidden="true">
+          <strong>{text}</strong>
+          <span>{title}</span>
+        </div>
+      </div>
+      <span className="settings-card-desc">{detail}</span>
+    </div>
+  )
+}
+
+function Resources({ node, t, lang }: { node: NodeSnapshot; t: T; lang: string }) {
+  const [device, choose] = useState(0)
+  const { ram, available, adapters = [], sampledAt } = node.system
+  const card = pickAdapter(adapters, device)
+  const metrics = counters(node, card)
+  const noSample = t('noSample')
+  const pair = (used: number, total: number) => bytes(used) + ' / ' + bytes(total)
+  return (
+    <section className="settings-card">
+      <div className="settings-card-header">
+        <div className="settings-card-title">
+          <Activity size={18} aria-hidden="true" />
+          <div>
+            <h3>{t('utilization')}</h3>
+            <p className="settings-card-desc">{t('nodeMetricsHint')}</p>
+          </div>
+        </div>
+        <div className="settings-hero-input-row">
+          {sampledAt ? (
+            <span className="settings-card-desc">
+              {t('updated', { time: new Date(sampledAt).toLocaleTimeString(lang, { hour12: false }) })}
+            </span>
+          ) : null}
+          {adapters.length > 1 && (
+            <label className="settings-field">
+              {t('device')}
+              <select value={card.index} onChange={(e) => choose(Number(e.target.value))}>
+                {adapters.map((d) => (
+                  <option key={d.index} value={d.index}>
+                    GPU {d.index} · {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      </div>
+      <div className="settings-card-body">
+        <div className="node-rings">
+          <Ring
+            title="CPU"
+            value={metrics.cpu}
+            detail={metrics.cpu === null ? t('loadingSample') : t('wholeHost')}
+          />
+          <Ring
+            title={t('ram')}
+            value={metrics.ram}
+            detail={metrics.ram === null ? noSample : pair(ram - available, ram)}
+          />
+          <Ring title="GPU" value={metrics.gpu} detail={card?.name || noSample} />
+          <Ring
+            title={t('memoryGPU')}
+            value={metrics.vram}
+            detail={
+              metrics.vram === null || card?.used == null || card.total == null
+                ? noSample
+                : pair(card.used, card.total)
+            }
+          />
+          <Ring
+            title={t('workspace')}
+            value={metrics.workspace}
+            detail={metrics.workspace === null ? t('noEstimate') : pair(node.used, node.quota)}
+          />
+        </div>
+        {card && (card.encode != null || card.decode != null) && (
+          <div className="settings-info-strip">
+            <span className="settings-info-label">{t('driverLoad')}</span>
+            <span className="settings-info-value">{displayPercent(card.encode)}</span>
+            <span className="settings-info-label">{t('driverDecode')}</span>
+            <span className="settings-info-value">{displayPercent(card.decode)}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
   const capabilities = [
-    [t('slots'), v.running.length + ' / ' + v.capacity],
     [t('disk'), bytes(v.free)],
     [t('reserve'), bytes(v.reserve)],
+    [t('quota'), bytes(v.quota)],
     ['FFmpeg', v.tool],
     [t('decoder'), String(v.threads)],
     [t('encoder'), v.encoders.join(' · ') || '—'],
-    ['NVENC', v.gpu ? v.gpu + ' · CQ ' + v.gpuCQ : t('disabled')],
+    ['NVENC', v.gpu ? v.gpu + (v.gpuCQ != null ? ' · CQ ' + v.gpuCQ : '') : t('disabled')],
     ['HEIC / HEIF', t(v.heif ? 'enabled' : 'disabled')],
   ]
   return (
+    <section className="settings-card">
+      <div className="settings-card-header">
+        <div className="settings-card-title">
+          <Cpu size={18} aria-hidden="true" />
+          <h3>{t('nodeCapacity')}</h3>
+        </div>
+      </div>
+      <div className="settings-card-body">
+        <div className="settings-grid-two">
+          {capabilities.map(([key, value]) => (
+            <div key={key} className="settings-info-strip">
+              <span className="settings-info-label">{key}</span>
+              <span className="settings-info-value">{value}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+export function Node({ view, t, lang, refresh, loading, online }: NodeProps) {
+  const [picked, choose] = useState('local')
+  const nodes = nodeList(view)
+  const node = pickNode(nodes, picked)
+  const state = nodeState(node, online, view.now)
+  const live = state === 'availableNode'
+  const local = node.id === 'local'
+  return (
     <div className="settings-page">
+      {nodes.length > 1 && (
+        <Compare nodes={nodes} selected={node.id} choose={choose} t={t} online={online} now={view.now} />
+      )}
       <section className="settings-hero">
         <div className="settings-hero-intro">
           <div className="settings-hero-heading">
-            <Server size={18} />
-            <h2>{v.node}</h2>
-            {online && <span className="status status-completed">{t('online')}</span>}
+            <Server size={18} aria-hidden="true" />
+            <h2 className="node-hostname">{node.node}</h2>
+            {local && <span className="status">{t('host')}</span>}
+            <Availability state={state} t={t} />
           </div>
-          <p className="settings-hero-desc">{t('limited')}</p>
+          {live && (
+            <p className="settings-hero-desc">
+              {t('usedSlots')} {node.running.length} / {node.capacity}
+            </p>
+          )}
           <div className="settings-hero-active">
-            <span>{t('lastNAS')}</span>
-            <code>{stamp(v.lastNAS, lang)}</code>
+            <span>{t(local ? 'lastNAS' : 'lastSample')}</span>
+            <code>{stamp(local ? view.lastNAS : (node.system.sampledAt ?? 0), lang)}</code>
           </div>
         </div>
         <div className="settings-hero-input-row">
           <Refresh {...{ t, loading, refresh }} />
-          <OpenNAS home={v.home} t={t} />
+          <OpenNAS home={view.home} t={t} />
         </div>
       </section>
-      <section className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title">
-            <Activity size={18} />
-            <h3>{t('utilization')}</h3>
-          </div>
-        </div>
-        <div className="settings-card-body">
-          {meters.map(([title, amount, value]) => (
-            <div key={title}>
-              <div className="task-heading">
-                <strong>{title}</strong>
-                <span className="tasks-num-cell">{value}</span>
-              </div>
-              <progress value={amount ?? 0} aria-label={title} max={100} />
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="settings-card">
-        <div className="settings-card-header">
-          <div className="settings-card-title">
-            <Cpu size={18} />
-            <h3>{t('nodeCapacity')}</h3>
-          </div>
-        </div>
-        <div className="settings-card-body">
-          <div className="settings-grid-two">
-            {capabilities.map(([key, value]) => (
-              <div key={key} className="settings-info-strip">
-                <span className="settings-info-label">{key}</span>
-                <span className="settings-info-value">{value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-      <Running view={v} t={t} />
+      {live && (
+        <>
+          <Resources key={node.id} node={node} t={t} lang={lang} />
+          <Running view={{ now: view.now, running: node.running }} t={t} remote={!local} />
+          <Capabilities node={node} t={t} />
+        </>
+      )}
     </div>
   )
 }

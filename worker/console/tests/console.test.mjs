@@ -9,14 +9,15 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  export * from './src/model'
+ export * from './src/node-metrics'
  export * from './src/text'
  import {renderToStaticMarkup} from 'react-dom/server'
  import {Running,History,TaskPage} from './src/tasks'
  export {matchesGroup} from './src/tasks'
  export {translator as serverTranslator} from '../../web/src/i18n'
  import {Shell,Login} from './src/shell'
- export function layout(page,view,lib,lang,theme,ssh=true) {
-  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'4',ssh},online:true}
+ export function layout(page,view,lib,lang,theme,ssh=true,online=true) {
+  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh},online}
   if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
   const body=page==='profiles'?<Profiles {...props} lib={lib}/>:page==='node'?<Node {...props}/>:<TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
   return renderToStaticMarkup(<Shell {...props} node={view.node} page={page}>{body}</Shell>)
@@ -25,7 +26,7 @@ const bundle = await build({
  import {Node} from './src/node'
  import {translator} from './src/text'
  export function render(view,lib,lang) {
-  const props={t:translator(lang),view,lang}
+  const props={t:translator(lang),view,lang,online:true}
   return renderToStaticMarkup(<><Running {...props}/><History {...props}/><Profiles {...props} lib={lib}/><Node {...props}/></>)
  }
  `,
@@ -148,7 +149,8 @@ test('all screens can render empty data, completed records and live tasks withou
   for (const lang of m.locales) {
     const t = m.translator(lang)
     const idle = m.render(view, { ...lib, items: [] }, lang)
-    for (const k of ['idle', 'none', 'noProfiles', 'limited']) assert.ok(idle.includes(t(k)))
+    for (const k of ['idle', 'none', 'noProfiles', 'host', 'nodeMetricsHint', 'noSample'])
+      assert.ok(idle.includes(t(k)))
     const html = m.render(
       { ...view, running: [row], history: [row], node: '<script>alert(1)</script>' },
       lib,
@@ -187,10 +189,10 @@ test('authenticated requests stay same-origin, do not follow redirects or use co
 test('the console uses the Server styles in cascade order and the same icon', () => {
   const main = readFileSync('src/main.tsx', 'utf8')
   const files = Array.from(main.matchAll(/import ['"]([^'"]+[.]css)['"]/g), (m) => m[1])
-  assert.deepEqual(
-    files,
-    ['tasks/tasks.css', 'settings.css', 'styles.css', 'theme.css'].map((file) => '../../../web/src/' + file),
-  )
+  assert.deepEqual(files, [
+    ...['tasks/tasks.css', 'settings.css', 'styles.css', 'theme.css'].map((file) => '../../../web/src/' + file),
+    './node.css',
+  ])
   assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
   const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
   for (const file of ['main', 'shell', 'tasks', 'profiles', 'node']) {
@@ -256,7 +258,7 @@ test('Server language, version, theme toggle and both login paths work in three 
         'primary sign-in',
       ])
         assert.ok(html.includes('class="' + name + '"'), name)
-      assert.ok(html.includes(server('brandVersionBuild', { version: '0.2.0', build: 4 })))
+      assert.ok(html.includes(server('brandVersionBuild', { version: '0.2.0', build: 5 })))
       assert.ok(html.includes(server(theme === 'dark' ? 'themeSwitchToLight' : 'themeSwitchToDark')))
       assert.ok(html.includes(t('ssh')))
       assert.ok(!html.includes('type="password"'))
@@ -306,4 +308,126 @@ test('overview filters keep active jobs, failed attempts and readbacks distinct'
   const html = m.layout('tasks', { ...view, history }, lib, 'en', 'light')
   assert.ok(html.includes('example3') && !html.includes('example4'))
   assert.ok(m.layout('history', { ...view, history }, lib, 'en', 'light').includes('example4'))
+})
+
+const giB = 1024 ** 3
+const board = {
+  index: 0,
+  name: 'NVIDIA RTX 3060',
+  load: 0,
+  used: 2 * giB,
+  total: 8 * giB,
+  encode: 41,
+  decode: 8,
+}
+const host = {
+  ...view,
+  id: 'local',
+  online: true,
+  used: 768,
+  system: { cpu: 17.54, ram: 32 * giB, available: 8 * giB, sampledAt: view.now, adapters: [board] },
+}
+const hostPage = (rows, lang = 'zh-CN', connected = true) =>
+  m.layout('node', { ...view, nodes: rows }, lib, lang, 'dark', true, connected)
+test('five labelled, CSP-safe meters use GPU samples even when the NVENC preset is disabled', () => {
+  for (const lang of m.locales) {
+    const out = hostPage([host], lang)
+    const t = m.translator(lang)
+    assert.equal(out.match(/role="meter"/g)?.length, 5)
+    assert.equal(out.match(/class="node-track"/g)?.length, 5)
+    assert.equal(out.match(/class="node-arc"/g)?.length, 4)
+    assert.ok(!out.includes('node-compare'))
+    for (const text of [
+      '17.5%',
+      '0%',
+      '25%',
+      '75%',
+      '41%',
+      '8%',
+      t('memoryGPU'),
+      t('driverLoad'),
+      t('driverDecode'),
+      t('disabled'),
+      '2 GiB / 8 GiB',
+      '24 GiB / 32 GiB',
+      board.name,
+      'stroke-dashoffset="75"',
+      'aria-valuenow="0"',
+    ])
+      assert.ok(out.includes(text), text)
+    assert.doesNotMatch(out, /style=|NaN|Infinity|<progress/)
+  }
+})
+test('zero, 100%, missing and invalid counters are distinct', () => {
+  for (const value of [null, undefined, Infinity, NaN, -1, 101]) assert.equal(m.displayPercent(value), '—')
+  assert.equal(m.displayPercent(0), '0%')
+  assert.equal(m.displayPercent(0.024), '<0.1%')
+  assert.equal(m.displayPercent(99.989), '>99.9%')
+  assert.equal(m.ratio(0, 10), 0)
+  assert.equal(m.ratio(10, 10), 100)
+  for (const pair of [
+    [0, 0],
+    [0, -1],
+    [-1, 5],
+    [null, 10],
+    [1, null],
+    [2, 1],
+  ])
+    assert.equal(m.ratio(...pair), null)
+  const data = { ...host, system: { cpu: 100, ram: 4, available: 0, adapters: [] } }
+  assert.deepEqual(m.counters(data), { cpu: 100, ram: 100, gpu: null, vram: null, workspace: 75 })
+  const out = hostPage([data])
+  assert.equal(out.match(/aria-valuenow="100"/g)?.length, 2)
+  assert.equal(out.match(/role="img"/g)?.length, 2)
+  assert.ok(out.includes('暂无数据') && !out.includes(board.name))
+  assert.equal(m.counters({ ...host, system: { ram: 128, available: -1 } }).ram, null)
+})
+test('selection follows stable node IDs, not row order, local job history or duplicate labels', () => {
+  const worker = { ...host, id: 'desktop-a', node: host.node }
+  assert.equal(m.pickNode([host, worker], worker.id), worker)
+  assert.equal(m.pickNode([worker, host], worker.id), worker)
+  assert.equal(m.pickNode([worker, host], 'retired'), host)
+  assert.equal(m.pickNode([worker], 'retired'), worker)
+  assert.equal(m.nodeList({ ...view, history: [{ ...row, node: 'retired' }] }).length, 1)
+  const out = hostPage([host, worker])
+  assert.ok(out.includes('node-compare') && out.includes('执行节点'))
+  assert.equal(out.match(/class="button node-choose"/g)?.length, 2)
+  assert.equal(out.match(/data-label="显存"/g)?.length, 2)
+  assert.equal(out.match(/class="node-ring"/g)?.length, 5)
+})
+test('offline, stale and disconnected nodes never show live usage or task progress', () => {
+  const busy = { ...host, running: [{ ...row, state: 'running' }] }
+  const stale = { ...busy, system: { ...busy.system, sampledAt: view.now - 15001 } }
+  const offline = { ...busy, online: false }
+  for (const [node, connected, label] of [
+    [stale, true, '数据已过期'],
+    [offline, true, '离线'],
+    [busy, false, '连接中断'],
+  ]) {
+    const out = hostPage([node], 'zh-CN', connected)
+    assert.ok(out.includes(label))
+    assert.doesNotMatch(out, /node-ring|node-arc|RTX 3060|task-body|17.5%/)
+  }
+  assert.equal(
+    m.nodeState({ ...host, id: 'remote', system: { ...host.system, sampledAt: undefined } }, true, view.now),
+    'unavailableNode',
+  )
+  const combined = hostPage([host, { ...stale, id: 'second', node: 'office-1' }])
+  assert.ok(combined.includes('office-1') && combined.includes('数据已过期'))
+  assert.equal(combined.match(/data-label="GPU" class="tasks-num-cell">—/g)?.length, 1)
+})
+test('separate adapter selection and busiest per-node counters never mix memory amounts', () => {
+  const second = { ...board, index: 5, name: 'Other GPU', load: 81, used: giB, total: 16 * giB }
+  const devices = [second, board]
+  const multi = { ...host, system: { ...host.system, adapters: devices } }
+  assert.equal(m.pickAdapter(devices, 5), second)
+  assert.equal(m.pickAdapter(devices, 0), board)
+  assert.equal(m.pickAdapter(devices, 99), second)
+  assert.equal(m.counters(multi).gpu, 81)
+  assert.equal(m.counters(multi).vram, 25)
+  assert.equal(m.counters(multi, second).vram, 6.25)
+  assert.equal(m.counters(multi, board).gpu, 0)
+  const out = hostPage([multi, { ...host, id: 'remote' }])
+  assert.ok(out.includes('GPU 5 · Other GPU') && out.includes('最高占比'))
+  assert.ok(out.includes('2 GiB / 8 GiB') && !out.includes('1 GiB / 16 GiB'))
 })

@@ -8,11 +8,12 @@ import { languageOf, translator } from './text'
 import { TaskPage } from './tasks'
 import { Profiles } from './profiles'
 import { Node } from './node'
-// Keep Server's cascade order. The console has no separate theme or layout sheet.
+// Keep Server's cascade order for the shared shell and controls.
 import '../../../web/src/tasks/tasks.css'
 import '../../../web/src/settings.css'
 import '../../../web/src/styles.css'
 import '../../../web/src/theme.css'
+import './node.css'
 
 const prefix = 'nfm.media.'
 const session = prefix + 'session'

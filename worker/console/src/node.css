@@ -1,0 +1,126 @@
+/* Geometry unique to worker telemetry. Surfaces, navigation, controls and
+   typography inherit the Server styles and the current palette. */
+.node-hostname,
+.node-choose span {
+  overflow-wrap: anywhere;
+}
+
+.node-compare {
+  max-height: min(42vh, 24rem);
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-compare tr[data-active='true'] {
+  background: var(--brand-soft);
+}
+
+.node-compare .node-choose {
+  text-align: start;
+  white-space: normal;
+  max-width: 100%;
+}
+
+.node-choose[aria-pressed='true'] svg {
+  color: var(--brand);
+}
+
+.node-rings {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px 12px;
+  padding: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-reading {
+  flex: 0 1 calc((100% - 48px) / 5);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  text-align: center;
+  gap: 5px;
+}
+
+.node-reading > span {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  text-wrap: balance;
+}
+
+.node-ring {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  max-width: 142px;
+  aspect-ratio: 1;
+}
+
+.node-ring svg,
+.node-ring-text {
+  grid-area: 1 / 1;
+}
+
+.node-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 7;
+}
+
+.node-track {
+  stroke: var(--line);
+}
+
+.node-arc {
+  stroke: var(--brand);
+}
+
+.node-ring-text {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.node-ring-text strong {
+  font-size: 22px;
+  font-size: clamp(18px, 3.1cqi, 24px);
+  letter-spacing: -0.035em;
+  font-weight: 650;
+}
+
+.node-ring-text span {
+  font-weight: 550;
+  opacity: 0.8;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .node-arc {
+    transition: stroke-dashoffset 300ms ease-out;
+  }
+}
+
+@container (max-width: 660px) {
+  .node-reading {
+    flex-basis: calc((100% - 24px) / 3);
+  }
+}
+
+@container (max-width: 435px) {
+  .node-reading {
+    flex-basis: calc((100% - 12px) / 2);
+  }
+}
+
+@container (max-width: 220px) {
+  .node-reading {
+    flex-basis: 100%;
+  }
+}

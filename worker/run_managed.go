@@ -82,14 +82,14 @@ func (w *workArea) workBudget(used int64) (int64, error) {
 
 func (w *workArea) claim(ctx context.Context, api *apiClient, budget int64) (lease, time.Time, time.Duration, error) {
 	if w.shared == nil {
-		return api.claim(ctx, budget, w.c.profileReferences()...)
+		return api.claim(ctx, budget, w.profileRefs()...)
 	}
 	w.shared.claimMu.Lock()
 	defer w.shared.claimMu.Unlock()
 	if wait := time.Until(w.shared.nextClaim); wait > 0 {
 		return lease{}, time.Time{}, max(wait, time.Second), nil
 	}
-	task, deadline, wait, err := api.claim(ctx, budget, w.c.profileReferences()...)
+	task, deadline, wait, err := api.claim(ctx, budget, w.profileRefs()...)
 	if err == nil && task.Check.ID == "" {
 		wait = max(wait, time.Second)
 		w.shared.nextClaim = time.Now().Add(wait)

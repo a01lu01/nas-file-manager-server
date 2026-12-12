@@ -85,7 +85,7 @@ func assessProbe(source evidence, info inspection, profile encodingProfile, poli
 }
 
 func (w *workArea) assessRecording(ctx context.Context, dir *os.Root, task lease, source evidence) (checkReport, error) {
-	profile, err := w.c.selectProfile(task.Check.Profile.Name)
+	profile, err := w.boundProfile(task.Check.Profile)
 	if err != nil || profile.profileReference != task.Check.Profile {
 		return checkReport{}, fault("encoding_profile_unavailable")
 	}

@@ -96,7 +96,7 @@ func command(ctx context.Context, args []string) (any, error) {
 		return map[string]any{"status": "ready", "version": version, "build": buildNumber, "tool_version": settings.ToolVersion,
 			"mount": settings.Mount, "disk_available_bytes": free, "work_used_bytes": used,
 			"work_quota_bytes": settings.Quota, "cpu_list": settings.CPUList, "decode_threads": settings.Threads,
-			"encoding_profiles": settings.profileReferences()}, nil
+			"encoding_profiles": work.profileRefs()}, nil
 	}
 	if args[0] == "encode-local" {
 		return work.encodeTrial(ctx, *source, profile)

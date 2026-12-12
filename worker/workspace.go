@@ -14,6 +14,7 @@ import (
 )
 
 type workArea struct {
+	library   *profileLibrary
 	board     *activityBoard
 	imageMu   sync.Mutex
 	sweepMu   sync.Mutex
@@ -62,7 +63,7 @@ func openWorkArea(c settings) (*workArea, error) {
 		root.Close()
 		return nil, fault("workspace_busy")
 	}
-	return &workArea{root: root, lock: lock, mount: mount, c: c}, nil
+	return &workArea{root: root, lock: lock, mount: mount, c: c, library: loadLibrary(root, c)}, nil
 }
 
 func (w *workArea) close() {

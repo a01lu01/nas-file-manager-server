@@ -45,16 +45,51 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 	return runResult{Status: "stopped"}, nil
 }
 
-func (w *workArea) claim(ctx context.Context, api *apiClient) (lease, time.Time, time.Duration, error) {
+const taskOverhead = 4 << 20
+
+// Account for the part of another slot's reservation not on disk yet.
+// Callers holding a shared scheduler must hold spaceMu.
+func (w *workArea) pendingSpace() (int64, error) {
+	var pending int64
+	for dir, promised := range w.shared.reserved {
+		actual, err := w.taskBytes(dir)
+		if err != nil {
+			return 0, err
+		}
+		pending += max(promised-actual, 0)
+	}
+	return pending, nil
+}
+
+func (w *workArea) workBudget(used int64) (int64, error) {
+	var pending int64
+	if w.shared != nil {
+		w.shared.spaceMu.Lock()
+		defer w.shared.spaceMu.Unlock()
+		var err error
+		pending, err = w.pendingSpace()
+		if err != nil {
+			return 0, err
+		}
+	}
+	free, err := w.free()
+	if err != nil {
+		return 0, err
+	}
+	left := min(w.c.Quota-used, free-w.c.FreeReserve)
+	return max(0, left-pending-taskOverhead), nil
+}
+
+func (w *workArea) claim(ctx context.Context, api *apiClient, budget int64) (lease, time.Time, time.Duration, error) {
 	if w.shared == nil {
-		return api.claim(ctx, w.c.profileReferences()...)
+		return api.claim(ctx, budget, w.c.profileReferences()...)
 	}
 	w.shared.claimMu.Lock()
 	defer w.shared.claimMu.Unlock()
 	if wait := time.Until(w.shared.nextClaim); wait > 0 {
 		return lease{}, time.Time{}, max(wait, time.Second), nil
 	}
-	task, deadline, wait, err := api.claim(ctx, w.c.profileReferences()...)
+	task, deadline, wait, err := api.claim(ctx, budget, w.c.profileReferences()...)
 	if err == nil && task.Check.ID == "" {
 		wait = max(wait, time.Second)
 		w.shared.nextClaim = time.Now().Add(wait)
@@ -62,11 +97,8 @@ func (w *workArea) claim(ctx context.Context, api *apiClient) (lease, time.Time,
 	return task, deadline, wait, err
 }
 
-func (w *workArea) reserveSharedTask(task lease) (func(), error) {
-	if w.shared == nil {
-		return func() {}, nil
-	}
-	const overhead = 4 << 20
+func (w *workArea) reserveTask(task lease, used int64) (func(), error) {
+	const overhead = taskOverhead
 	output := task.Candidate.Bytes
 	if task.encoding() {
 		output = task.Source.Bytes
@@ -77,19 +109,25 @@ func (w *workArea) reserveSharedTask(task lease) (func(), error) {
 	name := filepath.Join(task.Check.ID, task.AttemptID)
 	ceiling := task.Source.Bytes + output + overhead
 	s := w.shared
+	if s == nil {
+		actual, err := w.taskBytes(name)
+		if err != nil {
+			return nil, err
+		}
+		if err := w.reserve(max(ceiling-actual, 1), used); err != nil {
+			return nil, err
+		}
+		return func() {}, nil
+	}
 	s.spaceMu.Lock()
 	defer s.spaceMu.Unlock()
 	used, err := w.used()
 	if err != nil {
 		return nil, err
 	}
-	var pending int64
-	for dir, promised := range s.reserved {
-		actual, err := w.taskBytes(dir)
-		if err != nil {
-			return nil, err
-		}
-		pending += max(promised-actual, 0)
+	pending, err := w.pendingSpace()
+	if err != nil {
+		return nil, err
 	}
 	actual, err := w.taskBytes(name)
 	if err != nil {

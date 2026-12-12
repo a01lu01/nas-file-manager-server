@@ -8,15 +8,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
+	"time"
 )
 
 type workArea struct {
-	root   *os.Root
-	lock   *os.File
-	mount  os.FileInfo
-	c      settings
-	shared *sharedScheduler
+	sweepMu   sync.Mutex
+	nextSweep time.Time
+	root      *os.Root
+	lock      *os.File
+	mount     os.FileInfo
+	c         settings
+	shared    *sharedScheduler
 }
 
 func openWorkArea(c settings) (*workArea, error) {

@@ -247,7 +247,7 @@ func leaseDeadline(start time.Time, h http.Header, expires int64, maximum, dateM
 	return end, nil
 }
 
-func (c *apiClient) claim(ctx context.Context, profiles ...profileReference) (lease, time.Time, time.Duration, error) {
+func (c *apiClient) claim(ctx context.Context, budget int64, profiles ...profileReference) (lease, time.Time, time.Duration, error) {
 	start := time.Now()
 	body := []byte("{}")
 	if (c.outputs || c.assessments) && len(profiles) != 0 {
@@ -261,7 +261,7 @@ func (c *apiClient) claim(ctx context.Context, profiles ...profileReference) (le
 			return lease{}, time.Time{}, 0, err
 		}
 	}
-	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body)
+	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(budget, 10)})
 	if err != nil {
 		return lease{}, time.Time{}, 0, err
 	}

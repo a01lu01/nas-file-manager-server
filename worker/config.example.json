@@ -1,6 +1,7 @@
 {
   "work_mount": "/data",
   "work_directory": "/data/nfm-media-worker/work",
+  "completed_cache_hours": 24,
   "work_quota_bytes": 137438953472,
   "disk_reserve_bytes": 21474836480,
   "range_bytes": 4194304,

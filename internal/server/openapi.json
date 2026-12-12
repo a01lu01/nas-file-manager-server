@@ -5711,6 +5711,14 @@
             "ApiKey": []
           }
         ],
+        "parameters": [
+          {
+            "name": "X-NFM-Work-Bytes",
+            "in": "header",
+            "description": "Available input and output payload bytes after local reservations. Oversized tasks remain available to other workers.",
+            "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -5725,6 +5733,10 @@
                     "items": {
                       "$ref": "#/components/schemas/MediaEncodingProfile"
                     }
+                  },
+                  "automatic_encoding": {
+                    "type": "boolean",
+                    "default": false
                   },
                   "assessments": {
                     "type": "boolean",

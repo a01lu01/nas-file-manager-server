@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
@@ -250,6 +251,41 @@ func (s *Server) mediaWorkerAccess(w http.ResponseWriter, r *http.Request) (requ
 	return auth, worker, ok
 }
 
+// Worker budgets describe payload bytes, excluding its disk reserve, other
+// slots and local metadata. A missing header keeps older workers compatible.
+func fitsMediaBudget(check store.MediaCheck, budget int64) bool {
+	if budget < 0 {
+		return true
+	}
+	source, second := check.Inputs.Source.SizeBytes, check.Inputs.Candidate.SizeBytes
+	if check.Kind == store.MediaKindEncode {
+		second = source
+	}
+	return source > 0 && source <= budget && second >= 0 && second <= budget-source
+}
+
+func limitMediaScopes(scopes []store.MediaAssessmentScope, budget int64) []store.MediaAssessmentScope {
+	if budget < 0 {
+		return scopes
+	}
+	// Narrow only this query. The configured rule revision stays unchanged.
+	eligible := scopes[:0]
+	for _, scope := range scopes {
+		limit := budget
+		if scope.Rule.Dispatch == "automatic" {
+			limit /= 2
+		}
+		if limit < 1 || limit < scope.Rule.MinBytes {
+			continue
+		}
+		if scope.Rule.MaxBytes == 0 || scope.Rule.MaxBytes > limit {
+			scope.Rule.MaxBytes = limit
+		}
+		eligible = append(eligible, scope)
+	}
+	return eligible
+}
+
 func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 	auth, worker, ok := s.mediaWorkerAccess(w, r)
 	var input struct {
@@ -264,15 +300,24 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
+	budget := int64(-1)
+	if value := r.Header.Get("X-NFM-Work-Bytes"); value != "" {
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || n < 0 {
+			fail(w, r, "invalid_request")
+			return
+		}
+		budget = n
+	}
 	var scopes []store.MediaAssessmentScope
 	if input.Assessments {
-		scopes = s.mediaAssessmentScopes(worker, input.Profiles, input.AutomaticEncoding)
+		scopes = limitMediaScopes(s.mediaAssessmentScopes(worker, input.Profiles, input.AutomaticEncoding), budget)
 	}
 	now := time.Now()
 	limit := max(1, s.config.MediaVerification.MaxNodeLeases)
 	check, err := s.store.ClaimMediaCheck(r.Context(), worker.PrincipalID, limit,
 		now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli(), func(candidate store.MediaCheck) bool {
-			if !slices.Contains(worker.RootIDs, candidate.RootID) {
+			if !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
 				return false
 			}
 			if candidate.Inputs.Assessment != nil {

@@ -58,6 +58,9 @@ func TestWorkerRequiresScopedCapabilityAndHonorsNoTask(t *testing.T) {
 		case "/nfm-dev/api/v1/capabilities":
 			fmt.Fprintf(w, `{"api_version":1,"instance_id":%q,"capabilities":["media.verification.worker"]}`, instance)
 		case "/nfm-dev/api/v1/media-checks/claim":
+			if r.Header.Get("X-NFM-Work-Bytes") != "1024" {
+				t.Error("missing workspace admission limit")
+			}
 			w.Header().Set("Retry-After", "45")
 			w.WriteHeader(204)
 		default:
@@ -68,7 +71,7 @@ func TestWorkerRequiresScopedCapabilityAndHonorsNoTask(t *testing.T) {
 	if got, err := api.instance(t.Context()); got != instance || err != nil {
 		t.Fatal(got, err)
 	}
-	if task, _, retry, err := api.claim(t.Context()); task.Check.ID != "" || retry != 45*time.Second || err != nil {
+	if task, _, retry, err := api.claim(t.Context(), 1024); task.Check.ID != "" || retry != 45*time.Second || err != nil {
 		t.Fatal(task, retry, err)
 	}
 }

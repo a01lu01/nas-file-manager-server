@@ -1,6 +1,6 @@
 # NFM Media 控制台
 
-0.2.0 · 构建 6，2026-12-12。当前在线版本仍为构建 5。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。本次更新只涉及 Worker。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
+0.2.0 · 构建 6，2026-12-12。现场控制台和 Server 已运行构建 6。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
 
 ## 从哪里开始
 
@@ -95,7 +95,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o nfm-
 
 ## 构建 6 验证记录
 
-三语接单方式、只读预设、配额与快照过期处理已纳入控制台测试。19 项前端测试和生产构建通过。Linux 隔离结果见[交接说明](media-worker-node-draft.md)。尚未替换现场服务，三语、主题和窄屏交互待用户验收。
+三语接单方式、只读预设、配额与快照过期处理已纳入控制台测试。19 项前端测试和生产构建通过。Linux 隔离结果见[交接说明](media-worker-node-draft.md)。现场控制台已核验受管心跳和远端预设，三语、主题和窄屏交互待用户验收。
 
 ## 构建 5 验证与部署记录
 

@@ -1,6 +1,6 @@
 # 媒体机 0.2.0 构建 6 · Docker Server 对接说明
 
-2026-12-12。Worker 已完成独立实现和隔离测试。现场专用媒体机仍运行构建 5。新协议默认关闭。[构建 6 服务端与媒体机联合测试](media-center-build6.md)已通过隔离验证，生产切换和跨机接替仍待确认。Server 负责队列、任务归属、发布和清理，所有 Worker 直接向 Server 领取任务。
+2026-12-12。Worker 已完成独立实现和隔离测试。现场专用媒体机已启用构建 6 的受管协议。未配置协议的新部署仍默认兼容旧版。[构建 6 服务端与媒体机联合测试](media-center-build6.md)已完成隔离验证及现场切换，跨物理机接替待测。Server 负责队列、任务归属、发布和清理，所有 Worker 直接向 Server 领取任务。
 
 - [双方分工和验收清单](media-worker-next-round.md)与[Server 媒体中心 D13.6～D13.10](server-implementation-plan.md#下轮媒体中心与统一调度)
 - [可执行的脱敏样例](../worker/testdata/node-v1-draft.json)含上报、响应、视频任务及让出请求。示例 ID、时间和数据来自模拟环境。测试 [TestDraftWireExamples](../worker/node_draft_test.go) 会校验字段、版本、预算与预设摘要。

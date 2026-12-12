@@ -2,11 +2,11 @@
 
 2026-12-12 确认架构，已列入[下轮 Docker 服务端计划](server-implementation-plan.md#下轮媒体中心与统一调度)。总控集成到 NFM Server 本体，专用媒体机、可选同机 Worker 和办公室电脑均为平级执行节点。本计划取代 11 月提出的媒体机二次派单方案。一体机采用一份 Compose 管理两个独立容器，按需启用同机 Worker。
 
-**2026-12-12 进展**　Server 与 Worker 0.2.0 构建 6 已在专用媒体机用隔离 HTTPS 实例联调。旧协议、受管核验与压缩、同机双实例争用、自动评估和自动压缩通过。生产 NAS 和常驻构建 5 均未切换。详见[本轮实施与测试记录](media-center-build6.md)。
+**2026-12-12 进展**　Server 与 Worker 0.2.0 构建 6 已在专用媒体机用隔离 HTTPS 实例联调。旧协议、受管核验与压缩、同机双实例争用、自动评估和自动压缩通过。NAS 和专用媒体机已切换至构建 6，受管心跳和两份预设均已核对。详见[本轮实施与测试记录](media-center-build6.md)。
 
 ## 1. 现状与目标
 
-现有 Worker 已能用独立身份直接向 Server 领取、续租、按范围读取、回传和回读。继续复用[现有接口](media-verification-api.md)。[构建 5](media-console.md) 继续在线。构建 6 能上报资源、按授权接单、核对任务尝试与复用原片，跨节点争用已在同一台物理机上用两个独立 Worker 和新 Server 验证。办公室客户端尚未上线，不需要迁移一套运行中的二级调度服务。
+现有 Worker 已能用独立身份直接向 Server 领取、续租、按范围读取、回传和回读。继续复用[现有接口](media-verification-api.md)。[本机控制台](media-console.md)已随 Worker 升级。构建 6 能上报资源、按授权接单、核对任务尝试与复用原片，跨节点争用已在同一台物理机上用两个独立 Worker 和新 Server 验证。办公室客户端尚未上线，不需要迁移一套运行中的二级调度服务。
 
 目标是让管理员只在 Server 管理全局队列和预设。专用媒体机关机后，其他符合条件的节点仍能直接向 Server 领取任务。所有节点都不可用时任务等待，文件、分享和普通 NAS 操作可独立运行。
 
@@ -18,7 +18,7 @@
 
 ## 2. 给 Server Agent 的对接清单
 
-媒体机[构建 6 接入说明和实测](media-worker-node-draft.md)已就绪，源码含[节点通信样例](../worker/testdata/node-v1-draft.json)及[样例校验](../worker/node_draft_test.go)。Server 已实现 [D13.6～D13.10](server-implementation-plan.md#下轮媒体中心与统一调度) 的节点协议、管理页面和可选部署入口。协议仍按凭据主动启用。以下为分工与长期验收要求，现场切换和跨机接替待验证。
+媒体机[构建 6 接入说明和实测](media-worker-node-draft.md)已就绪，源码含[节点通信样例](../worker/testdata/node-v1-draft.json)及[样例校验](../worker/node_draft_test.go)。Server 已实现 [D13.6～D13.10](server-implementation-plan.md#下轮媒体中心与统一调度) 的节点协议、管理页面和可选部署入口。协议仍按凭据主动启用。以下为分工与长期验收要求，现场接入已完成，实际业务任务与跨机接替待验证。
 
 | 交接项 | Server 提供 | Worker 提供 |
 | --- | --- | --- |

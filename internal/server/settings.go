@@ -67,11 +67,13 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	media := map[string]string{}
+	refs := map[string]config.MediaEncodingProfile{}
 	registration := map[string]config.VideoRegistration{}
 	if monitoring := s.baseConfig.FileMonitoring; monitoring != nil {
 		for _, entry := range monitoring.Roots {
 			if entry.AutomaticMedia != nil {
 				media[entry.RootID] = entry.AutomaticMedia.Dispatch
+				refs[entry.RootID] = entry.AutomaticMedia.Profile
 			}
 			if entry.VideoRegistration != nil {
 				registration[entry.RootID] = *entry.VideoRegistration
@@ -94,7 +96,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"galleries": galleries, "registration_defaults": registration,
 		"watches":  watches,
 		"revision": config.KeyHash(raw), "needs_restart": config.KeyHash(raw) != s.settingsRevision,
-		"settings": saved, "volumes": configured, "roots": roots, "monitor_mounts": mounts, "media_defaults": media,
+		"settings": saved, "volumes": configured, "roots": roots, "monitor_mounts": mounts, "media_defaults": media, "media_profiles": refs, "media_presets": s.fleet.registry.Load().Presets,
 	}
 	if auth.token != "" {
 		reply["volume_folders"] = s.volumeCatalog()
@@ -138,6 +140,19 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if config.KeyHash(raw) != input.Revision {
 		fail(w, r, "precondition_failed")
 		return
+	}
+	if input.Settings.MediaProfiles == nil {
+		input.Settings.MediaProfiles = previous.MediaProfiles
+	}
+	for id, ref := range input.Settings.MediaProfiles {
+		if ref == previous.MediaProfiles[id] {
+			continue
+		}
+		rule := s.baseConfig.FileMonitoring.AutomaticMediaFor(id)
+		if rule == nil || (ref != rule.Profile && !slices.ContainsFunc(s.fleet.registry.Load().Presets, func(p nodePreset) bool { return p.MediaEncodingProfile == ref })) {
+			fail(w, r, "invalid_request")
+			return
+		}
 	}
 	if input.Settings.StorageWatches != nil && !slices.Equal(previous.StorageWatches, input.Settings.StorageWatches) &&
 		(auth.token == "" || auth.clientID != "" || !s.settingsUser(auth.name)) {

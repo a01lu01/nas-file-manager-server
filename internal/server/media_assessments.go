@@ -99,7 +99,7 @@ func (s *Server) reportMediaAssessment(w http.ResponseWriter, r *http.Request, c
 		file.Close()
 		ctx = active
 	}
-	if _, ok := s.mediaWorker(auth); !ok {
+	if current, ok := s.mediaWorker(auth); !ok || !slices.Contains(current.RootIDs, check.RootID) {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -108,5 +108,6 @@ func (s *Server) reportMediaAssessment(w http.ResponseWriter, r *http.Request, c
 		mediaCheckFailure(w, r, err)
 		return
 	}
+	s.rememberInput(saved)
 	send(w, http.StatusOK, mediaCheckResponse(saved))
 }

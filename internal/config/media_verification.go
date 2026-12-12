@@ -20,8 +20,9 @@ type MediaOutputStorage struct {
 }
 
 type MediaVerificationWorker struct {
-	PrincipalID string   `json:"principal_id"`
-	RootIDs     []string `json:"root_ids"`
+	NodeProtocol string   `json:"node_protocol,omitempty"`
+	PrincipalID  string   `json:"principal_id"`
+	RootIDs      []string `json:"root_ids"`
 }
 
 func (c Config) validateMediaVerification() error {
@@ -64,6 +65,9 @@ func (c Config) validateMediaVerification() error {
 	seen := map[string]bool{}
 	workerRoots := map[string]bool{}
 	for _, worker := range policy.Workers {
+		if worker.NodeProtocol != "" && worker.NodeProtocol != "legacy" && worker.NodeProtocol != "observe" && worker.NodeProtocol != "managed" {
+			return invalid
+		}
 		if seen[worker.PrincipalID] || !workers[worker.PrincipalID] || len(worker.RootIDs) == 0 || len(worker.RootIDs) > 32 {
 			return invalid
 		}

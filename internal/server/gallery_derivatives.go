@@ -202,13 +202,11 @@ func (s *Server) readGalleryImageSource(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	select {
-	case s.mediaReaders <- struct{}{}:
-		defer func() { <-s.mediaReaders }()
-	default:
-		fail(w, r, "queue_full")
+	slot, ok := s.acquireMediaSlot(w, r)
+	if !ok {
 		return
 	}
+	defer slot()
 	ctx, cancel := context.WithDeadline(r.Context(), time.UnixMilli(d.ExpiresMS))
 	defer cancel()
 	file, info, release, err := s.galleryDerivativeSource(ctx, d)
@@ -230,6 +228,13 @@ func (s *Server) writeGalleryImageResult(w http.ResponseWriter, r *http.Request)
 	d, ok := s.galleryImageLease(w, r)
 	if !ok {
 		return
+	}
+	if r.Method == http.MethodPut {
+		slot, ok := s.acquireMediaSlot(w, r)
+		if !ok {
+			return
+		}
+		defer slot()
 	}
 	if d.Variant == store.HEIFExport && r.Method == http.MethodPut {
 		s.completeHEIFExport(w, r, d)

@@ -167,14 +167,31 @@ func (n *imageTaskNotice) waitSlot(worker string) (func(), bool) {
 
 func (s *Server) claimImageTask(r *http.Request, auth requestAuth, worker config.MediaVerificationWorker, now time.Time, maxInput int64) (store.GalleryDerivative, error) {
 	claim := func(at time.Time) (store.GalleryDerivative, error) {
-		if _, ok := s.mediaWorker(auth); !ok {
+		current, ok := s.mediaWorker(auth)
+		if !ok {
 			return store.GalleryDerivative{}, os.ErrPermission
+		}
+		worker = current
+		grant, ready := s.admission(worker, at)
+		if !ready {
+			return store.GalleryDerivative{}, store.ErrNotFound
+		}
+		heif := r.URL.Query().Get("heif") == "1" && grant.allow("heif") && (!nodeProtocol(worker) || grant.snapshot.Report.HEIF)
+		budget := maxInput
+		if nodeProtocol(worker) {
+			if budget <= 0 {
+				return store.GalleryDerivative{}, store.ErrNotFound
+			}
+			budget = min(budget, *grant.snapshot.Report.Budget)
+		}
+		if !heif && !grant.allow("preview") {
+			return store.GalleryDerivative{}, store.ErrNotFound
 		}
 		var owners []string
 		if s.nas != nil {
 			owners = s.nas.Owners()
 		}
-		return s.store.ClaimImageTaskWithin(r.Context(), worker.PrincipalID, worker.RootIDs, at.UnixMilli(), at.Add(2*time.Minute).UnixMilli(), r.URL.Query().Get("heif") == "1", maxInput, owners)
+		return s.store.ClaimImageTaskWithin(r.Context(), worker.PrincipalID, worker.RootIDs, at.UnixMilli(), at.Add(2*time.Minute).UnixMilli(), heif, budget, owners, !grant.allow("preview"))
 	}
 	wait, err := time.ParseDuration(r.URL.Query().Get("wait") + "s")
 	if err != nil || wait <= 0 {

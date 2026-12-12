@@ -75,6 +75,7 @@ type Server struct {
 	uploadLocks      lockSet
 	inspectionSlot   chan struct{}
 	mediaReaders     chan struct{}
+	fleet            nodeFleet
 	mediaOutput      *files.Root
 	videoShareKey    []byte
 	deferredKey      []byte
@@ -120,6 +121,10 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, errors.New("database_unavailable")
 	}
 	s.store = db
+	if err := s.loadFleet(); err != nil {
+		s.Close()
+		return nil, errors.New("media_registry_unavailable")
+	}
 	settings, raw, err := readConfiguredSettings(context.Background(), db)
 	if err == nil {
 		binds, _ := watchBindings()
@@ -303,6 +308,10 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement/checks", s.queueMediaCheck)
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/replacement/checks/{check}/cancel", s.cancelMediaCheck)
 	s.mux.HandleFunc("POST /api/v1/videos/{id}/encoding/checks", s.queueMediaEncoding)
+	s.mux.HandleFunc("POST /api/v1/media-worker/node/heartbeat", s.nodeHeartbeat)
+	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/yield", s.yieldMediaCheck)
+	s.mux.HandleFunc("GET /api/v1/admin/media-center", s.mediaCenter)
+	s.mux.HandleFunc("POST /api/v1/admin/media-center", s.manageMedia)
 	s.mux.HandleFunc("POST /api/v1/media-checks/claim", s.claimMediaCheck)
 	s.mux.HandleFunc("GET /api/v1/media-tasks", s.listAutomaticMedia)
 	s.mux.HandleFunc("GET /api/v1/media-tasks/{id}/preview", s.previewAutomaticMedia)
@@ -542,7 +551,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 		fail(w, r, "unauthorized")
 		return requestAuth{}, false
 	}
-	principal, ok := s.auth.Load().principals[parts[1]]
+	principal, ok := s.credential(parts[1])
 	expected, _ := hex.DecodeString(principal.KeySHA256)
 	if len(expected) != 32 {
 		expected = make([]byte, 32)
@@ -646,6 +655,9 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if worker, ok := s.mediaWorker(auth); ok {
+		if nodeProtocol(worker) {
+			capabilities = append(capabilities, "media.worker.node.v1")
+		}
 		capabilities = append(capabilities, "media.verification.worker", "media.verification.report")
 		if slices.ContainsFunc(worker.RootIDs, func(root string) bool {
 			return s.config.FileMonitoring.AutomaticMediaFor(root) != nil

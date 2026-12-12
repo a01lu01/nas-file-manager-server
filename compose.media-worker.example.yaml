@@ -1,0 +1,39 @@
+# Optional CPU-only worker for a sufficiently powerful NAS. This overlay
+# requires explicit selection. Do not add a Docker socket or NAS data roots.
+services:
+  nfm-media-worker:
+    profiles: ["media-worker"]
+    image: nfm-media-worker:local
+    build:
+      context: ./worker
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 90s
+    user: "${NFM_WORKER_UID:-10001}:${NFM_WORKER_GID:-10001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: "${NFM_WORKER_CPUS:-2}"
+    mem_limit: "${NFM_WORKER_MEMORY:-2g}"
+    pids_limit: 128
+    environment:
+      NFM_SERVER_URL: "${NFM_WORKER_HTTPS_URL:?Provide the HTTPS base URL}"
+      NFM_API_KEY_FILE: /run/secrets/nfm-node
+      GOMAXPROCS: "2"
+    volumes:
+      - type: bind
+        source: "${NFM_WORKER_HDD:?Provide a private HDD workspace}"
+        target: /work
+        bind: { create_host_path: false }
+      - type: bind
+        source: "${NFM_WORKER_KEY_FILE:?Provide the worker-owned key file}"
+        target: /run/secrets/nfm-node
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./deploy/media-worker-managed.json
+        target: /etc/nfm-media/config.json
+        read_only: true
+        bind: { create_host_path: false }
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m

@@ -137,6 +137,12 @@ func (s *Server) readMediaCheckInput(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	defer file.Close()
+	if worker.NodeProtocol == "managed" {
+		if err := s.store.BeginMediaRead(ctx, attempt); err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+	}
 	lease, code := s.verifyMediaLease(ctx, auth, worker, id, attempt)
 	if code != "" {
 		fail(w, r, code)
@@ -182,6 +188,13 @@ func mediaRangeRequest(w http.ResponseWriter, r *http.Request, size int64, versi
 }
 
 func (s *Server) acquireMediaSlot(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	if len(s.mediaReaders) >= s.mediaLimit() {
+		w.Header().Set("Retry-After", "1")
+		fail(w, r, "queue_full")
+		return nil, false
+	}
 	select {
 	case s.mediaReaders <- struct{}{}:
 		return func() { <-s.mediaReaders }, true

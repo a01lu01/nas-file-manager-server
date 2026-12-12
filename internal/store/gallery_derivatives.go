@@ -98,7 +98,7 @@ func (s *Store) ClaimImageTask(ctx context.Context, worker string, roots []strin
 }
 
 // A missing NAS session or a full disk must not consume a conversion attempt.
-func (s *Store) ClaimImageTaskWithin(ctx context.Context, worker string, roots []string, now, expires int64, heif bool, maxInput int64, nasOwners []string) (GalleryDerivative, error) {
+func (s *Store) ClaimImageTaskWithin(ctx context.Context, worker string, roots []string, now, expires int64, heif bool, maxInput int64, nasOwners []string, skipPreview ...bool) (GalleryDerivative, error) {
 	allowed, _ := json.Marshal(roots)
 	owners, _ := json.Marshal(nasOwners)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -125,9 +125,9 @@ func (s *Store) ClaimImageTaskWithin(ctx context.Context, worker string, roots [
 	}
 	d, err := scanGalleryDerivative(tx.QueryRowContext(ctx, "SELECT "+derivativeColumns+` FROM gallery_derivatives
 		WHERE root_id IN (SELECT value FROM json_each(?)) AND attempts<3
-		AND (state='queued' OR state='leased' AND expires_ms<=?) AND (? OR variant<>'heif_export')
+		AND (state='queued' OR state='leased' AND expires_ms<=?) AND (? OR variant<>'heif_export') AND (? OR variant='heif_export')
 		AND (?<0 OR size<=?) AND (owner NOT LIKE 'nas-%' OR owner IN (SELECT value FROM json_each(?)))
-		ORDER BY variant='heif_export' DESC,updated_ms,id LIMIT 1`, string(allowed), now, heif, maxInput, maxInput, string(owners)))
+		ORDER BY variant='heif_export' DESC,updated_ms,id LIMIT 1`, string(allowed), now, heif, len(skipPreview) == 0 || !skipPreview[0], maxInput, maxInput, string(owners)))
 	if errors.Is(err, ErrNotFound) {
 		return noMatch()
 	}

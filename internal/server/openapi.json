@@ -5707,7 +5707,189 @@
         }
       }
     },
+    "/api/v1/media-worker/node/heartbeat": {
+      "post": {
+        "summary": "Register or refresh an opted-in media node",
+        "description": "media.worker.node.v1 only. First call omits node_id. Scoped credential, installation_id and server_instance must match. No work is inferred from a heartbeat. At most 64 KiB.",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaNodeHeartbeat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Binding and policy. Poll every report_seconds. Pause new claims after valid_seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaNodeReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Invalid credential"
+          },
+          "403": {
+            "description": "Unauthorized binding or protocol"
+          }
+        }
+      }
+    },
+    "/api/v1/media-checks/{id}/yield": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaCheckID"
+        },
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        }
+      ],
+      "post": {
+        "summary": "Release a managed attempt before reading data or reserving output",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "attempt_id",
+                  "reason"
+                ],
+                "properties": {
+                  "attempt_id": {
+                    "$ref": "#/components/schemas/MediaAttemptToken"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 80
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Released"
+          },
+          "403": {
+            "description": "Wrong node"
+          },
+          "409": {
+            "description": "media_check_lease_lost"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/media-center": {
+      "get": {
+        "summary": "View node samples, queue and preset revisions as administrator",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Restrict to one check and include attempt history."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state without credentials"
+          },
+          "403": {
+            "description": "Administrator required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Administer worker policies, per-node keys, presets and queue",
+        "description": "Control changes use the revision returned by GET. New and rotated credentials are disclosed once. File-provisioned keys keep their existing rotation procedure.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "register",
+                      "rotate",
+                      "policy",
+                      "preset",
+                      "transfers",
+                      "priority",
+                      "retry",
+                      "cancel"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  },
+                  "profile": {
+                    "$ref": "#/components/schemas/MediaNodePreset"
+                  },
+                  "priority": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "policy": {
+                    "type": "object"
+                  },
+                  "transfers": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved"
+          },
+          "403": {
+            "description": "Administrator required"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/api/v1/media-checks/claim": {
+      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
       "post": {
         "summary": "Claim an eligible verification task using a configured worker key",
         "description": "A two-minute lease uses the manager's authorizations for manual tasks. Workers advertising assessments and the exact configured profile may receive a source-only lease under an enabled processing scope. Manual jobs are preferred. An empty queue or a full node returns 204 with Retry-After.",
@@ -5782,6 +5964,7 @@
     },
     "/api/v1/media-checks/{id}/renew": {
       "parameters": [
+        {"$ref":"#/components/parameters/MediaNodeHeader"},
         {
           "$ref": "#/components/parameters/MediaCheckID"
         }
@@ -5840,6 +6023,7 @@
     },
     "/api/v1/media-checks/{id}/report": {
       "parameters": [
+        {"$ref":"#/components/parameters/MediaNodeHeader"},
         {
           "$ref": "#/components/parameters/MediaCheckID"
         }
@@ -5901,6 +6085,7 @@
     },
     "/api/v1/media-checks/{id}/output": {
       "parameters": [
+        {"$ref":"#/components/parameters/MediaNodeHeader"},
         {
           "$ref": "#/components/parameters/MediaCheckID"
         },
@@ -5970,6 +6155,7 @@
     },
     "/api/v1/media-checks/{id}/output/content": {
       "parameters": [
+        {"$ref":"#/components/parameters/MediaNodeHeader"},
         {
           "$ref": "#/components/parameters/MediaCheckID"
         },
@@ -6062,6 +6248,7 @@
     },
     "/api/v1/media-checks/{id}/inputs/{input}": {
       "parameters": [
+        {"$ref":"#/components/parameters/MediaNodeHeader"},
         {
           "$ref": "#/components/parameters/MediaCheckID"
         },
@@ -6504,6 +6691,7 @@
       }
     },
     "/api/v1/media-worker/gallery-images/claim": {
+      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
       "post": {
         "summary": "Claim one bounded gallery image task",
         "parameters": [
@@ -6542,6 +6730,7 @@
       }
     },
     "/api/v1/media-worker/gallery-images/{id}/source": {
+      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
       "get": {
         "summary": "Receive the pinned source for this image lease",
         "responses": {
@@ -6588,6 +6777,7 @@
       }
     },
     "/api/v1/media-worker/gallery-images/{id}/result": {
+      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
       "put": {
         "summary": "Return the generated JPEG for the lease",
         "responses": {
@@ -6731,6 +6921,7 @@
   },
   "components": {
     "parameters": {
+      "MediaNodeHeader": {"name":"X-NFM-Node-ID","in":"header","description":"Required for all managed node claims and lease actions. Must match the bearer credential and node binding.","schema":{"type":"string","pattern":"^[0-9a-f]{32}$"}},
       "MediaCheckID": {
         "name": "id",
         "in": "path",
@@ -6862,6 +7053,219 @@
       }
     },
     "schemas": {
+      "MediaNodePreset": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "required": [
+              "encoder",
+              "preset",
+              "crf",
+              "threads"
+            ],
+            "properties": {
+              "encoder": {
+                "enum": [
+                  "libx264",
+                  "libx265"
+                ]
+              },
+              "preset": {
+                "type": "string"
+              },
+              "threads": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "crf": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 51
+              },
+              "max_fps": {
+                "type": "integer",
+                "maximum": 240
+              },
+              "max_short_edge": {
+                "type": "integer",
+                "maximum": 8192
+              },
+              "keyframe_interval_seconds": {
+                "type": "integer",
+                "maximum": 60
+              }
+            }
+          }
+        }
+      },
+      "MediaNodeHeartbeat": {
+        "type": "object",
+        "required": [
+          "installation_id",
+          "server_instance",
+          "protocol",
+          "intake",
+          "slots",
+          "free_slots"
+        ],
+        "properties": {
+          "installation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "server_instance": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "protocol": {
+            "enum": [
+              "managed",
+              "observe"
+            ]
+          },
+          "intake": {
+            "enum": [
+              "auto",
+              "manual",
+              "paused"
+            ]
+          },
+          "slots": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2
+          },
+          "free_slots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "system": {
+            "type": "object"
+          },
+          "work_available_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "profiles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MediaEncodingProfile"
+            }
+          }
+        }
+      },
+      "MediaNodeReply": {
+        "type": "object",
+        "required": [
+          "node_id",
+          "installation_id",
+          "server_instance",
+          "report_seconds",
+          "valid_seconds",
+          "state",
+          "profiles",
+          "allow"
+        ],
+        "properties": {
+          "installation_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "server_instance": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "report_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 60
+          },
+          "valid_seconds": {
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "paused",
+              "ready",
+              "disabled"
+            ]
+          },
+          "profiles": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/MediaNodePreset"
+            }
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "verification",
+                "encoding",
+                "assessment",
+                "automatic_encoding",
+                "preview",
+                "heif"
+              ]
+            }
+          }
+        }
+      },
+      "MediaNodeDispatch": {
+        "type": "object",
+        "required": [
+          "node_id"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "reuse": {
+            "type": "object",
+            "required": [
+              "check_id",
+              "attempt_id",
+              "sha256"
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/MediaNodePreset"
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "cpu",
+                "nvdec-nvenc"
+              ]
+            }
+          }
+        }
+      },
+
       "ClientProtocolMapping": {
         "type": "object",
         "properties": {
@@ -7741,6 +8145,7 @@
       "MediaCheckLease": {
         "type": "object",
         "properties": {
+          "dispatch": {"$ref":"#/components/schemas/MediaNodeDispatch"},
           "check": {
             "$ref": "#/components/schemas/MediaCheck"
           },

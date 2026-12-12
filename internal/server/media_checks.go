@@ -84,17 +84,16 @@ func (s *Server) mediaWorker(auth requestAuth) (config.MediaVerificationWorker, 
 	if s.config.MediaVerification == nil || auth.token != "" || auth.principal.Kind != "worker" {
 		return config.MediaVerificationWorker{}, false
 	}
-	current, ok := s.auth.Load().principals[auth.principal.ID]
+	current, ok := s.credential(auth.principal.ID)
 	expected, _ := hex.DecodeString(current.KeySHA256)
 	if !ok || !current.Enabled || current.Kind != "worker" || len(expected) != 32 || subtle.ConstantTimeCompare(auth.hash[:], expected) != 1 {
 		return config.MediaVerificationWorker{}, false
 	}
-	for _, worker := range s.config.MediaVerification.Workers {
-		if worker.PrincipalID == current.ID {
-			return worker, true
-		}
+	worker, exists := s.configuredWorker(current.ID)
+	if !exists || s.fleet.registry.Load().Policies[current.ID].State == "disabled" {
+		return config.MediaVerificationWorker{}, false
 	}
-	return config.MediaVerificationWorker{}, false
+	return worker, true
 }
 
 func (s *Server) mediaRootConfigured(rootID string) bool {
@@ -245,6 +244,10 @@ func (s *Server) mediaWorkerAccess(w http.ResponseWriter, r *http.Request) (requ
 		return requestAuth{}, config.MediaVerificationWorker{}, false
 	}
 	worker, ok := s.mediaWorker(auth)
+	if ok && nodeProtocol(worker) {
+		p := s.fleet.registry.Load().Policies[worker.PrincipalID]
+		ok = p.State != "disabled" && p.ID != "" && (worker.NodeProtocol != "managed" || p.ID == r.Header.Get("X-NFM-Node-ID"))
+	}
 	if !ok {
 		fail(w, r, "permission_denied")
 	}
@@ -314,15 +317,42 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
+	grant, ready := s.admission(worker, time.Now())
+	if !ready || nodeProtocol(worker) && budget <= 0 {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(204)
+		return
+	}
+	if nodeProtocol(worker) {
+		budget = min(budget, *grant.snapshot.Report.Budget)
+		if worker.NodeProtocol == "managed" {
+			input.Profiles = slices.DeleteFunc(input.Profiles, func(p config.MediaEncodingProfile) bool { return grant.profile(p) == nil })
+		}
+		input.Assessments = input.Assessments && grant.snapshot.Report.Intake == "auto" && grant.allow("assessment")
+		input.AutomaticEncoding = input.AutomaticEncoding && grant.allow("automatic_encoding")
+	}
 	var scopes []store.MediaAssessmentScope
 	if input.Assessments {
 		scopes = limitMediaScopes(s.mediaAssessmentScopes(worker, input.Profiles, input.AutomaticEncoding), budget)
 	}
 	now := time.Now()
 	limit := max(1, s.config.MediaVerification.MaxNodeLeases)
+	if nodeProtocol(worker) {
+		limit = min(limit, grant.snapshot.Report.Slots)
+	}
+	preferPeer := s.preferredInputs(worker.PrincipalID, now)
+	waiting := false
 	check, err := s.store.ClaimMediaCheck(r.Context(), worker.PrincipalID, limit,
 		now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli(), func(candidate store.MediaCheck) bool {
-			if !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
+			kind := candidate.Kind
+			if candidate.Inputs.Assessment != nil && kind == store.MediaKindEncode {
+				kind = "automatic_encoding"
+			}
+			if !grant.allow(kind) || !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
+				return false
+			}
+			if preferPeer(candidate) {
+				waiting = true
 				return false
 			}
 			if candidate.Inputs.Assessment != nil {
@@ -342,12 +372,16 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		mediaCheckFailure(w, r, err)
 		return
 	}
-	if _, ok := s.mediaWorker(auth); !ok {
+	if current, ok := s.mediaWorker(auth); !ok || check.ID != "" && !slices.Contains(current.RootIDs, check.RootID) {
 		fail(w, r, "permission_denied")
 		return
 	}
 	if check.ID == "" {
-		w.Header().Set("Retry-After", "30")
+		if waiting {
+			w.Header().Set("Retry-After", "6")
+		} else {
+			w.Header().Set("Retry-After", "30")
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -360,6 +394,9 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		"source": mediaInputResponse(check.Inputs.Source)}
 	if check.Kind == store.MediaKindVerify {
 		result["candidate"] = mediaInputResponse(check.Inputs.Candidate)
+	}
+	if worker.NodeProtocol == "managed" {
+		result["dispatch"] = grant.dispatch(r.Context(), s, check)
 	}
 	send(w, http.StatusOK, result)
 }
@@ -375,7 +412,7 @@ func (s *Server) verifyMediaLease(ctx context.Context, auth requestAuth, worker 
 		}
 		return store.MediaCheck{}, "storage_failure"
 	}
-	if _, ok := s.mediaWorker(auth); !ok || !slices.Contains(worker.RootIDs, check.RootID) {
+	if current, ok := s.mediaWorker(auth); !ok || !slices.Contains(current.RootIDs, check.RootID) {
 		return store.MediaCheck{}, "permission_denied"
 	}
 	if code := s.mediaTaskAccess(check); code != "" {

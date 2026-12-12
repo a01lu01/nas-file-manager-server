@@ -254,7 +254,7 @@ func (s *Store) ClaimMediaCheck(ctx context.Context, worker string, maxLeases in
 		return MediaCheck{}, tx.Commit()
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT "+mediaCheckColumns+
-		" FROM media_checks WHERE state='queued' OR (state='leased' AND lease_expires_ms<=?) ORDER BY kind='assessment',sequence", now)
+		" FROM media_checks WHERE state='queued' OR (state='leased' AND lease_expires_ms<=?) ORDER BY COALESCE((SELECT priority FROM media_priorities WHERE task_id=media_checks.id),0) DESC,kind='assessment',sequence", now)
 	if err != nil {
 		return MediaCheck{}, err
 	}

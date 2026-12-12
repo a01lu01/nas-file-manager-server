@@ -98,6 +98,10 @@ func OpenWithUploadEvents(directory string, policy UploadEventPolicy) (*Store, e
 		s.Close()
 		return nil, err
 	}
+	if err = s.ensureMediaSchedule(); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 

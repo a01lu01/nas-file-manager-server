@@ -320,10 +320,26 @@ function DispatchForm({
     </form>
   );
 }
-function Fact({ title, children }: { title: string; children: ReactNode }) {
+function Fact({ title, children, value }: { title: string; children: ReactNode; value?: number | null }) {
+  const fill = value != null && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
   return (
     <div>
-      <dt>{title}</dt>
+      <dt>
+        {fill != null && (
+          <svg className="mc-meter" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <circle
+              cx="12"
+              cy="12"
+              r="9"
+              pathLength="100"
+              strokeDasharray={`${fill} 100`}
+              transform="rotate(-90 12 12)"
+            />
+          </svg>
+        )}
+        {title}
+      </dt>
       <dd>{children}</dd>
     </div>
   );
@@ -355,11 +371,16 @@ export function NodePanel({
       {b ? (
         <>
           <dl>
-            <Fact title="CPU">{percent(b.system.cpu)}</Fact>
-            <Fact title={t('mcMemory')}>
-              {size(b.system.available)} / {size(b.system.ram)}
+            <Fact title="CPU" value={b.system.cpu}>
+              {percent(b.system.cpu)}
             </Fact>
-            <Fact title={t('mcSlots')}>
+            <Fact
+              title={t('mcMemory')}
+              value={b.system.ram > 0 ? (100 * b.system.available) / b.system.ram : null}
+            >
+              {b.system.ram > 0 ? size(b.system.available) + ' / ' + size(b.system.ram) : '—'}
+            </Fact>
+            <Fact title={t('mcSlots')} value={n.online && b.slots > 0 ? (100 * b.free_slots) / b.slots : null}>
               {n.online ? b.free_slots : '—'} / {b.slots}
             </Fact>
             <Fact title={t('mcBudget')}>{size(b.work_available_bytes)}</Fact>
@@ -368,11 +389,21 @@ export function NodePanel({
               {t(b.intake === 'auto' ? 'mcAutoLocal' : b.intake === 'manual' ? 'mcManualLocal' : 'mcPaused')}
             </Fact>
             {b.system.adapters?.map((g) => (
-              <Fact key={g.index} title={'GPU ' + g.index + ' · ' + g.name}>
+              <Fact key={g.index} value={g.load} title={'GPU ' + g.index + ' · ' + g.name}>
                 {percent(g.load)} · {size(g.used)} / {size(g.total)}
               </Fact>
             ))}
           </dl>
+          {(b.system.limits?.milliCpu != null ||
+            b.system.limits?.memoryBytes != null ||
+            b.system.limits?.cpus) && (
+            <small>
+              {t('mcProcessBudget')} · CPU{' '}
+              {b.system.limits?.milliCpu != null ? b.system.limits.milliCpu / 1000 : '—'}
+              {b.system.limits?.cpus && ' (' + b.system.limits.cpus + ')'} · {t('mcMemory')}{' '}
+              {size(b.system.limits?.remainingBytes)} / {size(b.system.limits?.memoryBytes)}
+            </small>
+          )}
           {!!b.profiles?.length && (
             <small>
               {t('mcCurrent')} · {b.profiles.map(profile).join(', ')}

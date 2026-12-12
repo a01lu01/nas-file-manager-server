@@ -66,7 +66,7 @@ type Sample = {
     ram: number;
     available: number;
     adapters?: Card[];
-    limits?: { milliCpu?: number; memoryBytes?: number; remainingBytes?: number };
+    limits?: { cpus?: string; milliCpu?: number; memoryBytes?: number; remainingBytes?: number };
   };
   running: { task_id: string; phase: string; done: number; total: number }[];
   slots: number;

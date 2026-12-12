@@ -500,6 +500,11 @@ test('media center uses separate heartbeat status, intake and exact revision che
     const html=loaded.renderNode(lang,node);
     assert.match(html,/&lt;server&gt;/);
     assert.match(html,/GPU 0/);
+    assert.match(html,/stroke-dasharray="10 100"/);
+    const withLimits = structuredClone(node);
+    withLimits.snapshot.report.system.limits={cpus:'1-3', milliCpu:1500, memoryBytes:2**30, remainingBytes:0};
+    const constrained=loaded.renderNode(lang,withLimits);
+    assert.ok(constrained.includes('CPU 1.5 (1-3)') && constrained.includes(loaded.translator(lang)('mcProcessBudget')));
     assert.doesNotMatch(html,/NaN|undefined/);
     assert.ok(html.includes(loaded.translator(lang)('mcFree')));
   }

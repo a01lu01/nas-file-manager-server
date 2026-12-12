@@ -240,3 +240,14 @@
     gap: 5px;
   }
 }
+.mc-panel .mc-meter {
+  display: inline-block;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 3.5;
+}
+.mc-panel .mc-meter circle + circle {
+  stroke: var(--brand);
+}

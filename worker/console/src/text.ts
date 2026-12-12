@@ -1,15 +1,58 @@
 export const locales = ['zh-CN', 'zh-HK', 'en'] as const
 export type Language = (typeof locales)[number]
-export type T = (key: string) => string
+export type { Translate as T } from '../../../web/src/i18n'
+import type { Translate as T } from '../../../web/src/i18n'
 export const words: Record<string, [string, string, string]> = {
-  options: ['偏好设置', '偏好設定', 'Preferences'],
+  brandVersionBuild: ['{version} · 构建 {build}', '{version} · 建置 {build}', '{version} · Build {build}'],
+  themeLight: ['浅色', '淺色', 'Light'],
+  themeDark: ['深色', '深色', 'Dark'],
+  themeSwitchToDark: ['切换到深色模式', '切換至深色模式', 'Switch to dark mode'],
+  themeSwitchToLight: ['切换到浅色模式', '切換至淺色模式', 'Switch to light mode'],
+  signIn: ['登录媒体机', '登入媒體機', 'Sign in to NFM Media'],
+  signHint: [
+    '使用媒体机管理密钥登录。',
+    '使用媒體機管理密鑰登入。',
+    'Use your media host admin key to sign in.',
+  ],
+  signing: ['正在登录', '正在登入', 'Signing in'],
+  overview: ['队列概览', '佇列概覽', 'Queue Overview'],
+  tasksNote: [
+    '统计本机正在处理的任务和最近 {limit} 条记录。',
+    '統計本機處理中的工作及最近 {limit} 筆記錄。',
+    'Includes work in progress on this node and up to {limit} recent records.',
+  ],
+  recordNote: [
+    '仅包含本机启用控制台后保留的处理记录。',
+    '只包括本機啟用控制台後保留的處理記錄。',
+    'Includes records retained on this node since the console was enabled.',
+  ],
+  historyTitle: ['记录概览', '記錄概覽', 'History Overview'],
+  updated: ['更新于 {time}', '更新於 {time}', 'Updated {time}'],
+  allTasks: ['全部任务', '所有工作', 'All tasks'],
+  allRecords: ['全部记录', '所有記錄', 'All records'],
+  attention: ['异常 / 待核查', '異常 / 待核實', 'Needs attention'],
+  completed: ['已完成', '已完成', 'Completed'],
+  checked: ['回读通过', '回讀通過', 'Read back'],
+  operations: ['操作', '操作', 'Actions'],
+  details: ['详情', '詳情', 'Details'],
+  clearSearch: ['清空搜索', '清除搜尋', 'Clear search'],
+  find: ['搜索', '搜尋', 'Search'],
+  period: ['时间范围', '時間範圍', 'Date range'],
+  reset: ['重置筛选', '重設篩選', 'Reset filters'],
+  pagesize: ['每页', '每頁', 'Rows'],
+  range: [
+    '显示 {start}–{end} / 共 {total} 条',
+    '顯示 {start}–{end} / 共 {total} 筆',
+    'Showing {start}–{end} of {total}',
+  ],
+  metric: ['压缩参数', '壓縮參數', 'Encoding settings'],
+  nodeCapacity: ['处理能力', '處理能力', 'Processing capabilities'],
+  utilization: ['资源占用', '資源用量', 'Resource usage'],
   loading: ['正在加载', '載入中', 'Loading'],
   tasks: ['任务', '工作', 'Tasks'],
   history: ['处理记录', '處理記錄', 'History'],
   profiles: ['压缩预设', '壓縮預設', 'Presets'],
   node: ['节点', '節點', 'Nodes'],
-  build: ['构建', '組建', 'Build'],
-  dark: ['深色主题', '深色主題', 'Dark theme'],
   language: ['语言', '語言', 'Language'],
   logout: ['退出登录', '登出', 'Sign out'],
   enter: ['进入控制台', '進入控制台', 'Open console'],
@@ -212,5 +255,10 @@ export function languageOf(value: string | null): Language {
 }
 export function translator(language: Language): T {
   const index = locales.indexOf(language)
-  return (key: string) => (Object.hasOwn(words, key) ? words[key][index] : key)
+  return (key, params = {}) => {
+    let value = Object.hasOwn(words, key) ? words[key][index] : key
+    for (const [name, replacement] of Object.entries(params))
+      value = value.replaceAll('{' + name + '}', String(replacement))
+    return value
+  }
 }

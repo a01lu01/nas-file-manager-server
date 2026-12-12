@@ -11,7 +11,16 @@ const bundle = await build({
  export * from './src/model'
  export * from './src/text'
  import {renderToStaticMarkup} from 'react-dom/server'
- import {Running,History} from './src/tasks'
+ import {Running,History,TaskPage} from './src/tasks'
+ export {matchesGroup} from './src/tasks'
+ export {translator as serverTranslator} from '../../web/src/i18n'
+ import {Shell,Login} from './src/shell'
+ export function layout(page,view,lib,lang,theme,ssh=true) {
+  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'4',ssh},online:true}
+  if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
+  const body=page==='profiles'?<Profiles {...props} lib={lib}/>:page==='node'?<Node {...props}/>:<TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
+  return renderToStaticMarkup(<Shell {...props} node={view.node} page={page}>{body}</Shell>)
+ }
  import {Profiles} from './src/profiles'
  import {Node} from './src/node'
  import {translator} from './src/text'
@@ -20,6 +29,10 @@ const bundle = await build({
   return renderToStaticMarkup(<><Running {...props}/><History {...props}/><Profiles {...props} lib={lib}/><Node {...props}/></>)
  }
  `,
+  },
+  alias: {
+    react: process.cwd() + '/node_modules/react',
+    'lucide-react': process.cwd() + '/node_modules/lucide-react',
   },
   bundle: true,
   format: 'esm',
@@ -81,7 +94,7 @@ test('language preference and labels used in all views', () => {
       key,
     )
   }
-  for (const page of ['main', 'tasks', 'node', 'profiles']) {
+  for (const page of ['main', 'tasks', 'node', 'profiles', 'shell']) {
     const text = readFileSync('src/' + page + '.tsx', 'utf8')
     for (const [, key] of text.matchAll(/\bt\(['"](\w+)['"]\)/g)) assert.ok(m.words[key], key)
   }
@@ -169,4 +182,128 @@ test('authenticated requests stay same-origin, do not follow redirects or use co
     return new Response(JSON.stringify({ error: 'profile_stale' }), { status: 409 })
   }
   await assert.rejects(m.call('profiles', 'opaque', 'POST', settings), /profile_stale/)
+})
+
+test('the console uses the Server styles in cascade order and the same icon', () => {
+  const main = readFileSync('src/main.tsx', 'utf8')
+  const files = Array.from(main.matchAll(/import ['"]([^'"]+[.]css)['"]/g), (m) => m[1])
+  assert.deepEqual(
+    files,
+    ['tasks/tasks.css', 'settings.css', 'styles.css', 'theme.css'].map((file) => '../../../web/src/' + file),
+  )
+  assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
+  const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
+  for (const file of ['main', 'shell', 'tasks', 'profiles', 'node']) {
+    const markup = readFileSync('src/' + file + '.tsx', 'utf8')
+    for (const [, names] of markup.matchAll(/className="([^"]+)"/g)) {
+      for (const name of names.split(' ')) {
+        assert.match(css, new RegExp('\\.' + name + '(?![\\w-])'), file + ': ' + name)
+      }
+    }
+  }
+  const app = readFileSync('../../web/src/App.tsx', 'utf8')
+  const classes = [
+    'app-shell',
+    'sidebar',
+    'brand',
+    'brand-symbol',
+    'brand-caption',
+    'brand-version',
+    'main-nav',
+    'sidebar-footer',
+    'sidebar-controls',
+    'workspace',
+    'main-content',
+    'page-heading',
+  ]
+  const layout = m.layout('tasks', view, lib, 'zh-CN', 'light')
+  for (const name of classes) {
+    assert.ok(app.includes('className="' + name + '"'), name)
+    assert.ok(layout.includes('class="' + name + '"'), name)
+    assert.ok(css.includes('.' + name), name)
+  }
+  for (const name of [
+    'tasks-hero',
+    'tasks-kpi',
+    'tasks-table',
+    'settings-card',
+    'settings-info-strip',
+    'sidebar',
+  ])
+    assert.ok(css.includes("[data-theme='dark'] ." + name), name)
+})
+test('Server language, version, theme toggle and both login paths work in three locales', () => {
+  for (const lang of m.locales) {
+    const t = m.translator(lang),
+      server = m.serverTranslator(lang)
+    for (const key of [
+      'themeLight',
+      'themeDark',
+      'themeSwitchToDark',
+      'themeSwitchToLight',
+      'brandVersionBuild',
+    ]) {
+      assert.equal(t(key), server(key))
+    }
+    for (const theme of ['light', 'dark']) {
+      const html = m.layout('login', view, lib, lang, theme)
+      for (const name of [
+        'login-page',
+        'login-language',
+        'language',
+        'theme-toggle',
+        'login-panel',
+        'primary sign-in',
+      ])
+        assert.ok(html.includes('class="' + name + '"'), name)
+      assert.ok(html.includes(server('brandVersionBuild', { version: '0.2.0', build: 4 })))
+      assert.ok(html.includes(server(theme === 'dark' ? 'themeSwitchToLight' : 'themeSwitchToDark')))
+      assert.ok(html.includes(t('ssh')))
+      assert.ok(!html.includes('type="password"'))
+      assert.ok(m.layout('login', view, lib, lang, theme, false).includes('type="password"'))
+    }
+  }
+})
+test('four pages use Server task and settings components with labelled narrow-screen cells', () => {
+  const sample = { ...view, running: [{ ...row, state: 'running' }], history: [row] }
+  for (const [page, classes] of Object.entries({
+    tasks: ['tasks-page', 'tasks-hero', 'tasks-kpi-grid', 'task-row', 'tasks-card', 'tasks-table'],
+    history: ['tasks-toolbar', 'tasks-search-box', 'tasks-table', 'tasks-pagination'],
+    profiles: [
+      'settings-page',
+      'settings-hero',
+      'settings-card',
+      'settings-card-title',
+      'settings-grid-two',
+      'tasks-detail-id-row',
+    ],
+    node: ['settings-page', 'settings-hero', 'settings-card', 'settings-info-strip', 'task-body'],
+  })) {
+    const html = m.layout(page, sample, lib, 'zh-CN', 'dark')
+    for (const name of classes) assert.ok(html.includes('class="' + name + '"'), name)
+    assert.equal(html.match(/aria-current="page"/g)?.length, 1)
+    assert.ok(!html.includes('style='))
+    if (page === 'history' || page === 'tasks') {
+      assert.ok(html.includes('data-label="完成时间"'))
+      assert.ok(html.includes('data-label="操作"'))
+      assert.ok(html.includes('已回传并核验'))
+    }
+  }
+})
+test('overview filters keep active jobs, failed attempts and readbacks distinct', () => {
+  const active = { ...row, state: 'running', readback: false }
+  const failed = { ...row, state: 'input_failed', readback: false }
+  for (const [group, expected] of Object.entries({
+    all: 3,
+    active: 1,
+    attention: 1,
+    completed: 1,
+    checked: 1,
+  })) {
+    assert.equal([active, failed, row].filter((r) => m.matchesGroup(r, group)).length, expected)
+  }
+  const history = Array.from({ length: 5 }, (_, i) => ({ ...row, id: 'example' + i, key: String(i) }))
+  const html = m.layout('tasks', { ...view, history }, lib, 'en', 'light')
+  assert.ok(html.includes('example3') && !html.includes('example4'))
+  assert.ok(m.layout('history', { ...view, history }, lib, 'en', 'light').includes('example4'))
 })

@@ -1,70 +1,53 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
-  ChevronLeft,
   ChevronRight,
   Clipboard,
   FileCheck2,
+  History as HistoryIcon,
   Image,
-  Inbox,
+  ListTodo,
   Search,
   Video,
   X,
 } from 'lucide-react'
+import { Empty, Modal } from '../../../web/src/components'
 import { bytes, elapsed, filterHistory, percent, phases, savings, stamp, type View, type Task } from './model'
+import { OpenNAS, Refresh, type Controls } from './shell'
 import type { T } from './text'
 
-export function Dialog({
-  title,
-  close,
-  t,
-  children,
-  busy = false,
-}: {
-  title: string
-  close: () => void
-  t: T
-  children: ReactNode
-  busy?: boolean
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const el = ref.current!,
-      before = document.activeElement
-    el.showModal()
-    return () => {
-      el.close()
-      if (before instanceof HTMLElement) before.focus()
-    }
-  }, [])
-  return (
-    <dialog
-      ref={ref}
-      aria-labelledby="dialogHeading"
-      onCancel={(e) => {
-        e.preventDefault()
-        if (!busy) close()
-      }}
-    >
-      <header>
-        <h2 id="dialogHeading">{title}</h2>
-        <button disabled={busy} className="square bare" onClick={close} aria-label={t('close')}>
-          <X />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  )
+const recentLimit = 4
+const warningStates = ['failed', 'input_failed', 'expired', 'needs_review', 'interrupted', 'local']
+type Group = 'all' | 'active' | 'checked' | 'attention' | 'completed'
+const attention = (r: Task) => warningStates.includes(r.state)
+function kindIcon(row: Task) {
+  return row.kind === 'encoding' ? Video : ['preview', 'heif'].includes(row.kind) ? Image : FileCheck2
+}
+export function matchesGroup(row: Task, group: Group) {
+  switch (group) {
+    case 'active':
+      return row.state === 'running'
+    case 'attention':
+      return attention(row)
+    case 'completed':
+      return row.state !== 'running' && !attention(row)
+    case 'checked':
+      return row.readback
+    default:
+      return true
+  }
 }
 
 export function Copy({ value, t }: { value: string; t: T }) {
   const [notice, set] = useState('')
+  const timer = useRef<number>()
+  useEffect(() => () => window.clearTimeout(timer.current), [])
   return (
-    <span className="copy">
+    <span className="tasks-detail-id-row">
       <code>{value}</code>
       <button
-        className="square bare"
-        aria-label={t('copy')}
+        type="button"
+        className="button"
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value)
@@ -72,95 +55,100 @@ export function Copy({ value, t }: { value: string; t: T }) {
           } catch {
             set('copyFailed')
           }
-          window.setTimeout(() => set(''), 2000)
+          window.clearTimeout(timer.current)
+          timer.current = window.setTimeout(() => set(''), 2000)
         }}
       >
-        <Clipboard />
+        {notice === 'copied' ? <Check size={14} /> : <Clipboard size={14} />}
+        <span role="status">{t(notice || 'copy')}</span>
       </button>
-      <small role="status">{t(notice)}</small>
     </span>
   )
 }
-export function TaskStatus({ row, t }: { row: Task; t: T }) {
-  const warn = ['failed', 'input_failed', 'expired', 'needs_review', 'interrupted', 'local'].includes(row.state)
+function TaskStatus({ row, t }: { row: Task; t: T }) {
   const result = row.state === 'decoded' && row.readback ? 'returned' : row.state
-  return (
-    <span className={'status ' + (warn ? 'warn' : '')}>
-      <i />
-      {t(result)}
-    </span>
-  )
+  const style = attention(row) ? 'failed' : row.state === 'running' ? 'running' : 'completed'
+  return <span className={'status status-' + style}>{t(result)}</span>
 }
 function Savings({ row, t }: { row: Task; t: T }) {
-  const percent = savings(row)
-  if (percent === null) return <>—</>
+  const value = savings(row)
+  if (value === null) return <>—</>
   return (
-    <span>
+    <>
       {bytes(row.source)} → {bytes(row.output)}{' '}
-      <span className="subtle">
-        ({t(percent < 0 ? 'increase' : 'savedAmount')} {Math.abs(percent).toFixed(1)}%)
+      <span className={value < 0 ? 'tasks-row-error' : 'tasks-savings-badge'}>
+        {t(value < 0 ? 'increase' : 'savedAmount')} {Math.abs(value).toFixed(1)}%
       </span>
-    </span>
+    </>
   )
 }
-export function Running({ view, t }: { view: View; t: T }) {
+type Props = { view: View; t: T; lang: string; all?: () => void }
+export function Running({ view, t, home }: Pick<Props, 'view' | 't'> & { home?: string }) {
   return (
-    <section className="panel">
-      <header>
-        <h2>{t('current')}</h2>
-        <span className="subtle">{t('localOnly')}</span>
-      </header>
-      {!view.running.length && (
-        <div className="empty">
-          <Inbox />
-          <strong>{t('idle')}</strong>
-          <span>{t('queue')}</span>
+    <section className="tasks-card" aria-label={t('current')}>
+      <div className="tasks-toolbar">
+        <div className="tasks-type-cell">
+          <ListTodo size={17} />
+          <div className="tasks-type-meta">
+            <strong>{t('current')}</strong>
+            <span className="tasks-path-sub">{t('localOnly')}</span>
+          </div>
         </div>
-      )}
+        {home && (
+          <div className="tasks-toolbar-actions">
+            <OpenNAS t={t} home={home} />
+          </div>
+        )}
+      </div>
+      {!view.running.length && <Empty>{t('idle')}</Empty>}
       {view.running.map((row) => {
-        const Icon =
-          row.kind === 'encoding' ? Video : ['preview', 'heif'].includes(row.kind) ? Image : FileCheck2
-        const pct = percent(row),
-          steps = phases(row)
+        const Icon = kindIcon(row)
+        const pct = percent(row)
         const mode = row.execution.encode_backend
         return (
-          <article className="activeTask" key={row.key}>
-            <div className="label">
-              <span className="tile">
-                <Icon />
-              </span>
-              <div>
-                <h3>
-                  {t(row.kind)} · <code>{row.id.slice(0, 8)}</code>
-                </h3>
-                <span className="subtle">
-                  {[row.node, row.profile?.name, mode ? (mode === 'cpu' ? 'CPU' : 'GPU') : null]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-              </div>
+          <article key={row.key} className="task-row">
+            <div className="task-icon">
+              <Icon size={21} />
             </div>
-            <div className="process">
-              <div>
-                <strong>{t(row.phase)}</strong>
-                <span>
+            <div className="task-body">
+              <div className="task-heading">
+                <strong>
+                  {t(row.kind)} · {row.id.slice(0, 8)}
+                </strong>
+                <span className="status status-running">
+                  {t(row.phase)}
+                  {pct !== null ? ' ' + pct + '%' : ''}
+                </span>
+                <span className="tasks-time-cell">
                   {t('elapsed')} {elapsed(view.now - row.started)}
-                  {pct !== null && <b> {pct}%</b>}
                 </span>
               </div>
-              <progress max="100" value={pct ?? undefined} aria-label={t(row.phase)} />
-              <ol>
-                {steps.map((step) => {
+              <p className="task-path">
+                {[row.node, row.profile?.name, mode ? (mode === 'cpu' ? 'CPU' : 'GPU') : null]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              <progress aria-label={t(row.phase)} max={100} value={pct ?? undefined} />
+              <div className="task-details">
+                {phases(row).map((step, i) => {
                   const current = step === row.phase
                   const done = Object.hasOwn(row.spent, step) && !current
                   return (
-                    <li key={step} aria-current={current ? 'step' : undefined} className={done ? 'done' : ''}>
-                      <i>{done && <Check />}</i>
-                      {t(step)}
-                    </li>
+                    <span key={step}>
+                      {i > 0 ? ' → ' : ''}
+                      <span
+                        aria-current={current ? 'step' : undefined}
+                        className={
+                          current ? 'status status-running' : done ? 'status status-completed' : 'muted'
+                        }
+                      >
+                        {done && <Check size={12} />}
+                        {t(step)}
+                      </span>
+                    </span>
                   )
                 })}
-              </ol>
+              </div>
             </div>
           </article>
         )
@@ -168,203 +156,379 @@ export function Running({ view, t }: { view: View; t: T }) {
     </section>
   )
 }
-type Props = { view: View; t: T; lang: string; all?: () => void }
-export function History({ view, t, lang, all }: Props) {
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  )
+}
+function Details({
+  row,
+  t,
+  lang,
+  home,
+  close,
+}: {
+  row: Task
+  t: T
+  lang: string
+  home: string
+  close: () => void
+}) {
+  const exec = row.execution
+  return (
+    <Modal title={t(row.kind)} t={t} onClose={close}>
+      <dl className="tasks-detail-list">
+        <Detail label={t('id')}>
+          <Copy value={row.id} t={t} />
+        </Detail>
+        <Detail label={t('node')}>{row.node}</Detail>
+        <Detail label={t('result')}>
+          <TaskStatus row={row} t={t} />
+        </Detail>
+        {row.reason && <Detail label={t('reason')}>{t(row.reason)}</Detail>}
+        <Detail label={t('started')}>{stamp(row.started, lang)}</Detail>
+        <Detail label={t('ended')}>{stamp(row.ended ?? 0, lang)}</Detail>
+        <Detail label={t('input')}>{bytes(row.source)}</Detail>
+        {!!row.output && <Detail label={t('output')}>{bytes(row.output)}</Detail>}
+        {row.readback && (
+          <Detail label={t('saved')}>
+            <Savings row={row} t={t} />
+          </Detail>
+        )}
+        {row.profile && (
+          <>
+            <Detail label={t('profile')}>{row.profile.name}</Detail>
+            <Detail label={t('revision')}>
+              <Copy value={row.profile.revision} t={t} />
+            </Detail>
+          </>
+        )}
+        {exec.encode_backend && (
+          <Detail label={t('backend')}>
+            {[
+              exec.encode_backend,
+              exec.encode_backend_version,
+              exec.encode_preset,
+              exec.gpu_cq != null ? 'CQ ' + exec.gpu_cq : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Detail>
+        )}
+        {exec.encode_fallback && <Detail label={t('fallback')}>{t(exec.encode_fallback)}</Detail>}
+        <Detail label={t('elapsedBreakdown')}>
+          {Object.entries(row.spent).map(([phase, ms]) => (
+            <div key={phase}>
+              {t(phase)} · {ms < 1000 ? ms + ' ms' : elapsed(ms)}
+            </div>
+          ))}
+        </Detail>
+      </dl>
+      {(row.readback || row.state === 'needs_review' || row.state === 'submitted') && (
+        <p className="upload-note">{t('manual')}</p>
+      )}
+      <div className="modal-actions">
+        <OpenNAS t={t} home={home} />
+        <button type="button" className="button" onClick={close}>
+          {t('close')}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+const defaults = { q: '', state: '', node: '', days: '0' }
+export function History({
+  view,
+  t,
+  lang,
+  all,
+  group = 'all',
+  reset,
+}: Props & { group?: Group; reset?: () => void }) {
   const [selected, pick] = useState<Task>()
-  const [filters, set] = useState({ q: '', state: '', node: '', days: '0' })
+  const [filters, set] = useState(defaults)
+  const [size, resize] = useState(10)
   const [page, index] = useState(0)
+  useEffect(() => index(0), [group])
   function filter(key: keyof typeof filters, value: string) {
     set({ ...filters, [key]: value })
     index(0)
   }
-  const rows = all
-    ? view.history.slice(0, 4)
-    : filterHistory(view.history, filters.q, filters.state, filters.node, Number(filters.days), view.now)
-  const pages = Math.max(1, Math.ceil(rows.length / 12)),
+  function clear() {
+    set(defaults)
+    index(0)
+    reset?.()
+  }
+  const base = all ? view.history.slice(0, recentLimit) : view.history
+  const subset = base.filter((r) => matchesGroup(r, group))
+  const rows = filterHistory(subset, filters.q, filters.state, filters.node, Number(filters.days), view.now)
+  const pages = Math.max(1, Math.ceil(rows.length / size)),
     at = Math.min(pages - 1, page)
   const distinct = (key: 'node' | 'state') =>
-    Array.from(new Set([...view.history.map((r) => r[key]), filters[key]].filter(Boolean)))
+    Array.from(new Set([...base.map((r) => r[key]), filters[key]].filter(Boolean)))
+  const filtered =
+    group !== 'all' ||
+    Object.keys(defaults).some(
+      (k) => filters[k as keyof typeof defaults] !== defaults[k as keyof typeof defaults],
+    )
   return (
-    <section className="panel history">
+    <section className="tasks-card" aria-label={t(all ? 'recent' : 'history')}>
       {all ? (
-        <header className="spread">
-          <h2>{t('recent')}</h2>
-          <button className="link" onClick={all}>
-            {t('all')} <ChevronRight />
-          </button>
-        </header>
+        <div className="tasks-toolbar">
+          <div className="tasks-type-cell">
+            <HistoryIcon size={17} />
+            <div className="tasks-type-meta">
+              <strong>{t('recent')}</strong>
+            </div>
+          </div>
+          <div className="tasks-toolbar-actions">
+            <button className="button" onClick={all}>
+              {t('all')}
+              <ChevronRight size={15} />
+            </button>
+          </div>
+        </div>
       ) : (
-        <div className="filters">
-          <label className="search">
-            <Search />
-            <input
-              type="search"
-              placeholder={t('search')}
-              aria-label={t('search')}
-              value={filters.q}
-              onChange={(e) => filter('q', e.target.value)}
-            />
+        <div className="tasks-toolbar">
+          <label className="tasks-filter-field is-search">
+            <span>{t('find')}</span>
+            <div className="tasks-search-box">
+              <Search size={15} />
+              <input
+                type="search"
+                placeholder={t('search')}
+                value={filters.q}
+                onChange={(e) => filter('q', e.target.value)}
+              />
+              {filters.q && (
+                <button
+                  className="icon-button tasks-search-clear"
+                  aria-label={t('clearSearch')}
+                  onClick={() => filter('q', '')}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           </label>
-          <select
-            aria-label={t('result')}
-            value={filters.state}
-            onChange={(e) => filter('state', e.target.value)}
-          >
-            <option value="">{t('states')}</option>
-            {distinct('state').map((s) => (
-              <option value={s} key={s}>
-                {t(s)}
-              </option>
-            ))}
-          </select>
-          <select aria-label={t('node')} value={filters.node} onChange={(e) => filter('node', e.target.value)}>
-            <option value="">{t('nodes')}</option>
-            {distinct('node').map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-          <select aria-label={t('ended')} value={filters.days} onChange={(e) => filter('days', e.target.value)}>
-            {['anytime', 'day', 'week', 'month'].map((d, i) => (
-              <option key={d} value={[0, 1, 7, 30][i]}>
-                {t(d)}
-              </option>
-            ))}
-          </select>
+          <label className="tasks-filter-field">
+            <span>{t('result')}</span>
+            <select value={filters.state} onChange={(e) => filter('state', e.target.value)}>
+              <option value="">{t('states')}</option>
+              {distinct('state').map((s) => (
+                <option key={s} value={s}>
+                  {t(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="tasks-filter-field">
+            <span>{t('node')}</span>
+            <select value={filters.node} onChange={(e) => filter('node', e.target.value)}>
+              <option value="">{t('nodes')}</option>
+              {distinct('node').map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <label className="tasks-filter-field">
+            <span>{t('period')}</span>
+            <select value={filters.days} onChange={(e) => filter('days', e.target.value)}>
+              {['anytime', 'day', 'week', 'month'].map((d, i) => (
+                <option key={d} value={[0, 1, 7, 30][i]}>
+                  {t(d)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="tasks-toolbar-actions">
+            <button className="button" disabled={!filtered} onClick={clear}>
+              {t('reset')}
+            </button>
+            <OpenNAS t={t} home={view.home} />
+          </div>
         </div>
       )}
       {rows.length ? (
-        <div className="tableWrap">
-          <table>
+        <div className="tasks-table-wrap">
+          <table className="tasks-table">
             <thead>
               <tr>
-                {['task', 'node', 'result', 'elapsed', 'saved', 'ended'].map((k) => (
-                  <th key={k}>{t(k)}</th>
+                {['task', 'node', 'result', 'elapsed', 'saved', 'ended', 'operations'].map((k) => (
+                  <th className={k === 'ended' || k === 'operations' ? 'tasks-col-center' : undefined} key={k}>
+                    {t(k)}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.slice(at * 12, (at + 1) * 12).map((r) => (
-                <tr key={r.key}>
-                  <td>
-                    <button className="record" onClick={() => pick(r)} aria-label={t('detail') + ' ' + r.id}>
-                      <code>{r.id.slice(0, 8)}</code>
-                      <small>{t(r.kind)}</small>
-                    </button>
-                  </td>
-                  <td>{r.node}</td>
-                  <td>
-                    <TaskStatus row={r} t={t} />
-                  </td>
-                  <td>{elapsed((r.ended ?? view.now) - r.started)}</td>
-                  <td>
-                    <Savings row={r} t={t} />
-                  </td>
-                  <td>{stamp(r.ended ?? 0, lang)}</td>
-                </tr>
-              ))}
+              {rows.slice(at * size, (at + 1) * size).map((row) => {
+                const Icon = kindIcon(row)
+                return (
+                  <tr key={row.key} className={attention(row) ? 'is-attention-row' : undefined}>
+                    <td>
+                      <div className="tasks-type-cell">
+                        <span className="tasks-type-icon">
+                          <Icon size={17} />
+                        </span>
+                        <div className="tasks-type-meta">
+                          <strong>{t(row.kind)}</strong>
+                          <div className="tasks-tag-row">
+                            <button
+                              className="tasks-mini-tag"
+                              onClick={() => pick(row)}
+                              aria-label={t('detail') + ' ' + row.id}
+                            >
+                              {row.id.slice(0, 8)}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td data-label={t('node')}>
+                      <span className="tasks-path-main">{row.node}</span>
+                    </td>
+                    <td data-label={t('result')}>
+                      <TaskStatus row={row} t={t} />
+                    </td>
+                    <td data-label={t('elapsed')} className="tasks-num-cell">
+                      {elapsed((row.ended ?? view.now) - row.started)}
+                    </td>
+                    <td data-label={t('saved')}>
+                      <span className="tasks-path-sub">
+                        <Savings row={row} t={t} />
+                      </span>
+                    </td>
+                    <td data-label={t('ended')} className="tasks-time-cell tasks-col-center">
+                      {stamp(row.ended ?? 0, lang)}
+                    </td>
+                    <td data-label={t('operations')} className="tasks-actions-cell tasks-col-center">
+                      <div className="tasks-row-actions is-single">
+                        <button className="button" onClick={() => pick(row)}>
+                          {t('details')}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
+      ) : filtered ? (
+        <div className="tasks-empty-filtered">
+          <p>{t('nomatch')}</p>
+          <button className="button" onClick={clear}>
+            {t('reset')}
+          </button>
+        </div>
       ) : (
-        <div className="empty">
-          <Inbox />
-          {t(view.history.length ? 'nomatch' : 'none')}
+        <Empty>{t('none')}</Empty>
+      )}
+      {!all && rows.length > 0 && (
+        <div className="tasks-pagination">
+          <div className="tasks-pagination-info">
+            {t('range', {
+              start: at * size + 1,
+              end: Math.min(rows.length, (at + 1) * size),
+              total: rows.length,
+            })}
+          </div>
+          <div className="tasks-pagination-controls">
+            <label className="tasks-pagesize-label">
+              {t('pagesize')}
+              <select
+                value={size}
+                onChange={(e) => {
+                  resize(Number(e.target.value))
+                  index(0)
+                }}
+              >
+                {[10, 20, 50].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <div className="tasks-page-buttons">
+              <button className="button" disabled={!at} onClick={() => index(at - 1)}>
+                {t('previous')}
+              </button>
+              <span className="tasks-page-indicator">
+                {at + 1} / {pages}
+              </span>
+              <button className="button" disabled={at + 1 >= pages} onClick={() => index(at + 1)}>
+                {t('next')}
+              </button>
+            </div>
+          </div>
         </div>
       )}
-      {!all && pages > 1 && (
-        <footer>
-          <button disabled={!at} aria-label={t('previous')} onClick={() => index(at - 1)}>
-            <ChevronLeft />
-          </button>
-          {at + 1} / {pages}
-          <button disabled={at + 1 >= pages} aria-label={t('next')} onClick={() => index(at + 1)}>
-            <ChevronRight />
-          </button>
-        </footer>
-      )}
-      {selected && (
-        <Dialog title={t(selected.kind)} t={t} close={() => pick(undefined)}>
-          <dl>
-            <dt>{t('id')}</dt>
-            <dd>
-              <Copy value={selected.id} t={t} />
-            </dd>
-            <dt>{t('node')}</dt>
-            <dd>{selected.node}</dd>
-            <dt>{t('result')}</dt>
-            <dd>
-              <TaskStatus row={selected} t={t} />
-            </dd>
-            {selected.reason && (
-              <>
-                <dt>{t('reason')}</dt>
-                <dd>{t(selected.reason)}</dd>
-              </>
-            )}
-            <dt>{t('started')}</dt>
-            <dd>{stamp(selected.started, lang)}</dd>
-            <dt>{t('input')}</dt>
-            <dd>{bytes(selected.source)}</dd>
-            {!!selected.output && (
-              <>
-                <dt>{t('output')}</dt>
-                <dd>{bytes(selected.output)}</dd>
-              </>
-            )}
-            {selected.readback && (
-              <>
-                <dt>{t('saved')}</dt>
-                <dd>
-                  <Savings row={selected} t={t} />
-                </dd>
-              </>
-            )}
-            {selected.profile && (
-              <>
-                <dt>{t('profile')}</dt>
-                <dd>{selected.profile.name}</dd>
-                <dt>{t('revision')}</dt>
-                <dd>
-                  <Copy t={t} value={selected.profile.revision} />
-                </dd>
-              </>
-            )}
-            {selected.execution.encode_backend && (
-              <>
-                <dt>{t('backend')}</dt>
-                <dd>
-                  {[
-                    selected.execution.encode_backend,
-                    selected.execution.encode_backend_version,
-                    selected.execution.encode_preset,
-                    selected.execution.gpu_cq != null ? 'CQ ' + selected.execution.gpu_cq : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </dd>
-              </>
-            )}
-            {selected.execution.encode_fallback && (
-              <>
-                <dt>{t('fallback')}</dt>
-                <dd>{t(selected.execution.encode_fallback)}</dd>
-              </>
-            )}
-          </dl>
-          <h3>{t('elapsedBreakdown')}</h3>
-          <dl>
-            {Object.entries(selected.spent).map(([k, ms]) => (
-              <div className="pair" key={k}>
-                <dt>{t(k)}</dt>
-                <dd>{ms < 1000 ? ms + ' ms' : elapsed(ms)}</dd>
-              </div>
+      {selected && <Details row={selected} t={t} lang={lang} home={view.home} close={() => pick(undefined)} />}
+    </section>
+  )
+}
+
+export function TaskPage(props: Props & Controls & { online: boolean }) {
+  const { view, all, lang, t, online } = props
+  const [group, choose] = useState<Group>('all')
+  const Icon = all ? ListTodo : HistoryIcon
+  const records = all ? [...view.running, ...view.history.slice(0, recentLimit)] : view.history
+  const cards: [Group, string, string][] = [
+    ['all', all ? 'allTasks' : 'allRecords', ''],
+    all ? ['active', 'running', 'is-running'] : ['checked', 'checked', 'is-running'],
+    ['attention', 'attention', 'is-attention'],
+    ['completed', 'completed', 'is-done'],
+  ]
+  return (
+    <section className="tasks-page" aria-label={t(all ? 'tasks' : 'history')}>
+      <div className="tasks-hero">
+        <div className="tasks-hero-intro">
+          <div className="tasks-hero-heading">
+            <Icon size={18} />
+            <h2>{t(all ? 'overview' : 'historyTitle')}</h2>
+          </div>
+          <p className="tasks-hero-desc">
+            {all
+              ? t('tasksNote', { limit: recentLimit }) + (lang === 'en' ? ' ' : '') + t('queue')
+              : t('recordNote')}
+          </p>
+          <div className="tasks-polling-meta">
+            <span className="tasks-polling-pill">
+              <span className={'tasks-polling-dot' + (online ? ' is-live' : '')} />
+              {t(online ? 'online' : 'offline')}
+            </span>
+            <span>
+              {t('updated', { time: new Date(view.now).toLocaleTimeString(lang, { hour12: false }) })}
+            </span>
+          </div>
+        </div>
+        <div className="tasks-hero-right">
+          <div className="tasks-kpi-grid" role="group" aria-label={t('result')}>
+            {cards.map(([key, label, style]) => (
+              <button
+                key={key}
+                className={'tasks-kpi ' + style + (group === key ? ' is-active' : '')}
+                aria-pressed={group === key}
+                onClick={() => choose(group === key ? 'all' : key)}
+              >
+                <span className="tasks-kpi-label" title={t(label)}>
+                  {t(label)}
+                </span>
+                <strong className="tasks-kpi-value">
+                  {records.filter((row) => matchesGroup(row, key)).length}
+                </strong>
+              </button>
             ))}
-          </dl>
-          {(selected.readback || selected.state === 'needs_review' || selected.state === 'submitted') && (
-            <p className="hint">{t('manual')}</p>
-          )}
-        </Dialog>
-      )}
+          </div>
+          <Refresh {...props} />
+        </div>
+      </div>
+      {all && (group === 'all' || group === 'active') && <Running t={t} view={view} home={view.home} />}
+      {group !== 'active' && <History {...props} group={group} reset={() => choose('all')} />}
     </section>
   )
 }

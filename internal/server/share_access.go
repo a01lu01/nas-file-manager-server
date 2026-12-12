@@ -83,12 +83,16 @@ func (s *Server) shareVisitor(r *http.Request, id string, access shareAccess) (v
 	return result, true
 }
 
-func (s *Server) sharePlaybackAllowed(r *http.Request, id string) bool {
+func (s *Server) sharePlaybackVisitor(r *http.Request, id string) (visitor, bool) {
 	access, _, err := s.shareAccess(r.Context(), id)
 	if err != nil {
-		return false
+		return visitor{}, false
 	}
-	_, ok := s.shareVisitor(r, id, access)
+	return s.shareVisitor(r, id, access)
+}
+
+func (s *Server) sharePlaybackAllowed(r *http.Request, id string) bool {
+	_, ok := s.sharePlaybackVisitor(r, id)
 	return ok
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Play, RotateCw, Search, X } from 'lucide-react';
-import { bytes, post, query, reason, request, type Root } from './api';
+import { bytes, parentOf, post, query, reason, request, type Job, type Root } from './api';
 import { Empty, ErrorMessage, Modal } from './components';
 import type { Language, Translate } from './i18n';
 import { buildCsv, compressionSavings, downloadCsv, paginateItems } from './tasks/task-model';
@@ -13,6 +13,8 @@ interface MediaTask {
   output_bytes?: number;
   can_approve?: boolean;
   decision?: string;
+  placement?: Job;
+  review_mail?: 'pending' | 'sent' | 'needs_verification';
   report?: { outcome: string; observations: string[]; failure_code?: string };
 }
 
@@ -64,6 +66,10 @@ export function MediaTasks({
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState('');
+  const [directory, setDirectory] = useState('');
+  const [cleanupSource, setCleanupSource] = useState(false);
+  const [retention, setRetention] = useState('24');
+  const [placementMessage, setPlacementMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<MediaStatusFilter>('');
@@ -103,6 +109,48 @@ export function MediaTasks({
       await post('media-tasks/' + encodeURIComponent(task.id) + '/review', { root_id: root, decision });
       setItems(current => current?.map(item => (item.id === task.id ? { ...item, decision } : item)));
       setPreview('');
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openPreview(task: MediaTask) {
+    setPreview(task.id);
+    setDirectory(parentOf(task.path));
+    setCleanupSource(false);
+    setRetention('24');
+    setPlacementMessage('');
+    setError('');
+  }
+
+  async function placeOutput(task: MediaTask) {
+    if (saving || !directory.trim()) return;
+    setSaving(true);
+    setError('');
+    try {
+      const placement = await post<Job>('media-tasks/' + encodeURIComponent(task.id) + '/place', {
+        root_id: root, directory: directory.trim(), retain_hours: cleanupSource ? Number(retention) : 0,
+      });
+      setItems(current => current?.map(item => item.id === task.id ? { ...item, placement } : item));
+      setPlacementMessage('mediaPlaceQueued');
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function publishOutput(task: MediaTask) {
+    if (saving || task.placement?.state !== 'succeeded') return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await post<{ cleanup_error_code?: string }>('media-tasks/' + encodeURIComponent(task.id) + '/publish-placement', {
+        root_id: root, placement_id: task.placement.id,
+      });
+      setPlacementMessage(result.cleanup_error_code ? 'mediaPublishCleanupPending' : 'mediaPlacedPublished');
     } catch (failure) {
       setError(reason(failure));
     } finally {
@@ -317,7 +365,7 @@ export function MediaTasks({
                               className="button"
                               disabled={saving || !canPreview}
                               onClick={() => {
-                                if (canPreview) setPreview(task.id);
+                                if (canPreview) openPreview(task);
                               }}
                             >
                               <Play size={14} aria-hidden="true" />
@@ -401,6 +449,29 @@ export function MediaTasks({
             <ul>{reviewed.report.observations.map(value => <li key={value}>{t(value)}</li>)}</ul>
           ) : null}
           {error ? <ErrorMessage code={error} t={t} /> : null}
+          {placementMessage ? <p role="status">{t(placementMessage)}</p> : null}
+          {reviewed.review_mail ? <p>{t('mediaReviewMail_' + reviewed.review_mail)}</p> : null}
+          {reviewed.placement ? <>
+            <p>{t('mediaPlace')} · {t(reviewed.placement.state)}</p>
+            {reviewed.placement.result?.target_path ? <p className="video-path">{reviewed.placement.result.target_path}</p> : null}
+          </> : null}
+          {reviewed.decision !== 'rework' && reviewed.placement?.state !== 'succeeded' ? (
+            <form onSubmit={event => { event.preventDefault(); void placeOutput(reviewed); }}>
+              <label className="field">{t('mediaPlaceDir')}
+                <input value={directory} onChange={event => setDirectory(event.target.value)} required disabled={saving} />
+              </label>
+              {available.find(item => item.id === root)?.permissions.includes('delete') ? <>
+                <label className="field"><span><input type="checkbox" checked={cleanupSource} disabled={saving}
+                  onChange={event => setCleanupSource(event.target.checked)} /> {t('mediaCleanupAfterPublish')}</span></label>
+                {cleanupSource ? <label className="field">{t('mediaRetainHours')}
+                  <input type="number" min={1} max={8760} value={retention} onChange={event => setRetention(event.target.value)} required disabled={saving} />
+                </label> : null}
+              </> : null}
+              <button className="button" disabled={saving || ['queued', 'running', 'stopping'].includes(reviewed.placement?.state ?? '')}>{t('mediaPlace')}</button>
+            </form>
+          ) : null}
+          {reviewed.placement?.state === 'succeeded' && reviewed.decision === 'approved' ? <button className="primary" type="button"
+            disabled={saving} onClick={() => void publishOutput(reviewed)}>{t('mediaPublishPlaced')}</button> : null}
           {reviewed.decision ? (
             <p role="status">{t('mediaReview_' + reviewed.decision)}</p>
           ) : (

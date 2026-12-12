@@ -76,6 +76,10 @@ export const TASK_KINDS: readonly TaskKind[] = [
   'acl',
   'upload',
   'upload_finalize',
+  'upload_cleanup',
+  'heif_export',
+  'media_place',
+  'media_cleanup',
   'protocol_upload',
   'media_verification',
   'media_encoding',
@@ -91,6 +95,10 @@ export const TASK_KIND_LABEL_KEYS: Record<TaskKind, string> = {
   acl: 'typeACL',
   upload: 'typeUpload',
   upload_finalize: 'taskUploadFinalize',
+  upload_cleanup: 'taskUploadCleanup',
+  heif_export: 'heifExport',
+  media_place: 'mediaPlace',
+  media_cleanup: 'mediaCleanup',
   protocol_upload: 'taskProtocolUpload',
   media_verification: 'taskMediaVerification',
   media_encoding: 'taskMediaEncoding',
@@ -160,10 +168,14 @@ export function taskCategory(kind: TaskKind): TaskCategory {
       return 'files';
     case 'upload':
     case 'upload_finalize':
+    case 'upload_cleanup':
     case 'protocol_upload':
       return 'uploads';
     case 'media_verification':
     case 'media_encoding':
+    case 'heif_export':
+    case 'media_place':
+    case 'media_cleanup':
       return 'media';
     case 'gallery_scan':
     case 'gallery_image':

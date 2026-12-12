@@ -113,6 +113,11 @@ const nextMediaObservation = `SELECT c.record_json
 	WHERE source.root_id=c.root_id AND source.root_revision=c.revision
 	AND source.identity=json_extract(c.record_json,'$.Identity') AND source.version=json_extract(c.record_json,'$.Version')
 	AND json_extract(job.inputs_json,'$.profile.revision')=? AND json_extract(job.report_json,'$.outcome')='decoded')
+ AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.kind='media_place' AND j.state='succeeded'
+	AND j.root_revision=c.revision AND json_extract(j.request_json,'$.root_id')=c.root_id
+	AND json_extract(j.result_json,'$.target_path')=c.path
+	AND json_extract(j.result_json,'$.target_modified_ms')=json_extract(c.record_json,'$.ModifiedMS')
+	AND j.confirmed_bytes=json_extract(c.record_json,'$.SizeBytes'))
  AND NOT EXISTS(SELECT 1 FROM video_assets output
 	JOIN video_publications publication ON publication.source_asset_id=output.id AND publication.created_ms=output.created_ms
 	JOIN video_publications previous ON previous.id=publication.previous_id AND previous.source_asset_id<>output.id

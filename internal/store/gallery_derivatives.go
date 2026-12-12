@@ -14,6 +14,8 @@ type GalleryDerivative struct {
 	Width, Height                                                     int
 }
 
+const HEIFExport = "heif_export"
+
 const derivativeColumns = "id,owner,root_id,path,read_revision,identity,version,variant,state,worker,attempt,size,expires_ms,width,height"
 
 func (s *Store) migrateGalleryDerivatives() error {
@@ -75,6 +77,10 @@ func (s *Store) QueueGalleryDerivative(ctx context.Context, d GalleryDerivative,
 }
 
 func (s *Store) ClaimGalleryDerivative(ctx context.Context, worker string, roots []string, now, expires int64) (GalleryDerivative, error) {
+	return s.ClaimImageTask(ctx, worker, roots, now, expires, false)
+}
+
+func (s *Store) ClaimImageTask(ctx context.Context, worker string, roots []string, now, expires int64, heif bool) (GalleryDerivative, error) {
 	allowed, _ := json.Marshal(roots)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -91,8 +97,8 @@ func (s *Store) ClaimGalleryDerivative(ctx context.Context, worker string, roots
 	}
 	d, err := scanGalleryDerivative(tx.QueryRowContext(ctx, "SELECT "+derivativeColumns+` FROM gallery_derivatives
 		WHERE root_id IN (SELECT value FROM json_each(?)) AND attempts<3
-		AND (state='queued' OR state='leased' AND expires_ms<=?)
-		ORDER BY updated_ms,id LIMIT 1`, string(allowed), now))
+		AND (state='queued' OR state='leased' AND expires_ms<=?) AND (? OR variant<>'heif_export')
+		ORDER BY updated_ms,id LIMIT 1`, string(allowed), now, heif))
 	if err != nil {
 		return d, err
 	}
@@ -133,7 +139,7 @@ func (s *Store) FinishGalleryDerivative(ctx context.Context, d GalleryDerivative
 	}
 	if state == "ready" {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM gallery_derivatives WHERE id IN
-			(SELECT id FROM gallery_derivatives WHERE state='ready' ORDER BY updated_ms DESC,id DESC LIMIT -1 OFFSET 16)`); err != nil {
+			(SELECT id FROM gallery_derivatives WHERE state='ready' AND variant<>'heif_export' ORDER BY updated_ms DESC,id DESC LIMIT -1 OFFSET 16)`); err != nil {
 			return err
 		}
 	}
@@ -141,12 +147,12 @@ func (s *Store) FinishGalleryDerivative(ctx context.Context, d GalleryDerivative
 }
 
 type GalleryDerivativeActivity struct {
-	ID, RootID, Path, State string
-	UpdatedMS               int64
+	ID, RootID, Path, State, Variant string
+	UpdatedMS                        int64
 }
 
 func (s *Store) ListGalleryDerivatives(ctx context.Context, owner string) ([]GalleryDerivativeActivity, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,root_id,path,state,updated_ms FROM gallery_derivatives WHERE owner=?
+	rows, err := s.db.QueryContext(ctx, `SELECT id,root_id,path,state,variant,updated_ms FROM gallery_derivatives WHERE owner=? AND (variant<>'heif_export' OR state<>'ready')
 		ORDER BY updated_ms DESC,id DESC LIMIT 32`, owner)
 	if err != nil {
 		return nil, err
@@ -155,7 +161,7 @@ func (s *Store) ListGalleryDerivatives(ctx context.Context, owner string) ([]Gal
 	var result []GalleryDerivativeActivity
 	for rows.Next() {
 		var item GalleryDerivativeActivity
-		if err := rows.Scan(&item.ID, &item.RootID, &item.Path, &item.State, &item.UpdatedMS); err != nil {
+		if err := rows.Scan(&item.ID, &item.RootID, &item.Path, &item.State, &item.Variant, &item.UpdatedMS); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

@@ -71,6 +71,11 @@ func (s *Server) applyAutomaticReplacements(ctx context.Context, state store.Mon
 }
 
 func (s *Server) tryAutomaticReplacement(ctx context.Context, state store.MonitorState, rules *config.VideoRegistration, job store.AutomaticRemoval) {
+	unlock, err := s.publicationSlot(ctx, job.RootID)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	candidate, err := s.store.AutomaticReplacementCandidate(ctx, job, rules)
 	if err != nil || !sharePathAllowed(job.Path) || !sharePathAllowed(candidate.Path) {
 		return

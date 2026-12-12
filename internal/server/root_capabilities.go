@@ -53,11 +53,17 @@ func (s *Server) rootCapabilities(auth requestAuth, root config.Root) []string {
 	if permitted(auth.principal, id, "upload") {
 		result = append(result, "uploads.http")
 	}
+	if s.settingsAllowed(auth) && s.mediaFileWriteAllowed(auth.principal, id) {
+		result = append(result, "media.heif_export")
+	}
 	if s.protocolDelegationAllowed(auth, root) {
 		if auth.clientID != "" && len(s.deferredKey) > 0 && root.Backend == "nas_smb" {
 			for _, protocol := range []string{"smb", "webdav"} {
 				if s.protocolMapped(auth, id, protocol) {
 					result = append(result, "uploads."+protocol+"_deferred_finalize")
+					if protocol == "webdav" {
+						result = append(result, "uploads.webdav_deferred_cleanup")
+					}
 				}
 			}
 		}

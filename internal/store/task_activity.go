@@ -24,8 +24,8 @@ func (s *Store) ListTaskActivity(ctx context.Context, owner string, administrati
 	WITH admin_roots AS (SELECT value FROM json_each(?2)),
 	own_protocol AS (
 		SELECT id,root_id,
-			CASE WHEN json_extract(record_json,'$.Deferred') THEN 'upload_finalize' ELSE 'protocol_upload' END AS kind,
-			state,path,json_extract(record_json,'$.Protocol') AS protocol,
+			CASE WHEN json_extract(record_json,'$.DeferredCleanup') IS NOT NULL THEN 'upload_cleanup' WHEN json_extract(record_json,'$.Deferred') THEN 'upload_finalize' ELSE 'protocol_upload' END AS kind,
+			CASE json_extract(record_json,'$.DeferredCleanup') WHEN 'cleaned' THEN 'completed' WHEN 'already_missing' THEN 'completed' WHEN 'awaiting_replacement' THEN 'needs_verification' WHEN 'removing' THEN 'needs_verification' ELSE state END AS state,path,json_extract(record_json,'$.Protocol') AS protocol,
 			coalesce(json_extract(record_json,'$.ErrorCode'),'') AS error_code,
 			coalesce(json_extract(record_json,'$.CleanupError'),'') AS cleanup_error,
 			json_extract(record_json,'$.ExpectedSize') AS expected_size,updated_ms,0 AS other_account
@@ -39,8 +39,8 @@ func (s *Store) ListTaskActivity(ctx context.Context, owner string, administrati
 		SELECT id,root_id,'upload',state,'','',error_code,'',0,updated_ms,1
 		FROM uploads WHERE owner<>?1 AND root_id IN (SELECT value FROM admin_roots)
 		UNION ALL
-		SELECT id,root_id,CASE WHEN json_extract(record_json,'$.Deferred') THEN 'upload_finalize' ELSE 'protocol_upload' END,
-			state,'',json_extract(record_json,'$.Protocol'),coalesce(json_extract(record_json,'$.ErrorCode'),''),
+		SELECT id,root_id,CASE WHEN json_extract(record_json,'$.DeferredCleanup') IS NOT NULL THEN 'upload_cleanup' WHEN json_extract(record_json,'$.Deferred') THEN 'upload_finalize' ELSE 'protocol_upload' END,
+			CASE json_extract(record_json,'$.DeferredCleanup') WHEN 'cleaned' THEN 'completed' WHEN 'already_missing' THEN 'completed' WHEN 'awaiting_replacement' THEN 'needs_verification' WHEN 'removing' THEN 'needs_verification' ELSE state END,'',json_extract(record_json,'$.Protocol'),coalesce(json_extract(record_json,'$.ErrorCode'),''),
 			coalesce(json_extract(record_json,'$.CleanupError'),''),0,updated_ms,1
 		FROM protocol_uploads WHERE owner<>?1 AND root_id IN (SELECT value FROM admin_roots)
 		ORDER BY updated_ms DESC,id DESC LIMIT 100

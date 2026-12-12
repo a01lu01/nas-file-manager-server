@@ -202,6 +202,11 @@ func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id stri
 		}
 		return
 	}
+	viewer, allowed := s.sharePlaybackVisitor(r, id)
+	if !allowed {
+		fail(w, r, "permission_denied")
+		return
+	}
 	if !s.checkShareDownload(w, r, id, path.Base(share.Path)) {
 		return
 	}
@@ -210,6 +215,8 @@ func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w, finish := s.shareMediaWriter(ctx, w, r, id, viewer, share.ExpiresMS)
+	defer finish()
 	serveSharedBytes(w, r, ctx, file, mediaType, share.Version, share.Version, info.Size, share.ExpiresMS, func() bool {
 		_, err := s.store.GetImageShare(ctx, id, time.Now().UnixMilli())
 		_, ok := s.shareOwner(share.Owner, share.RootID)

@@ -139,6 +139,7 @@ export function FileBrowser({
   const [mappings, setMappings] = useState<Record<string, FileVideoBinding>>({});
   const [shareTarget, setShareTarget] = useState<ShareTarget>();
   const [previewItem, setPreviewItem] = useState<Entry>();
+  const [conversion, setConversion] = useState<{ root: string; name: string; path: string; version: string; key: string }>();
   const sharing = root?.video_sharing === true;
   const publishing = sharing && root?.video_publishing === true;
   const [after, setAfter] = useState('');
@@ -278,6 +279,21 @@ export function FileBrowser({
       setAfter('');
       setSelected([]);
       setRevision(value => value + 1);
+    }
+  }
+
+  async function convertHEIF() {
+    if (!conversion || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await post('files/heif-export', { root_id: conversion.root, path: conversion.path, version: conversion.version }, undefined, conversion.key);
+      setConversion(undefined);
+      setNotice('heifQueued');
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -904,10 +920,24 @@ export function FileBrowser({
       canRead={root.permissions.includes('read')}
       onNavigate={setPreviewItem}
       onShare={entry => { setPreviewItem(undefined); editShare(entry); }}
+      onConvert={root.capabilities?.includes('media.heif_export') && /\.(?:heic|heif)$/i.test(previewItem.name) ? entry => {
+        setPreviewItem(undefined);
+        setError('');
+        setConversion({ root: rootID, name: entry.name, path: join(path, entry.name), version: entry.version, key: crypto.randomUUID() });
+      } : undefined}
       onClose={() => setPreviewItem(undefined)}
       t={t}
       language={language}
     /> : null}
+    {conversion ? <Modal title={t('heifExport')} t={t} busy={busy} onClose={() => setConversion(undefined)}>
+      <p className="video-path">{conversion.name}</p>
+      <p className="modal-description">{t('heifExportHint')}</p>
+      {error ? <ErrorMessage code={error} t={t} /> : null}
+      <div className="modal-actions">
+        <button className="button" type="button" disabled={busy} onClick={() => setConversion(undefined)}>{t('cancel')}</button>
+        <button className="primary" type="button" disabled={busy} onClick={() => void convertHEIF()}>{t(busy ? 'busy' : 'heifExport')}</button>
+      </div>
+    </Modal> : null}
     {shareTarget ? <FileShareDialog target={shareTarget} t={t} language={language} onClose={() => setShareTarget(undefined)} onChanged={refresh} /> : null}
     {modal === 'folder' ? <Modal title={t('newFolder')} t={t} busy={busy} onClose={() => setModal('')}><form onSubmit={makeFolder}><label className="field">{t('folderName')}<input required autoComplete="off" value={folderName} maxLength={255} onChange={event => setFolderName(event.target.value)} /></label>{error ? <ErrorMessage code={error} t={t} /> : null}<div className="modal-actions"><button type="button" className="button" disabled={busy} onClick={() => setModal('')}>{t('cancel')}</button><button className="primary" disabled={busy}>{t(busy ? 'busy' : 'create')}</button></div></form></Modal> : null}
     {modal === 'delete' ? <Modal title={t('deleteTitle')} t={t} busy={busy} onClose={() => setModal('')}><p className="modal-description">{t('deleteHint')}</p><ul className="name-list">{chosen.map(item => <li key={item.name}>{item.name}</li>)}</ul><div className="modal-actions"><button className="button" disabled={busy} onClick={() => setModal('')}>{t('cancel')}</button><button className="danger" disabled={busy} onClick={() => submit('delete')}>{t(busy ? 'busy' : 'delete')}</button></div></Modal> : null}

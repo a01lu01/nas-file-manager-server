@@ -22,10 +22,15 @@ type galleryImageTask struct {
 	Bytes     int64  `json:"bytes"`
 	Extension string `json:"extension"`
 	Dimension int    `json:"dimension"`
+	Variant   string `json:"variant,omitempty"`
 }
 
 func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used int64) (bool, error) {
-	reply, err := api.request(ctx, http.MethodPost, galleryImagesAPI+"claim", nil)
+	endpointClaim := galleryImagesAPI + "claim?heif=1"
+	if w.c.GalleryWaitSeconds > 0 {
+		endpointClaim += "&wait=" + strconv.Itoa(w.c.GalleryWaitSeconds)
+	}
+	reply, err := api.request(ctx, http.MethodPost, endpointClaim, nil)
 	if err != nil {
 		return false, err
 	}
@@ -41,7 +46,9 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used int
 		return false, err
 	}
 	if !hexToken(task.ID, 64) || !hexToken(task.Attempt, 32) || task.Bytes < 1 || task.Bytes > 24<<20 ||
-		!slices.Contains([]int{512, 1600, 1920}, task.Dimension) ||
+		(task.Variant != "" && task.Variant != "heif_export") ||
+		(task.Variant == "" && !slices.Contains([]int{512, 1600, 1920}, task.Dimension)) ||
+		(task.Variant == "heif_export" && task.Extension != ".heic" && task.Extension != ".heif") ||
 		!slices.Contains([]string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".heic", ".heif", ".bmp", ".tif", ".tiff"}, task.Extension) {
 		return false, fault("gallery_image_task_invalid")
 	}
@@ -66,7 +73,7 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used int
 	if err != nil {
 		return false, err
 	}
-	picture, err := w.c.galleryJPEG(ctx, directory, source, task.Dimension)
+	picture, err := w.c.convertImageTask(ctx, directory, source, task)
 	method := http.MethodPut
 	if err != nil {
 		if ctx.Err() != nil {
@@ -108,6 +115,30 @@ func downloadGalleryImage(ctx context.Context, api *apiClient, endpoint, name st
 		return fault("source_changed")
 	}
 	return nil
+}
+
+func (c settings) convertImageTask(ctx context.Context, directory, source string, task galleryImageTask) ([]byte, error) {
+	if task.Variant == "" {
+		return c.galleryJPEG(ctx, directory, source, task.Dimension)
+	}
+	c.Threads = 1
+	output := filepath.Join(directory, "primary.jpg")
+	if _, err := c.convertHEIF(ctx, source, output, 91); err != nil {
+		return nil, err
+	}
+	file, err := os.Open(output)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	picture, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(picture) == 0 || len(picture) > 16<<20 {
+		return nil, fault("heif_output_unavailable")
+	}
+	return picture, nil
 }
 
 func (c settings) galleryJPEG(ctx context.Context, directory, source string, dimension int) ([]byte, error) {

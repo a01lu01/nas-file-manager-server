@@ -41,6 +41,7 @@ export function FilePreviewModal({
   canRead,
   onNavigate,
   onShare,
+  onConvert,
   onClose,
   t,
   language,
@@ -53,6 +54,7 @@ export function FilePreviewModal({
   canRead: boolean;
   onNavigate: (next: Entry) => void;
   onShare: (target: Entry) => void;
+  onConvert?: (target: Entry) => void;
   onClose: () => void;
   t: Translate;
   language: Language;
@@ -172,6 +174,10 @@ export function FilePreviewModal({
           {canShare ? <button type="button" className="button" onClick={() => onShare(item)}>
             <Share2 size={14} />
             {t('filesActionShare')}
+          </button> : null}
+          {onConvert ? <button type="button" className="button" onClick={() => onConvert(item)}>
+            <Image size={14} />
+            {t('heifExport')}
           </button> : null}
           {canRead ? <>
             <a className="button" href={url} target="_blank" rel="noreferrer">

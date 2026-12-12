@@ -41,6 +41,7 @@ export interface SettingsResponse {
   account_management?: boolean;
   settings: SettingsValues;
   share_address?: { candidate: string; active: string };
+  share_ddns_available?: boolean;
   volumes: Volume[] | null;
   galleries: Gallery[] | null;
   watches: Watch[];

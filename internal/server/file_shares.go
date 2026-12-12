@@ -384,6 +384,14 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	creation.ReuseExisting = auth.token != "" && input.NewLink == nil || input.NewLink != nil && !*input.NewLink
+	if input.Kind == "video" {
+		unlock, err := s.publicationSlot(ctx, input.Root)
+		if err != nil {
+			fail(w, r, files.Code(err))
+			return
+		}
+		defer unlock()
+	}
 	root, release, err := s.openRoot(ctx, auth.principal, input.Root)
 	if err != nil {
 		fail(w, r, files.Code(err))

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "NFM Server development API",
-    "version": "0.1.0-dev",
+    "version": "0.2.0",
     "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Media-node leasing and output verification have separate worker credentials. Configured roots can retain confirmed-upload events with owner-scoped cursors. Optional Linux directory monitoring exposes bounded observations after caller-specific NAS read checks. External writes remain verification candidates. Media assessment and encoding are available only for explicitly configured directories and authorized workers. Monitoring includes retained filesystem changes and bounded write-notification coalescing. Change paths use current caller-specific directory listing permissions."
   },
   "servers": [
@@ -24,6 +24,349 @@
     }
   ],
   "paths": {
+    "/api/v1/protocol-uploads/deferred/cleanup": {
+      "post": {
+        "summary": "Record or remove one abandoned WebDAV upload",
+        "description": "First record the abandoned attempt after its writer is closed. After a replacement has a verified Server completion receipt, provide both tickets. Replays return the stored result. The temporary path comes from the signed ticket.",
+        "security": [
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ticket"
+                ],
+                "properties": {
+                  "ticket": {
+                    "type": "string"
+                  },
+                  "replacement_ticket": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current cleanup result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "awaiting_replacement",
+                        "cleaned",
+                        "already_missing",
+                        "needs_verification"
+                      ]
+                    },
+                    "error_code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Recorded the previous attempt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "error_code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/heif-export": {
+      "post": {
+        "summary": "Export a HEIC or HEIF main photo as JPEG",
+        "description": "A configured media worker exports the main photo. The server writes a verified, non-overwriting JPEG beside the original.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "path",
+                  "version"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Image job queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-tasks/{id}/place": {
+      "post": {
+        "summary": "Queue verified media output placement",
+        "description": "Choose a directory inside the same writable root. Retention is optional and applies only after approval and publication.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "directory"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "directory": {
+                    "type": "string"
+                  },
+                  "retain_hours": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 8760
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing placement job"
+          },
+          "202": {
+            "description": "Placement job accepted"
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-tasks/{id}/publish-placement": {
+      "post": {
+        "summary": "Publish a placed version of a video",
+        "description": "Requires an approved output and the confirmed placement. Existing shares remain tied to the same video. Optional original-file cleanup is queued separately.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "placement_id"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "placement_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "published": {
+                      "type": "boolean"
+                    },
+                    "video_id": {
+                      "type": "string"
+                    },
+                    "target_path": {
+                      "type": "string"
+                    },
+                    "cleanup_job_id": {
+                      "type": "string"
+                    },
+                    "cleanup_error_code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settings/share-address/ddns": {
+      "get": {
+        "summary": "Read candidate share addresses from configured DSM DDNS",
+        "description": "Administrative read. Returns candidate HTTPS addresses with the current public port and deployment path. Applying an address requires a separate settings write.",
+        "responses": {
+          "200": {
+            "description": "Candidate share addresses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "candidates": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/file-moves": {
       "post": {
         "summary": "Queue a native same-root SMB move",

@@ -9,8 +9,11 @@ import (
 
 // VideoSharing delegates public-link access only for explicitly listed roots.
 type VideoSharing struct {
-	RootIDs    []string `json:"root_ids"`
-	MaxStreams int      `json:"max_streams,omitempty"`
+	RootIDs              []string `json:"root_ids"`
+	MaxStreams           int      `json:"max_streams,omitempty"`
+	EgressBytesPerSec    int64    `json:"egress_bytes_per_second,omitempty"`
+	ViewerBytesPerSec    int64    `json:"viewer_bytes_per_second,omitempty"`
+	RevalidateRangeCache bool     `json:"revalidate_range_cache,omitempty"`
 }
 
 const VideoShare = "video_share"
@@ -20,7 +23,8 @@ func (c Config) validateVideoSharing() error {
 	if policy == nil {
 		return nil
 	}
-	if c.PublicURL == "" || c.FileMonitoring == nil || len(policy.RootIDs) == 0 || policy.MaxStreams < 0 || policy.MaxStreams > 8 {
+	if c.PublicURL == "" || c.FileMonitoring == nil || len(policy.RootIDs) == 0 || policy.MaxStreams < 0 || policy.MaxStreams > 8 ||
+		!validShareEgressRate(policy.EgressBytesPerSec) || !validShareEgressRate(policy.ViewerBytesPerSec) {
 		return errors.New("config_invalid_video_sharing")
 	}
 	seen := make(map[string]bool)
@@ -31,6 +35,10 @@ func (c Config) validateVideoSharing() error {
 		seen[id] = true
 	}
 	return nil
+}
+
+func validShareEgressRate(rate int64) bool {
+	return rate == 0 || rate >= 64<<10 && rate <= 1<<30
 }
 
 var ErrShareBaseURL = errors.New("config_invalid_share_base_url")

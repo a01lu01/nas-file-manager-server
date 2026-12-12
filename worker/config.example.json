@@ -11,6 +11,7 @@
   "cpu_list": "0-17,40-57",
   "decode_threads": 18,
   "decode_timeout_seconds": 14400,
+  "gallery_wait_seconds": 0,
   "encoding_profiles": {
     "trial-avc": {
       "encoder": "libx264",

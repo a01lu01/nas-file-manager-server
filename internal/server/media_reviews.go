@@ -12,11 +12,13 @@ import (
 
 type automaticMediaView struct {
 	mediaCheckView
-	Path        string `json:"path"`
-	SourceBytes int64  `json:"source_bytes"`
-	OutputBytes int64  `json:"output_bytes,omitempty"`
-	Decision    string `json:"decision,omitempty"`
-	CanApprove  bool   `json:"can_approve,omitempty"`
+	Path        string     `json:"path"`
+	SourceBytes int64      `json:"source_bytes"`
+	OutputBytes int64      `json:"output_bytes,omitempty"`
+	Decision    string     `json:"decision,omitempty"`
+	CanApprove  bool       `json:"can_approve,omitempty"`
+	Placement   *store.Job `json:"placement,omitempty"`
+	ReviewMail  string     `json:"review_mail,omitempty"`
 }
 
 func (s *Server) automaticSource(ctx context.Context, check store.MediaCheck, root *files.Root) (store.MonitorCandidate, bool, error) {
@@ -97,6 +99,17 @@ func (s *Server) listAutomaticMedia(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			view.Decision = review.Decision
+			if s.config.MediaVerification.ReviewMailTo != "" && review.Decision == "" {
+				view.ReviewMail, _ = s.store.ReadMediaReviewMail(ctx, check.ID)
+			}
+			placement, err := s.store.LatestMediaPlacement(ctx, auth.principal.ID, rootID, check.ID)
+			if err == nil {
+				view.Placement = &placement
+			}
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				fail(w, r, "storage_failure")
+				return
+			}
 		}
 		result = append(result, view)
 	}

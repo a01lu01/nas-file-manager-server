@@ -56,7 +56,7 @@ export interface ManagedShare {
 }
 export interface ManagedSharePage { items: ManagedShare[]; next_after?: string }
 export interface Job {
-  id: string; kind: 'copy' | 'move' | 'delete' | 'acl'; state: string; error_code?: string; updated_ms: number;
+  id: string; kind: 'copy' | 'move' | 'delete' | 'acl' | 'heif_export' | 'media_place' | 'media_cleanup'; state: string; error_code?: string; updated_ms: number;
   confirmed_items: number; confirmed_bytes: number;
   request: { root_id: string; source_path: string; target_parent?: string; target_name?: string };
   result?: { phase?: string; target_path?: string; active_bytes?: number; active_size?: number };
@@ -68,7 +68,8 @@ export interface Upload {
 export interface TaskActivity {
   id: string;
   kind: 'copy' | 'move' | 'delete' | 'acl' | 'upload' | 'upload_finalize' | 'protocol_upload' |
-    'media_verification' | 'media_encoding' | 'gallery_scan' | 'gallery_image' | 'monitor_scan';
+    'media_verification' | 'media_encoding' | 'gallery_scan' | 'gallery_image' | 'monitor_scan' |
+    'upload_cleanup' | 'heif_export' | 'media_place' | 'media_cleanup';
   state: string;
   label?: string;
   path?: string;

@@ -1,12 +1,17 @@
 package config
 
-import "errors"
+import (
+	"errors"
+	"net/mail"
+	"strings"
+)
 
 type MediaVerification struct {
 	Workers        []MediaVerificationWorker `json:"workers"`
 	MaxNodeLeases  int                       `json:"max_node_leases,omitempty"`
 	MaxReadStreams int                       `json:"max_read_streams,omitempty"`
 	OutputStorage  *MediaOutputStorage       `json:"output_storage,omitempty"`
+	ReviewMailTo   string                    `json:"review_mail_to,omitempty"`
 }
 
 type MediaOutputStorage struct {
@@ -35,6 +40,13 @@ func (c Config) validateMediaVerification() error {
 	if c.FileMonitoring == nil || len(policy.Workers) < 1 || len(policy.Workers) > 16 ||
 		policy.MaxNodeLeases < 0 || policy.MaxNodeLeases > 4 || policy.MaxReadStreams < 0 || policy.MaxReadStreams > 4 {
 		return invalid
+	}
+	if to := policy.ReviewMailTo; to != "" {
+		address, err := mail.ParseAddress(to)
+		if err != nil || address.Address != to || len(to) > 254 || strings.ContainsAny(to, "\x00\r\n") ||
+			c.Administration == nil || c.Administration.Accounts == nil || c.Administration.Accounts.WelcomeMail == nil {
+			return invalid
+		}
 	}
 	if limits := policy.OutputStorage; limits != nil && (limits.CapacityBytes < 1 || limits.ReserveBytes < 1) {
 		return invalid

@@ -154,6 +154,12 @@ func (s *Server) publishVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
+	unlock, err := s.publicationSlot(ctx, input.Root)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer unlock()
 	source, release, code := s.loadReplacementContext(ctx, auth, state, r.PathValue("id"), input.Revision)
 	if code != "" {
 		fail(w, r, code)

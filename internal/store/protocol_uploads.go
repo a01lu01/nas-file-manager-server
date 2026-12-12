@@ -12,7 +12,8 @@ import (
 // public view so that local identities and ACL snapshots stay on the NAS.
 type ProtocolUpload struct {
 	ID                      string
-	Deferred                bool `json:",omitempty"`
+	Deferred                bool   `json:",omitempty"`
+	DeferredCleanup         string `json:",omitempty"`
 	Owner                   string
 	ClientID                string
 	RootID                  string
@@ -87,10 +88,13 @@ func (s *Store) RegisterProtocolUpload(ctx context.Context, u ProtocolUpload, ke
 	if err != nil {
 		return ProtocolUpload{}, false, err
 	}
-	if count >= limit {
+	if count >= limit && u.DeferredCleanup == "" {
 		return ProtocolUpload{}, false, ErrQueueFull
 	}
 	u.State = "preparing"
+	if u.DeferredCleanup != "" {
+		u.State = "cancelled"
+	}
 	u.CreatedMS = time.Now().UnixMilli()
 	u.UpdatedMS = u.CreatedMS
 	body, err := json.Marshal(u)
@@ -109,7 +113,7 @@ func (s *Store) GetProtocolUpload(ctx context.Context, id, owner string) (Protoc
 }
 
 func (s *Store) ListProtocolUploads(ctx context.Context, owner string) ([]ProtocolUpload, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT record_json FROM protocol_uploads WHERE owner=? ORDER BY created_ms DESC,id DESC LIMIT 100", owner)
+	rows, err := s.db.QueryContext(ctx, "SELECT record_json FROM protocol_uploads WHERE owner=? AND json_extract(record_json,'$.DeferredCleanup') IS NULL ORDER BY created_ms DESC,id DESC LIMIT 100", owner)
 	if err != nil {
 		return nil, err
 	}

@@ -140,6 +140,10 @@ func (s *Server) completeDeferredUpload(w http.ResponseWriter, r *http.Request) 
 		fail(w, r, "not_found")
 		return
 	}
+	if current.DeferredCleanup != "" {
+		fail(w, r, "conflict")
+		return
+	}
 	if err == nil && (current.State == "completed" || current.State == "cancelled") {
 		send(w, http.StatusOK, protocolView(current, local))
 		return

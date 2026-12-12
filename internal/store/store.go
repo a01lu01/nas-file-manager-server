@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 20
+const schemaVersion = 21
 
 var ErrConflict = errors.New("idempotency_conflict")
 var ErrQueueFull = errors.New("queue_full")
@@ -138,6 +138,8 @@ func (s *Store) initialize() error {
 	 confirmed_bytes INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,idempotency_key));
 	CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_ms);
 	CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner,created_ms DESC);
+	CREATE INDEX IF NOT EXISTS media_place_result ON jobs(root_revision,json_extract(request_json,'$.root_id'),json_extract(result_json,'$.target_path'))
+	 WHERE kind='media_place' AND state='succeeded';
 	CREATE TABLE IF NOT EXISTS uploads (
 	 id TEXT PRIMARY KEY,owner TEXT NOT NULL,root_id TEXT NOT NULL,root_revision TEXT NOT NULL,
 	 path TEXT NOT NULL,temp_path TEXT NOT NULL,identity TEXT NOT NULL,expected_size INTEGER NOT NULL,
@@ -335,6 +337,11 @@ func (s *Store) initialize() error {
 			return err
 		}
 	}
+	if schema < 21 {
+		if err := s.migrateMediaReviewMail(); err != nil {
+			return err
+		}
+	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS video_asset_path ON video_assets(root_id,root_revision,path);
 	 CREATE INDEX IF NOT EXISTS video_asset_path_stem ON video_assets(root_id,root_revision,substr(path,1,length(path)-4))
 	  WHERE lower(substr(path,-4)) IN ('.mov','.mp4');
@@ -384,8 +391,16 @@ func (s *Store) Submit(ctx context.Context, j Job, key, fingerprint string, limi
 		return Job{}, false, err
 	}
 	defer tx.Rollback()
+	job, created, err := submitJob(ctx, tx, j, key, fingerprint, limit)
+	if err != nil || !created {
+		return job, created, err
+	}
+	return job, true, tx.Commit()
+}
+
+func submitJob(ctx context.Context, tx *sql.Tx, j Job, key, fingerprint string, limit int) (Job, bool, error) {
 	var previousID, previousFingerprint string
-	err = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM jobs WHERE owner=? AND idempotency_key=?", j.Owner, key).Scan(&previousID, &previousFingerprint)
+	err := tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM jobs WHERE owner=? AND idempotency_key=?", j.Owner, key).Scan(&previousID, &previousFingerprint)
 	if err == nil {
 		if previousFingerprint != fingerprint {
 			return Job{}, false, ErrConflict
@@ -397,7 +412,7 @@ func (s *Store) Submit(ctx context.Context, j Job, key, fingerprint string, limi
 		return Job{}, false, err
 	}
 	var queued int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE state IN ('queued','running','stopping')").Scan(&queued); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE state IN ('queued','running','stopping') AND (kind='media_cleanup')=?", j.Kind == "media_cleanup").Scan(&queued); err != nil {
 		return Job{}, false, err
 	}
 	if queued >= limit {
@@ -411,7 +426,7 @@ func (s *Store) Submit(ctx context.Context, j Job, key, fingerprint string, limi
 	if err != nil {
 		return Job{}, false, err
 	}
-	return j, true, tx.Commit()
+	return j, true, nil
 }
 
 func (s *Store) GetJob(ctx context.Context, id, owner string) (Job, error) {
@@ -437,14 +452,15 @@ func (s *Store) ListJobs(ctx context.Context, owner string) ([]Job, error) {
 
 func (s *Store) Claim(ctx context.Context) (Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated_ms=? WHERE id=(
-	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 ORDER BY created_ms,id LIMIT 1)
-	 RETURNING `+jobColumns, time.Now().UnixMilli()))
+	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND coalesce(json_extract(request_json,'$.not_before_ms'),0)<=? ORDER BY created_ms,id LIMIT 1)
+	 RETURNING `+jobColumns, time.Now().UnixMilli(), time.Now().UnixMilli()))
 }
 
 // ClaimWithNASOwners leaves NAS intents queued until the user has authenticated
 // again after restart. Credentials are deliberately absent from durable state.
 func (s *Store) ClaimWithNASOwners(ctx context.Context, owners []string) (Job, error) {
-	arguments := []any{time.Now().UnixMilli()}
+	now := time.Now().UnixMilli()
+	arguments := []any{now, now}
 	for _, owner := range owners {
 		arguments = append(arguments, owner)
 	}
@@ -453,7 +469,7 @@ func (s *Store) ClaimWithNASOwners(ctx context.Context, owners []string) (Job, e
 		placeholders = "NULL"
 	}
 	return scanJob(s.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated_ms=? WHERE id=(
-	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND (owner NOT LIKE 'nas-%' OR owner IN (`+placeholders+`)) ORDER BY created_ms,id LIMIT 1)
+	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND coalesce(json_extract(request_json,'$.not_before_ms'),0)<=? AND (owner NOT LIKE 'nas-%' OR owner IN (`+placeholders+`)) ORDER BY created_ms,id LIMIT 1)
 	 RETURNING `+jobColumns, arguments...))
 }
 

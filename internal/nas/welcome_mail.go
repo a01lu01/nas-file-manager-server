@@ -21,6 +21,20 @@ func WelcomeRecipient(value string) bool {
 }
 
 func SendWelcome(ctx context.Context, cfg config.WelcomeMail, recipient, user, password string, groups []string) error {
+	text := "NAS 账号已开通\r\n\r\n账户名 " + user + "\r\n权限组 " + strings.Join(groups, "、") + "\r\n"
+	if cfg.ShowPassword {
+		text += "初始密码 " + password + "\r\n"
+	}
+	text += "\r\n打开 NAS 文件管理器，输入管理员提供的 NAS 地址，并使用上述账号登录。\r\nNFM 官网 " + cfg.Website + "\r\n"
+	return sendPlainMail(ctx, cfg, recipient, "NAS 账号已开通", text)
+}
+
+func SendMediaReview(ctx context.Context, cfg config.WelcomeMail, recipient, serverURL string) error {
+	text := "有一份压缩成品已核验，等你复核。请登录 NFM Server 打开任务页查看。\r\n\r\n" + serverURL + "\r\n"
+	return sendPlainMail(ctx, cfg, recipient, "NFM Server：压缩成品待核查", text)
+}
+
+func sendPlainMail(ctx context.Context, cfg config.WelcomeMail, recipient, subject, text string) error {
 	if !WelcomeRecipient(recipient) {
 		return ErrManagementRejected
 	}
@@ -67,14 +81,9 @@ func SendWelcome(ctx context.Context, cfg config.WelcomeMail, recipient, user, p
 	if err != nil {
 		return ErrUnavailable
 	}
-	text := "NAS 账号已开通\r\n\r\n账户名 " + user + "\r\n权限组 " + strings.Join(groups, "、") + "\r\n"
-	if cfg.ShowPassword {
-		text += "初始密码 " + password + "\r\n"
-	}
-	text += "\r\n打开 NAS 文件管理器，输入管理员提供的 NAS 地址，并使用上述账号登录。\r\nNFM 官网 " + cfg.Website + "\r\n"
 	encoded := base64.StdEncoding.EncodeToString([]byte(text))
 	header := "From: " + cfg.From + "\r\nTo: " + recipient +
-		"\r\nSubject: " + mime.BEncoding.Encode("UTF-8", "NAS 账号已开通") +
+		"\r\nSubject: " + mime.BEncoding.Encode("UTF-8", subject) +
 		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
 	if _, err := fmt.Fprint(writer, header); err != nil {
 		return ErrUnavailable

@@ -11,7 +11,7 @@ import (
 	"syscall"
 )
 
-const version = "0.1.0-dev"
+const version = "0.2.0"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")

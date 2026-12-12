@@ -230,6 +230,7 @@ export function Settings({ t }: { t: Translate }) {
         <ShareAddressHero
           t={t}
           activeAddress={config.share_address.active}
+          ddnsAvailable={config.share_ddns_available}
           candidateAddress={config.share_address.candidate}
           value={values.shareBaseUrl}
           busy={busy}

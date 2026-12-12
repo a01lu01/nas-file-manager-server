@@ -284,14 +284,17 @@ func (s *Server) serveVideoShare(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) takeVideoStream(w http.ResponseWriter, r *http.Request) (func(), bool) {
-	select {
-	case s.videoStreams <- struct{}{}:
-		return func() { <-s.videoStreams }, true
-	default:
-		w.Header().Set("Retry-After", "1")
-		fail(w, r, "queue_full")
-		return nil, false
+	if s.playbackGate.TryRLock() {
+		select {
+		case s.videoStreams <- struct{}{}:
+			return func() { <-s.videoStreams; s.playbackGate.RUnlock() }, true
+		default:
+			s.playbackGate.RUnlock()
+		}
 	}
+	w.Header().Set("Retry-After", "1")
+	fail(w, r, "queue_full")
+	return nil, false
 }
 
 func (s *Server) serveVideoPlayback(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +319,8 @@ func (s *Server) serveVideoPlayback(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "not_found")
 		return
 	}
-	if !s.sharePlaybackAllowed(r, share.ID) {
+	viewer, allowed := s.sharePlaybackVisitor(r, share.ID)
+	if !allowed {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -361,6 +365,13 @@ func (s *Server) serveVideoPlayback(w http.ResponseWriter, r *http.Request) {
 	if !s.checkShareDownload(w, r, share.ID, playbackFilename(v.Asset.Name, p)) {
 		return
 	}
+	latest, err := s.store.GetVideo(ctx, share.RootID, share.VideoID)
+	if err != nil || latest.PublishedAssetID != p.ID {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	w, finish := s.shareMediaWriter(ctx, w, r, share.ID, viewer, expires)
+	defer finish()
 	serveSharedBytes(w, r, ctx, file, p.MediaType, p.ID, p.Version, p.SizeBytes, expires, func() bool {
 		if !s.sharePlaybackAllowed(r, share.ID) {
 			return false

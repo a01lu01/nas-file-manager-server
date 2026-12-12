@@ -297,6 +297,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 				if completed {
 					return runResult{Status: "gallery_image_recorded"}, nil
 				}
+				if w.c.GalleryWaitSeconds > 0 {
+					retry = min(retry, time.Second)
+				}
 			}
 			return runResult{Status: "no_task", RetryAfter: int(retry.Seconds())}, nil
 		}

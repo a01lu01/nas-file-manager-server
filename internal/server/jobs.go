@@ -14,17 +14,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
 type jobRequest struct {
-	RootID        string         `json:"root_id"`
-	Source        string         `json:"source_path"`
-	SourceVersion string         `json:"source_version"`
-	TargetParent  string         `json:"target_parent,omitempty"`
-	TargetName    string         `json:"target_name,omitempty"`
-	ACL           *aclJobRequest `json:"acl,omitempty"`
+	RootID         string         `json:"root_id"`
+	Source         string         `json:"source_path"`
+	SourceVersion  string         `json:"source_version"`
+	TargetParent   string         `json:"target_parent,omitempty"`
+	TargetName     string         `json:"target_name,omitempty"`
+	ACL            *aclJobRequest `json:"acl,omitempty"`
+	MediaID        string         `json:"media_id,omitempty"`
+	MediaVersion   string         `json:"media_version,omitempty"`
+	MediaPlacement string         `json:"media_placement,omitempty"`
+	VideoID        string         `json:"video_id,omitempty"`
+	RetainHours    int            `json:"retain_hours,omitempty"`
+	NotBeforeMS    int64          `json:"not_before_ms,omitempty"`
 }
 
 var errRootMappingChanged = errors.New("root_mapping_changed")
@@ -33,6 +40,8 @@ type jobResult struct {
 	Phase             string `json:"phase"`
 	TargetPath        string `json:"target_path,omitempty"`
 	TargetIdentity    string `json:"target_identity,omitempty"`
+	TargetVersion     string `json:"target_version,omitempty"`
+	TargetModifiedMS  int64  `json:"target_modified_ms,omitempty"`
 	StagedPath        string `json:"staged_path,omitempty"`
 	SourceIdentity    string `json:"source_identity,omitempty"`
 	RemainingRestored bool   `json:"remaining_restored,omitempty"`
@@ -74,7 +83,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "capability_unavailable")
 		return
 	}
-	if request.ACL != nil {
+	if request.ACL != nil || request.MediaID != "" || request.MediaVersion != "" || request.MediaPlacement != "" || request.VideoID != "" || request.RetainHours != 0 || request.NotBeforeMS != 0 {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -193,8 +202,10 @@ func (s *Server) startJobs() {
 	s.jobWake = make(chan struct{}, s.config.ConcurrentJobs)
 	s.activeJobs = map[string]context.CancelFunc{}
 	s.rootSlots = map[string]chan struct{}{}
+	s.publicationSlots = map[string]chan struct{}{}
 	for _, root := range s.config.Roots {
 		s.rootSlots[root.ID] = make(chan struct{}, 1)
+		s.publicationSlots[root.ID] = make(chan struct{}, 1)
 	}
 	for range s.config.ConcurrentJobs {
 		s.jobWorkers.Go(s.jobLoop)
@@ -273,6 +284,14 @@ func (s *Server) executeJob(job store.Job) {
 		x.finish(os.ErrPermission)
 		return
 	}
+	if job.Kind == "media_cleanup" {
+		unlock, err := s.publicationSlot(ctx, x.request.RootID)
+		if err != nil {
+			x.finish(err)
+			return
+		}
+		defer unlock()
+	}
 	var release func()
 	x.root, release, err = s.openRoot(ctx, principal, x.request.RootID)
 	if err != nil {
@@ -302,8 +321,19 @@ func (s *Server) executeJob(job store.Job) {
 			err = x.move()
 		case "acl":
 			err = x.applyNASACL()
+		case "heif_export":
+			err = x.exportHEIF()
+		case "media_place":
+			err = x.placeVerifiedEncoding()
+		case "media_cleanup":
+			err = x.cleanupMediaSource()
 		default:
 			err = files.ErrUnsupported
+		}
+	}
+	if errors.Is(err, errMediaCleanupWaiting) {
+		if err := s.store.PostponeMediaCleanup(ctx, job.ID, time.Now().Add(time.Minute).UnixMilli()); err == nil {
+			return
 		}
 	}
 	x.finish(err)
@@ -315,8 +345,15 @@ func (x *execution) check() error {
 	}
 	principal, ok := x.server.owner(x.job.Owner)
 	allowed := !x.root.Config.ReadOnly && permitted(principal, x.request.RootID, "jobs") && permitted(principal, x.request.RootID, x.job.Kind)
-	if x.job.Kind == "acl" {
+	switch x.job.Kind {
+	case "acl":
 		allowed = x.request.ACL != nil && x.server.aclAllowed(principal, x.request.ACL.Actor, x.request.RootID)
+	case "heif_export":
+		allowed = x.server.mediaFileWriteAllowed(principal, x.request.RootID)
+	case "media_place":
+		allowed = x.server.mediaFileWriteAllowed(principal, x.request.RootID) && permitted(principal, x.request.RootID, config.VideoManage)
+	case "media_cleanup":
+		allowed = x.server.mediaFileWriteAllowed(principal, x.request.RootID) && permitted(principal, x.request.RootID, "delete") && permitted(principal, x.request.RootID, config.VideoManage)
 	}
 	if !ok || principal.Kind == "worker" || !allowed {
 		return os.ErrPermission
@@ -723,8 +760,12 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 	if before.Version != expectedVersion {
 		return files.ErrChanged
 	}
+	return x.copyToTemporary(input, target, before.Size, func() error { return files.Changed(before, input) })
+}
+
+func (x *execution) copyToTemporary(input io.Reader, target string, size int64, checkInput func() error) (err error) {
 	x.result.ActiveBytes = 0
-	x.result.ActiveSize = before.Size
+	x.result.ActiveSize = size
 	x.result.TemporaryPath = target
 	x.result.TemporaryIdentity = ""
 	output, err := x.root.FS.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -754,7 +795,7 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 		}
 		n, readErr := input.Read(buffer)
 		if n > 0 {
-			if copied+int64(n) > before.Size {
+			if copied+int64(n) > size {
 				return files.ErrChanged
 			}
 			written, writeErr := output.Write(buffer[:n])
@@ -777,10 +818,10 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 			return readErr
 		}
 	}
-	if copied != before.Size {
+	if copied != size {
 		return files.ErrChanged
 	}
-	if err = files.Changed(before, input); err != nil {
+	if err = checkInput(); err != nil {
 		return err
 	}
 	if err = output.Sync(); err != nil {

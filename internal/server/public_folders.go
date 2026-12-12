@@ -471,7 +471,8 @@ func (s *Server) serveFolderContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if !s.sharePlaybackAllowed(r, share.ID) {
+	viewer, allowed := s.sharePlaybackVisitor(r, share.ID)
+	if !allowed {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -503,6 +504,8 @@ func (s *Server) serveFolderContent(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "too_large")
 		return
 	}
+	w, finish := s.shareMediaWriter(ctx, w, r, share.ID, viewer, expires)
+	defer finish()
 	serveSharedBytes(w, r, ctx, file, mediaType, info.Version, info.Version, info.Size, expires,
 		func() bool { return s.sharePlaybackAllowed(r, share.ID) && s.folderSessionActive(ctx, share) })
 }

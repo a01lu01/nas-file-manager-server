@@ -71,7 +71,8 @@ func (s *Server) reportMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "permission_denied")
 		return
 	}
-	saved, err := s.store.SaveMediaReport(ctx, id, worker.PrincipalID, input.Attempt, *input.Report, time.Now().UnixMilli())
+	notify := s.config.MediaVerification != nil && s.config.MediaVerification.ReviewMailTo != ""
+	saved, err := s.store.SaveMediaReportWithReviewNotice(ctx, id, worker.PrincipalID, input.Attempt, *input.Report, time.Now().UnixMilli(), notify)
 	if err != nil {
 		mediaCheckFailure(w, r, err)
 		return

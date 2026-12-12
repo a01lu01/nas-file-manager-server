@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -98,6 +99,9 @@ func (s *Server) galleryDerivedImage(w http.ResponseWriter, r *http.Request) {
 		videoStoreFailure(w, r, err)
 		return
 	}
+	if d.State == "queued" {
+		s.imageTaskNotice.signal()
+	}
 	if d.State == "ready" {
 		data, err := s.store.GalleryDerivativeBytes(ctx, key)
 		if err == nil && s.active(auth, g.RootID, "read") && files.Changed(info, file) == nil {
@@ -122,12 +126,19 @@ func (s *Server) galleryDerivedImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) claimGalleryImage(w http.ResponseWriter, r *http.Request) {
-	_, worker, ok := s.mediaWorkerAccess(w, r)
+	auth, worker, ok := s.mediaWorkerAccess(w, r)
 	if !ok {
 		return
 	}
 	now := time.Now()
-	d, err := s.store.ClaimGalleryDerivative(r.Context(), worker.PrincipalID, worker.RootIDs, now.UnixMilli(), now.Add(2*time.Minute).UnixMilli())
+	d, err := s.claimImageTask(r, auth, worker, now)
+	if errors.Is(err, os.ErrPermission) {
+		fail(w, r, "permission_denied")
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusNoContent)
@@ -137,8 +148,12 @@ func (s *Server) claimGalleryImage(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "storage_failure")
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"id": d.ID, "attempt_id": d.Attempt, "expires_ms": d.ExpiresMS,
-		"bytes": d.Size, "extension": strings.ToLower(path.Ext(d.Path)), "dimension": derivativeDimension(d.Variant)})
+	view := map[string]any{"id": d.ID, "attempt_id": d.Attempt, "expires_ms": d.ExpiresMS,
+		"bytes": d.Size, "extension": strings.ToLower(path.Ext(d.Path)), "dimension": derivativeDimension(d.Variant)}
+	if d.Variant == store.HEIFExport {
+		view["variant"] = d.Variant
+	}
+	send(w, http.StatusOK, view)
 }
 
 func (s *Server) galleryImageLease(w http.ResponseWriter, r *http.Request) (store.GalleryDerivative, bool) {
@@ -209,6 +224,10 @@ func (s *Server) readGalleryImageSource(w http.ResponseWriter, r *http.Request) 
 func (s *Server) writeGalleryImageResult(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.galleryImageLease(w, r)
 	if !ok {
+		return
+	}
+	if d.Variant == store.HEIFExport && r.Method == http.MethodPut {
+		s.completeHEIFExport(w, r, d)
 		return
 	}
 	var picture []byte

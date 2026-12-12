@@ -5,6 +5,8 @@ import (
 	"context"
 	"net/http"
 	"slices"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
 type taskActivityView struct {
@@ -126,7 +128,11 @@ func (s *Server) taskActivity(ctx context.Context, auth requestAuth) ([]taskActi
 		if phase == "ready" {
 			phase = "completed"
 		}
-		items = append(items, taskActivityView{ID: record.ID, Kind: "gallery_image", State: phase, Path: record.Path,
+		kind := "gallery_image"
+		if record.Variant == store.HEIFExport {
+			kind = "heif_export"
+		}
+		items = append(items, taskActivityView{ID: record.ID, Kind: kind, State: phase, Path: record.Path,
 			Label: s.taskRootLabel(record.RootID), UpdatedMS: record.UpdatedMS})
 	}
 	for _, gallery := range s.indexedGalleries(auth, "") {

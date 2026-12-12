@@ -200,6 +200,7 @@ def main():
                         "Labels": {"org.opencontainers.image.title": "NFM Server",
                                    "org.opencontainers.image.source": "https://github.com/a01lu01/nas-file-manager-server",
                                    "org.opencontainers.image.version": VERSION,
+                                   "cc.skyloong.nfm.build": BUILD_NUMBER,
                                    "org.opencontainers.image.revision": revision}},
              "rootfs": {"type": "layers", "diff_ids": ["sha256:" + diff_id]},
              "history": [{"created": created, "created_by": "NFM static service release"}]}
@@ -211,7 +212,7 @@ def main():
                              ("manifest.json", json_bytes(manifest), 0o644, 0, 0),
                              (diff_id + "/layer.tar", layer, 0o644, 0, 0)], epoch)
     image_name = "nfm-server-" + release_name + "-" + platform + "-image.tar"
-    record = {"version": VERSION, "platform": platform, "image_tag": tag, "revision": revision,
+    record = {"version": VERSION, "build": BUILD_NUMBER, "platform": platform, "image_tag": tag, "revision": revision,
               "source_sha256": source_hash, "source_files": {name: digest(data) for name, data in files.items()},
               "toolchain": go_version, "binary_bytes": len(binary), "binary_sha256": digest(binary),
               "image_bytes": len(image_bytes), "image_sha256": digest(image_bytes),
@@ -234,6 +235,7 @@ def main():
                     "config/upload-events.example.json": (ROOT / "configs/upload-events.example.json").read_bytes(),
                     "nginx-dsm.nfm-server-dev.conf.example": (ROOT / "deploy/nginx-dsm.nfm-server-dev.conf.example").read_bytes(),
                     "deployment.md": (ROOT / "docs/deployment.md").read_bytes(),
+                    "app-next-server-handoff.md": (ROOT / "docs/app-next-server-handoff.md").read_bytes(),
                     "api.md": (ROOT / "docs/api-reference.md").read_bytes(),
                     "nas-user-web-preview.md": (ROOT / "docs/nas-user-web-preview.md").read_bytes(),
                     "openapi.json": (ROOT / "internal/server/openapi.json").read_bytes()}

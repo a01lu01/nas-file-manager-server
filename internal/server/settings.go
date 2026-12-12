@@ -93,6 +93,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	reply["account_management"] = s.accountAdmin != nil
 	if s.baseConfig.VideoSharing != nil {
+		reply["share_ddns_available"] = s.accountAdmin != nil
 		reply["share_address"] = map[string]string{
 			"candidate": s.baseConfig.ShareEndpoint(),
 			"active":    s.config.ShareEndpoint(),

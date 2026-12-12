@@ -47,7 +47,9 @@ func TestSpecificationAndServiceVersion(t *testing.T) {
 		"/api/v1/gallery-albums", "/api/v1/galleries/{id}/scan", "/api/v1/galleries/{id}/albums/{album}/reading",
 		"/api/v1/media-tasks/{id}/review", "/api/v1/file-moves", "/api/v1/shares/{id}/statistics",
 		"/api/v1/galleries/{id}/albums/{album}/cover", "/api/v1/protocol-uploads/deferred",
-		"/api/v1/protocol-uploads/deferred/complete", "/.well-known/nas-file-manager",
+		"/api/v1/protocol-uploads/deferred/complete", "/api/v1/protocol-uploads/deferred/cleanup", "/.well-known/nas-file-manager",
+		"/api/v1/files/heif-export", "/api/v1/media-tasks/{id}/place", "/api/v1/media-tasks/{id}/publish-placement",
+		"/api/v1/admin/settings/share-address/ddns",
 		"/api/v1/nas/account-openings", "/api/v1/nas/accounts", "/api/v1/nas/shares/{share}/permissions"} {
 		if _, ok := specification.Paths[route]; !ok {
 			t.Fatalf("missing publication contract: %s", route)

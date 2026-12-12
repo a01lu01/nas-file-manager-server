@@ -68,6 +68,7 @@ type Server struct {
 	activeMutex      sync.Mutex
 	activeJobs       map[string]context.CancelFunc
 	rootSlots        map[string]chan struct{}
+	publicationSlots map[string]chan struct{}
 	uploadLocks      lockSet
 	inspectionSlot   chan struct{}
 	mediaReaders     chan struct{}
@@ -75,8 +76,11 @@ type Server struct {
 	videoShareKey    []byte
 	deferredKey      []byte
 	videoStreams     chan struct{}
+	playbackGate     sync.RWMutex
+	shareEgress      shareEgressLimiter
 	autoVideoWake    map[string]chan struct{}
 	autoVideoSlot    chan struct{}
+	imageTaskNotice  imageTaskNotice
 	galleryQueue     galleryQueue
 	coverCache       galleryCoverCache
 	watchPruned      atomic.Int64
@@ -214,6 +218,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/media-worker/gallery-images/claim", s.claimGalleryImage)
 	s.mux.HandleFunc("GET /api/v1/media-worker/gallery-images/{id}/source", s.readGalleryImageSource)
 	s.mux.HandleFunc("PUT /api/v1/media-worker/gallery-images/{id}/result", s.writeGalleryImageResult)
+	s.mux.HandleFunc("POST /api/v1/files/heif-export", s.queueHEIFExport)
+	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/place", s.submitMediaPlacement)
+	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/publish-placement", s.publishMediaPlacement)
 	s.mux.HandleFunc("POST /api/v1/media-worker/gallery-images/{id}/result", s.writeGalleryImageResult)
 	s.mux.HandleFunc("GET /api/v1/files", s.listFiles)
 	s.mux.HandleFunc("GET /api/v1/files/stat", s.statFile)
@@ -226,6 +233,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/image-shares/revoke", s.revokeImageShare)
 	s.mux.HandleFunc("POST /api/v1/admin/reload", s.reload)
 	s.mux.HandleFunc("GET /api/v1/admin/settings", s.getSettings)
+	s.mux.HandleFunc("GET /api/v1/admin/settings/share-address/ddns", s.getShareAddressDDNS)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts/capabilities", s.accountCapabilities)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts", s.listNASAccounts)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts", s.createNASAccount)
@@ -304,6 +312,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads", s.registerProtocolUpload)
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads/deferred", s.issueDeferredUpload)
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads/deferred/complete", s.completeDeferredUpload)
+	s.mux.HandleFunc("POST /api/v1/protocol-uploads/deferred/cleanup", s.cleanupDeferredUpload)
 	s.mux.HandleFunc("GET /api/v1/protocol-uploads", s.listProtocolUploads)
 	s.mux.HandleFunc("GET /api/v1/protocol-uploads/{id}", s.getProtocolUpload)
 	s.mux.HandleFunc("POST /api/v1/protocol-uploads/{id}/complete", s.completeProtocolUpload)
@@ -334,6 +343,9 @@ func New(c config.Config, configPath string) (*Server, error) {
 		s.jobWorkers.Go(s.runSlackUnfurls)
 	}
 	s.startAutomaticVideoReplacements()
+	if c.MediaVerification != nil && c.MediaVerification.ReviewMailTo != "" {
+		s.jobWorkers.Go(s.runMediaReviewMail)
+	}
 	return s, nil
 }
 

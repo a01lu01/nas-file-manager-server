@@ -22,6 +22,7 @@ const previewLimit = 48
 // This view is deliberately independent of the wire protocol. No lease
 // identifiers, credentials, names, URLs or file-system paths belong in it.
 type activity struct {
+	Reused    int64             `json:"reusedBytes,omitempty"`
 	Key       string            `json:"key"`
 	ID        string            `json:"id"`
 	Kind      string            `json:"kind"`
@@ -248,6 +249,7 @@ func (t *attemptTrace) complete(result runResult, err error) {
 	for _, prev := range b.history {
 		if prev.Key == a.Key {
 			rows[0].Started = prev.Started
+			rows[0].Reused = max(rows[0].Reused, prev.Reused)
 			for phase, ms := range prev.Spent {
 				rows[0].Spent[phase] += ms
 			}

@@ -164,7 +164,7 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 
 	task := active.Task
 	buffer := make([]byte, min(w.c.RangeBytes, task.RangeLimit))
-	source, err := w.transfer(ctx, api, dir, task, "source", task.Source, buffer)
+	source, err := w.sourceInput(ctx, api, dir, active, buffer)
 	if err != nil {
 		return checkReport{}, err
 	}

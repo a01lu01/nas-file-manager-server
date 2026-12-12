@@ -16,6 +16,7 @@ const cacheReceiptName = "cache-receipt.json"
 // Only disposable local working copies receive a receipt. A report.json by
 // itself also exists before submission and is never authority for removal.
 type cacheReceipt struct {
+	Source                   sourceReceipt
 	Instance, Check, Attempt string
 	AcceptedMS               int64
 	Files                    map[string]cacheStamp
@@ -66,6 +67,9 @@ func (w *workArea) recordCacheReceipt(active activeCheck, report checkReport) er
 			return nil
 		}
 		receipt.Files[name] = stamp
+	}
+	if d := active.Task.Dispatch; d != nil && hexToken(d.SourceID, 64) && w.node.owns(d.NodeID) && items["source.media"].Version == active.Task.Source.Version {
+		receipt.Source = sourceReceipt{d.NodeID, d.SourceID, active.Task.Source.Version, items["source.media"].DiskSHA}
 	}
 	return writeState(dir, cacheReceiptName, receipt)
 }

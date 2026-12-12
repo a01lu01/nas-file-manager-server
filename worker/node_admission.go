@@ -79,6 +79,8 @@ func claimKind(l lease) string {
 }
 
 type assignment struct {
+	SourceID string           `json:"source_id,omitempty"`
+	Reuse    *reuseGrant      `json:"reuse,omitempty"`
 	NodeID   string           `json:"node_id"`
 	Profile  *selectedProfile `json:"profile,omitempty"`
 	Backends []string         `json:"backends,omitempty"`
@@ -107,6 +109,9 @@ func (w *workArea) admit(l lease, fresh bool) error {
 	if a := l.Dispatch; a != nil {
 		if !n.managed() || !n.owns(a.NodeID) {
 			return fault("node_identity_mismatch")
+		}
+		if a.Reuse != nil && (!l.encoding() || !hexToken(a.SourceID, 64) || !hexToken(a.Reuse.SHA, 64) || !hexToken(a.Reuse.Attempt, 32) || !hexToken(a.Reuse.Check, 32)) {
+			return fault("reuse_grant_invalid")
 		}
 		if l.encoding() {
 			// This implementation always requires CPU for verification and as

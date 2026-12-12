@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.0"
 
-var BuildNumber = "1"
+var BuildNumber = "2"
 
 var BuildRevision = "development"
 

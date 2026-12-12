@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.2.0"
-BUILD_NUMBER = "1"
+BUILD_NUMBER = "2"
 
 
 def command(arguments, cwd=ROOT, env=None):

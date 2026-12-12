@@ -12,6 +12,7 @@ import (
 )
 
 const version = "0.2.0"
+const buildNumber = "2"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")
@@ -40,7 +41,7 @@ func readWorkerKey(path string) (string, error) {
 
 func command(ctx context.Context, args []string) (any, error) {
 	if len(args) == 1 && args[0] == "version" {
-		return map[string]string{"version": version}, nil
+		return map[string]string{"version": version, "build": buildNumber}, nil
 	}
 	if len(args) == 0 || (args[0] != "doctor" && args[0] != "check-once" && args[0] != "encode-local" && args[0] != "heif-local" && args[0] != "run") {
 		return nil, fault("usage")
@@ -92,7 +93,7 @@ func command(ctx context.Context, args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"status": "ready", "version": version, "tool_version": settings.ToolVersion,
+		return map[string]any{"status": "ready", "version": version, "build": buildNumber, "tool_version": settings.ToolVersion,
 			"mount": settings.Mount, "disk_available_bytes": free, "work_used_bytes": used,
 			"work_quota_bytes": settings.Quota, "cpu_list": settings.CPUList, "decode_threads": settings.Threads,
 			"encoding_profiles": settings.profileReferences()}, nil

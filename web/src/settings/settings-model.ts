@@ -12,6 +12,7 @@ export interface StorageWatch {
   volume_id: string;
   root_id: string;
   location_directory: string;
+  media_directory?: string;
   directory: string;
   jobs: boolean;
   finalize: boolean;
@@ -23,6 +24,12 @@ export interface WatchStatus extends StorageWatch {
   active_jobs: boolean;
   active_finalize: boolean;
   active_media: boolean;
+  media_state?: string;
+  media_reason?: string;
+  finalize_reason?: string;
+  binding?: string;
+  watch_count?: number;
+  watch_limit?: number;
 }
 
 export interface Gallery {
@@ -122,11 +129,11 @@ export function watchLocations(config: SettingsResponse, volumes: Volume[]) {
 
 export function activeWatch(config: SettingsResponse, watch: StorageWatch) {
   return config.storage_policy?.active?.find(actual => watchKey(actual) === watchKey(watch) &&
-    actual.directory === watch.directory && actual.jobs === watch.jobs &&
+    actual.directory === watch.directory && (actual.media_directory || '') === (watch.media_directory || '') && actual.jobs === watch.jobs &&
     actual.finalize === watch.finalize && actual.media === watch.media);
 }
 
-function overlaps(a: string, b: string) {
+export function overlaps(a: string, b: string) {
   const first = a.toLowerCase();
   const second = b.toLowerCase();
   return !first || !second || first === second || first.startsWith(second + '/') || second.startsWith(first + '/');
@@ -419,12 +426,14 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
   if (config.storage_policy && (edited.storage_watches !== undefined || edited.volumes !== undefined)) {
     const { storageWatches, volumes } = effectiveSettings(config, edited);
     const choices = watchLocations(config, volumes);
+    if(storageWatches.length>128)return {section:"monitoring",fieldId:"storage-watch-128",messageKey:"watchQuota"};
     for (let i = 0; i < storageWatches.length; i++) {
       const w = storageWatches[i];
       const issue = (messageKey: string): ValidationIssue =>
         ({ section: 'monitoring', fieldId: 'storage-watch-' + i, messageKey });
       if (!choices.some(item => item.key === watchKey(w))) return issue('settingsWatchSourceMissing');
       if (!w.jobs && !w.finalize && !w.media) return issue('settingsWatchEmptyFlags');
+      if(w.media_directory && (!w.media || /[\\\r\n\0]/.test(w.media_directory) || w.media_directory.split('/').some(p=>!p||p==="."||p===".."||/^(@|#recycle$|\.nfm-)/i.test(p))))return issue('invalid_path');
       if (w.directory && (/[\\\r\n\0]/.test(w.directory) || w.directory.split('/').some(part =>
         !part || part === '.' || part === '..' || /^(@|#recycle$|\.nfm-)/i.test(part)))) return issue('invalid_path');
       if (storageWatches.slice(0, i).some(prev => watchKey(prev) === watchKey(w) &&
@@ -460,4 +469,18 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
 export function createStableKeyFactory() {
   let seq = 0;
   return (prefix: string) => `${prefix}-${++seq}`;
+}
+
+export function withWatches(config: SettingsResponse, volumes: Volume[], previous: StorageWatch[], additions: StorageWatch[]) {
+  const watches = [...previous, ...additions];
+  return validateSettings(config,{volumes,storage_watches:watches}) ? null : watches;
+}
+
+export function watchReason(code?: string) {
+  const labels: Record<string,string> = {
+    missing:'watchNoBind', readonly:'watchRO', write_denied:'watchWriteDenied',
+    read_denied:'watchReadDenied',watch_denied:'watchReadDenied',watch_limit:'watchDirBudget',
+    watch_system_limit:'watchSysLimit',watch_total_limit:'watchTotalLimit',watch_queue_limit:'watchQueueLimit',
+  };
+  return labels[code||''] || 'watchFailure';
 }

@@ -469,3 +469,13 @@ test('storage watches select mounted sources, follow a display rename and round 
     assert.ok(!html.includes('未挂载') && !html.includes('mnt-1') && !html.includes('docker'));
   }
 });
+
+test('watch coverage explains access and quota separately and tracks the media subdirectory', () => {
+  const w = { volume_id:'volume1', root_id:'root', directory:'courses', media:true, jobs:true, finalize:true };
+  assert.equal(loaded.overlaps('courses','courses/2026'),true);
+  assert.equal(loaded.overlaps('courses','coursesABC'),false);
+  assert.equal(loaded.watchReason('watch_total_limit'),'watchTotalLimit');
+  assert.equal(loaded.watchReason('write_denied'),'watchWriteDenied');
+  assert.equal(loaded.watchReason('watch_system_limit'),'watchSysLimit');
+  assert.equal(loaded.activeWatch({storage_policy:{active:[w]}},{...w,media_directory:'2026'}),undefined);
+});

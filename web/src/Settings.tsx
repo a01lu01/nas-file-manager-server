@@ -356,6 +356,8 @@ export function Settings({ t }: { t: Translate }) {
                   volumes={values.volumes}
                   busy={busy}
                   invalidFieldId={activeFieldError}
+                  watches={values.storageWatches}
+                  onWatches={storage_watches=>{change({storage_watches});setActiveSection('monitoring')}}
                   onChangeVolumes={(volumes: Volume[]) => change({ volumes })}
                 />
               ) : null}
@@ -381,6 +383,7 @@ export function Settings({ t }: { t: Translate }) {
                   config={config}
                   watches={values.watches}
                   volumes={values.volumes}
+                  onMount={()=>setActiveSection('storage')}
                   storageWatches={values.storageWatches}
                   onChangeStorageWatches={storage_watches => change({ storage_watches })}
                   registration={values.registration}

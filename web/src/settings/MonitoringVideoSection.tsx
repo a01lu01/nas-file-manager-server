@@ -18,6 +18,7 @@ interface MonitoringVideoSectionProps {
   config: SettingsResponse;
   watches: Watch[];
   volumes: Volume[];
+  onMount?:()=>void;
   storageWatches: StorageWatch[];
   onChangeStorageWatches: (watches: StorageWatch[]) => void;
   registration: Record<string, Registration>;
@@ -32,7 +33,7 @@ export function MonitoringVideoSection({
   config,
   watches,
   volumes,
-  storageWatches,
+  storageWatches, onMount,
   onChangeStorageWatches,
   registration,
   busy,
@@ -72,7 +73,7 @@ export function MonitoringVideoSection({
   return (
     <div className="settings-stack">
       {config.storage_policy ? (
-        <StorageWatches config={config} volumes={volumes} watches={storageWatches} busy={busy} t={t}
+        <StorageWatches onMount={onMount} config={config} volumes={volumes} watches={storageWatches} busy={busy} t={t}
           invalidFieldId={invalidFieldId} onChange={onChangeStorageWatches} />
       ) : <section className="settings-card">
         <div className="settings-card-header">

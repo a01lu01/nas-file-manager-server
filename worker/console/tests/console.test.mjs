@@ -95,7 +95,7 @@ test('language preference and labels used in all views', () => {
       key,
     )
   }
-  for (const page of ['main', 'tasks', 'node', 'profiles', 'shell']) {
+  for (const page of ['main', 'tasks', 'node', 'profiles', 'shell', 'intake']) {
     const text = readFileSync('src/' + page + '.tsx', 'utf8')
     for (const [, key] of text.matchAll(/\bt\(['"](\w+)['"]\)/g)) assert.ok(m.words[key], key)
   }
@@ -195,7 +195,7 @@ test('the console uses the Server styles in cascade order and the same icon', ()
   ])
   assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
   const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
-  for (const file of ['main', 'shell', 'tasks', 'profiles', 'node']) {
+  for (const file of ['main', 'shell', 'tasks', 'profiles', 'node', 'intake']) {
     const markup = readFileSync('src/' + file + '.tsx', 'utf8')
     for (const [, names] of markup.matchAll(/className="([^"]+)"/g)) {
       for (const name of names.split(' ')) {
@@ -430,4 +430,33 @@ test('separate adapter selection and busiest per-node counters never mix memory 
   const out = hostPage([multi, { ...host, id: 'remote' }])
   assert.ok(out.includes('GPU 5 · Other GPU') && out.includes('最高占比'))
   assert.ok(out.includes('2 GiB / 8 GiB') && !out.includes('1 GiB / 16 GiB'))
+})
+
+test('server snapshot deadlines override legacy timing without comparing browser time', () => {
+  const item = {id:'other', online:true, system:{sampledAt:100},validUntil:90100}
+  assert.equal(m.nodeState(item,true,75100),'availableNode')
+  assert.equal(m.nodeState(item,true,90100),'unavailableNode')
+  assert.equal(m.nodeState({...item,validUntil:0},true,110),'unavailableNode')
+  assert.equal(m.nodeState({...item,validUntil:undefined},true,15101),'unavailableNode')
+})
+test('intake controls and managed-only profiles are translated and cannot edit remote revisions',()=>{
+  const remote={...lib,remote:true}
+  assert.equal(m.canSave('course',item.settings,remote),false)
+  for(const lang of m.locales){
+   const t=m.translator(lang)
+   const sample={...view,intake:{mode:'paused',revision:1,state:'ready',protocol:'managed',interval:30,lastReport:1000,rejected:2}}
+   const html=m.layout('node',sample,remote,lang,'dark')
+   for(const key of ['localIntake','intakePaused','pausedHint','nodeReady','managedMode'])assert.ok(html.includes(t(key)),key)
+   assert.ok(html.includes(t('beatPeriod',{seconds:'30'})))
+   const managed=m.layout('profiles',sample,remote,lang,'light')
+   assert.ok(managed.includes(t('managedHint')))
+   assert.ok(!managed.includes(t('duplicate')))
+   assert.ok(!managed.includes(t('new')))
+  }
+})
+test('message placeholders match across locales',()=>{
+ for(const [key,labels] of Object.entries(m.words)){
+  const params = (text)=>text.match(/\{\w+\}/g)?.sort()??[]
+  for(const value of labels) assert.deepEqual(params(value),params(labels[0]),key)
+ }
 })

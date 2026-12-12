@@ -26,13 +26,15 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
   const [pending, busy] = useState(false)
   const [error, fail] = useState('')
   const [last, saved] = useState('')
-  const issue = lib.broken
-    ? 'profile_storage'
-    : !lib.encoders.length
-      ? 'encoder_unavailable'
-      : lib.items.length >= lib.limit
-        ? 'profile_limit'
-        : ''
+  const issue = lib.remote
+    ? ''
+    : lib.broken
+      ? 'profile_storage'
+      : !lib.encoders.length
+        ? 'encoder_unavailable'
+        : lib.items.length >= lib.limit
+          ? 'profile_limit'
+          : ''
   function open(p?: Preset, copy = false) {
     const settings = p?.settings ?? {
       encoder: lib.encoders[0],
@@ -76,7 +78,7 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
             <SlidersHorizontal size={18} />
             <h2>{t('metric')}</h2>
           </div>
-          <p className="settings-hero-desc">{t('profileHint')}</p>
+          <p className="settings-hero-desc">{t(lib.remote ? 'managedHint' : 'profileHint')}</p>
           <div className="settings-hero-active">
             <span>{t('revisions')}</span>
             <code>
@@ -86,10 +88,12 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
         </div>
         <div className="settings-hero-input-row">
           <Refresh t={t} loading={loading} refresh={refresh} />
-          <button className="primary" disabled={!!issue} onClick={() => open()}>
-            <Plus size={16} />
-            {t('new')}
-          </button>
+          {!lib.remote && (
+            <button className="primary" disabled={!!issue} onClick={() => open()}>
+              <Plus size={16} />
+              {t('new')}
+            </button>
+          )}
         </div>
       </section>
       {issue && <ErrorMessage code={issue} t={t} />}
@@ -118,23 +122,28 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
                   <div>
                     <h3>
                       {p.name}
-                      {current && <span className="settings-count-pill">{t('currentRev')}</span>}
+                      {!lib.remote && current && (
+                        <span className="settings-count-pill">{t('currentRev')}</span>
+                      )}
                     </h3>
                     <p className="settings-card-desc">
-                      {t(i < lib.baseCount ? 'base' : 'web')} · {s.encoder} · CRF {s.crf} · {s.preset}
+                      {lib.remote ? 'NFM Server' : t(i < lib.baseCount ? 'base' : 'web')} · {s.encoder} · CRF{' '}
+                      {s.crf} · {s.preset}
                     </p>
                   </div>
                 </div>
-                <div className="settings-hero-input-row">
-                  <button className="button" disabled={!!issue} onClick={() => open(p, true)}>
-                    {t('duplicate')}
-                  </button>
-                  {current && (
-                    <button className="button" disabled={!!issue} onClick={() => open(p)}>
-                      {t('edit')}
+                {!lib.remote && (
+                  <div className="settings-hero-input-row">
+                    <button className="button" disabled={!!issue} onClick={() => open(p, true)}>
+                      {t('duplicate')}
                     </button>
-                  )}
-                </div>
+                    {current && (
+                      <button className="button" disabled={!!issue} onClick={() => open(p)}>
+                        {t('edit')}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="settings-card-body">
                 <div className="settings-grid-two">

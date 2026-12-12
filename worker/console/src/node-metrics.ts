@@ -14,7 +14,10 @@ export function nodeState(node: NodeSnapshot, connected: boolean, now: number) {
   if (!node.online) return 'offlineNode'
   // Both timestamps are supplied by the hub, never the browser's wall clock.
   const at = node.system.sampledAt
-  if ((at == null && node.id !== 'local') || (at != null && (at <= 0 || now - at > 15000)))
+  if (node.validUntil != null) {
+    if (!Number.isFinite(node.validUntil) || node.validUntil <= now || !at || at > now)
+      return 'unavailableNode'
+  } else if ((at == null && node.id !== 'local') || (at != null && (at <= 0 || now - at > 15000)))
     return 'unavailableNode'
   return 'availableNode'
 }

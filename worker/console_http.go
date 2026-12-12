@@ -115,6 +115,8 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	case "GET /api/overview":
 		c.overview(w, r)
+	case "POST /api/intake":
+		c.setIntake(w, r)
 	case "GET /api/profiles":
 		c.profiles(w)
 	case "POST /api/profiles":
@@ -155,11 +157,53 @@ func (c *mediaConsole) session(key [32]byte, revoke bool) bool {
 	}
 	return ok
 }
+func (c *mediaConsole) setIntake(w http.ResponseWriter, r *http.Request) {
+	n := c.work.node
+	if n == nil {
+		deny(w, 503, "intake_storage")
+		return
+	}
+	if r.Header.Get("Content-Type") != "application/json" {
+		deny(w, 415, "intake_invalid")
+		return
+	}
+	var request intakeSetting
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || decoder.Decode(&struct{}{}) != io.EOF || request.Revision == 0 || !validIntake(request.Mode) {
+		deny(w, 400, "intake_invalid")
+		return
+	}
+	if _, err := c.work.free(); err != nil {
+		deny(w, 503, "intake_storage")
+		return
+	}
+	if err := n.change(request.Mode, request.Revision); err != nil {
+		status := 503
+		if codeOf(err) == "intake_changed" {
+			status = 409
+		}
+		deny(w, status, codeOf(err))
+		return
+	}
+	respond(w, 200, n.state(time.Now()))
+}
 func (c *mediaConsole) profiles(w http.ResponseWriter) {
+	if n := c.work.node; n.managed() {
+		n.mu.RLock()
+		items := append([]selectedProfile{}, n.profiles...)
+		n.mu.RUnlock()
+		respond(w, 200, map[string]any{"items": items, "remote": true, "baseCount": 0, "encoders": c.encoders, "maxThreads": c.work.library.cpus, "limit": profileLimit, "broken": false})
+		return
+	}
 	p := c.work.library
 	respond(w, 200, map[string]any{"items": p.list(), "baseCount": p.base, "encoders": c.encoders, "maxThreads": p.cpus, "limit": profileLimit, "broken": p.broken})
 }
 func (c *mediaConsole) save(w http.ResponseWriter, r *http.Request) {
+	if c.work.node.managed() {
+		deny(w, 409, "profile_managed")
+		return
+	}
 	if r.Header.Get("Content-Type") != "application/json" {
 		deny(w, 415, "profile_invalid")
 		return
@@ -192,6 +236,7 @@ func (c *mediaConsole) save(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleView struct {
+	Intake nodeView `json:"intake"`
 	activitySnapshot
 	nodeResources
 	Home  string        `json:"home"`
@@ -210,17 +255,21 @@ type consoleNode struct {
 }
 
 type nodeResources struct {
-	System   hostSample `json:"system"`
-	Capacity int        `json:"capacity"`
-	Quota    int64      `json:"quota"`
-	Free     int64      `json:"free"`
-	Reserve  int64      `json:"reserve"`
-	Tool     string     `json:"tool"`
-	Threads  int        `json:"threads"`
-	Encoders []string   `json:"encoders"`
-	GPU      string     `json:"gpu,omitempty"`
-	GPUCQ    *float64   `json:"gpuCQ,omitempty"`
-	HEIF     bool       `json:"heif"`
+	CPUs          string     `json:"cpus,omitempty"`
+	Rate          int64      `json:"rate,omitempty"`
+	MemoryReserve int64      `json:"memoryReserve,omitempty"`
+	Container     bool       `json:"container,omitempty"`
+	System        hostSample `json:"system"`
+	Capacity      int        `json:"capacity"`
+	Quota         int64      `json:"quota"`
+	Free          int64      `json:"free"`
+	Reserve       int64      `json:"reserve"`
+	Tool          string     `json:"tool"`
+	Threads       int        `json:"threads"`
+	Encoders      []string   `json:"encoders"`
+	GPU           string     `json:"gpu,omitempty"`
+	GPUCQ         *float64   `json:"gpuCQ,omitempty"`
+	HEIF          bool       `json:"heif"`
 }
 
 func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
@@ -231,14 +280,11 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 	area := c.work
 	cfg := area.c
 	view := consoleView{
-		activitySnapshot: area.board.snapshot(limit), Home: c.home,
+		Intake: area.node.state(time.Now()), activitySnapshot: area.board.snapshot(limit), Home: c.home,
 		nodeResources: nodeResources{
-			Capacity: 1, Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads,
+			CPUs: cfg.CPUList, Rate: cfg.Rate, MemoryReserve: cfg.MemoryReserve, Container: cfg.Container, Capacity: area.capacity(), Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads,
 			Tool: cfg.ToolVersion, Encoders: c.encoders, HEIF: cfg.HEIFFmpeg != "", Free: -1,
 		},
-	}
-	if area.shared != nil {
-		view.Capacity = 2
 	}
 	if cfg.Shared != nil && cfg.Shared.GPUFFmpeg != "" {
 		view.GPU = cfg.Shared.GPUPreset

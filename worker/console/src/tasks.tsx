@@ -203,6 +203,7 @@ function Details({
         <Detail label={t('started')}>{stamp(row.started, lang)}</Detail>
         <Detail label={t('ended')}>{stamp(row.ended ?? 0, lang)}</Detail>
         <Detail label={t('input')}>{bytes(row.source)}</Detail>
+        {!!row.reusedBytes && <Detail label={t('localReuse')}>{bytes(row.reusedBytes)}</Detail>}
         {!!row.output && <Detail label={t('output')}>{bytes(row.output)}</Detail>}
         {row.readback && (
           <Detail label={t('saved')}>

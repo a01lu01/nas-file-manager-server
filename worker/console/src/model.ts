@@ -21,6 +21,7 @@ export interface Preset extends Ref {
   settings: Settings
 }
 export interface Library {
+  remote?: boolean
   items: Preset[]
   baseCount: number
   encoders: string[]
@@ -45,6 +46,7 @@ export interface Task {
   output?: number
   profile?: Ref
   readback: boolean
+  reusedBytes?: number
   execution: {
     encode_backend?: string
     encode_backend_version?: string
@@ -63,7 +65,23 @@ export interface Adapter {
   decode: number | null
 }
 
+export type IntakeMode = 'auto' | 'manual' | 'paused'
+export interface Intake {
+  mode: IntakeMode
+  revision: number
+  state: 'ready' | 'waiting' | 'expired' | 'disabled' | 'paused' | 'legacy'
+  protocol: 'managed' | 'observe' | 'legacy'
+  lastReport?: number
+  interval?: number
+  rejected: number
+  reason?: string
+}
+
 interface Resources {
+  cpus?: string
+  rate?: number
+  container?: boolean
+  memoryReserve?: number
   node: string
   running: Task[]
   used: number
@@ -78,6 +96,7 @@ interface Resources {
   gpuCQ?: number
   heif: boolean
   system: {
+    limits?: { cpus?: string; milliCpu?: number; memoryBytes?: number; remainingBytes?: number }
     sampledAt?: number
     cpu: number | null
     ram: number
@@ -89,9 +108,11 @@ interface Resources {
 export interface NodeSnapshot extends Resources {
   id: string
   online: boolean
+  validUntil?: number
 }
 
 export interface View extends Resources {
+  intake?: Intake
   now: number
   history: Task[]
   warnings: string[]
@@ -207,6 +228,7 @@ export const speeds = [
 export function canSave(name: string, s: Settings, lib: Library) {
   const bounds = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max
   return (
+    !lib.remote &&
     !lib.broken &&
     lib.items.length < lib.limit &&
     /^[a-z0-9][a-z0-9-]{0,35}$/.test(name) &&

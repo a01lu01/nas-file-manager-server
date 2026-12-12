@@ -3,10 +3,11 @@ import { Activity, Check, Cpu, Server } from 'lucide-react'
 import { bytes, stamp, type NodeSnapshot, type View } from './model'
 import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } from './node-metrics'
 import { Refresh, OpenNAS, type Controls } from './shell'
+import { IntakePanel } from './intake'
 import { Running } from './tasks'
 import type { T } from './text'
 
-type NodeProps = Controls & { view: View; lang: string; online: boolean }
+type NodeProps = Controls & { view: View; lang: string; online: boolean; token: string; expire: () => void }
 
 function Availability({ state, t }: { state: ReturnType<typeof nodeState>; t: T }) {
   return (
@@ -229,6 +230,12 @@ function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
     [t('quota'), bytes(v.quota)],
     ['FFmpeg', v.tool],
     [t('decoder'), String(v.threads)],
+    [t('processCpu'), v.cpus || '—'],
+    [t('cpuQuota'), v.system.limits?.milliCpu ? String(v.system.limits.milliCpu / 1000) + ' CPU' : '—'],
+    [t('processRam'), bytes(v.system.limits?.memoryBytes)],
+    [t('ramHeadroom'), bytes(v.system.limits?.remainingBytes)],
+    [t('memoryReserve'), v.memoryReserve ? bytes(v.memoryReserve) : t('disabled')],
+    [t('transferRate'), v.rate ? bytes(v.rate) + '/s' : '—'],
     [t('encoder'), v.encoders.join(' · ') || '—'],
     ['NVENC', v.gpu ? v.gpu + (v.gpuCQ != null ? ' · CQ ' + v.gpuCQ : '') : t('disabled')],
     ['HEIC / HEIF', t(v.heif ? 'enabled' : 'disabled')],
@@ -238,7 +245,10 @@ function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
       <div className="settings-card-header">
         <div className="settings-card-title">
           <Cpu size={18} aria-hidden="true" />
-          <h3>{t('nodeCapacity')}</h3>
+          <h3>
+            {t('nodeCapacity')}
+            {v.container && <span className="settings-count-pill">{t('container')}</span>}
+          </h3>
         </div>
       </div>
       <div className="settings-card-body">
@@ -255,7 +265,7 @@ function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
   )
 }
 
-export function Node({ view, t, lang, refresh, loading, online }: NodeProps) {
+export function Node({ view, t, lang, refresh, loading, online, token, expire }: NodeProps) {
   const [picked, choose] = useState('local')
   const nodes = nodeList(view)
   const node = pickNode(nodes, picked)
@@ -290,6 +300,9 @@ export function Node({ view, t, lang, refresh, loading, online }: NodeProps) {
           <OpenNAS home={view.home} t={t} />
         </div>
       </section>
+      {local && view.intake && (
+        <IntakePanel value={view.intake} {...{ t, lang, token, online, refresh, expire }} />
+      )}
       {live && (
         <>
           <Resources key={node.id} node={node} t={t} lang={lang} />

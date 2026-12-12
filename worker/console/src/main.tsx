@@ -201,7 +201,16 @@ function Console() {
           all={page === 'tasks' ? () => go('history') : undefined}
         />
       )}
-      {view && page === 'node' && <Node {...controls} view={view} lang={lang} online={!notice} />}
+      {view && page === 'node' && (
+        <Node
+          {...controls}
+          view={view}
+          lang={lang}
+          online={!notice}
+          token={token}
+          expire={() => logout(true)}
+        />
+      )}
       {view && page === 'profiles' && lib && (
         <Profiles {...controls} token={token} lib={lib} expire={() => logout(true)} />
       )}

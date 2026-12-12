@@ -85,6 +85,12 @@ func Path(input string, allowRoot bool) (string, error) {
 }
 
 func (r *Root) Check(name string) error {
+	return r.checkPath(name, "")
+}
+
+// Use the identities already read during the component walk. On SMB, two
+// different spellings can refer to the same directory.
+func (r *Root) checkPath(name, excluded string) error {
 	if name == "." {
 		return nil
 	}
@@ -100,6 +106,9 @@ func (r *Root) Check(name string) error {
 		}
 		if !r.sameDevice(info) {
 			return ErrUnsupported
+		}
+		if excluded != "" && identity(info) == excluded {
+			return ErrInvalidPath
 		}
 	}
 	return nil
@@ -131,7 +140,12 @@ func Describe(info os.FileInfo) Info {
 }
 
 func (r *Root) Stat(name string) (Info, error) {
-	if err := r.Check(name); err != nil {
+	return r.StatOutside(name, "")
+}
+
+// StatOutside also rejects a destination at or below the excluded directory.
+func (r *Root) StatOutside(name, excluded string) (Info, error) {
+	if err := r.checkPath(name, excluded); err != nil {
 		return Info{}, err
 	}
 	info, err := r.FS.Lstat(name)
@@ -140,6 +154,9 @@ func (r *Root) Stat(name string) (Info, error) {
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return Info{}, ErrUnsupported
+	}
+	if excluded != "" && identity(info) == excluded {
+		return Info{}, ErrInvalidPath
 	}
 	return Describe(info), nil
 }

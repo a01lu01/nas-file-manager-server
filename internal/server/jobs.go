@@ -487,7 +487,7 @@ func (x *execution) delete() (err error) {
 	if err = x.save(true); err != nil {
 		return err
 	}
-	if err = x.deleteTree(staged, 0); err != nil {
+	if err = x.deleteTree(staged, 0, before); err != nil {
 		return err
 	}
 	if err = x.root.SyncDirectory(directory); err != nil {
@@ -498,7 +498,7 @@ func (x *execution) delete() (err error) {
 	return nil
 }
 
-func (x *execution) deleteTree(name string, depth int) error {
+func (x *execution) deleteTree(name string, depth int, expected files.Info) error {
 	if strings.HasPrefix(path.Base(name), files.UploadPrefix) {
 		return files.ErrBusy
 	}
@@ -511,6 +511,13 @@ func (x *execution) deleteTree(name string, depth int) error {
 	info, err := x.root.FS.Lstat(name)
 	if err != nil {
 		return err
+	}
+	// Never adopt a replacement as the expected deletion target. A child
+	// directory's reported size can differ between SMB enumeration and stat.
+	actual := files.Describe(info)
+	if expected.Identity == "" || actual.Identity != expected.Identity || actual.Directory != expected.Directory ||
+		(depth == 0 || !actual.Directory) && actual.Version != expected.Version {
+		return files.ErrChanged
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		if err := x.root.Check(name); err != nil {
@@ -526,10 +533,21 @@ func (x *execution) deleteTree(name string, depth int) error {
 			return err
 		}
 		defer dir.Close()
+		opened, err := dir.Stat()
+		if err != nil {
+			return err
+		}
+		if files.Describe(opened).Version != actual.Version {
+			return files.ErrChanged
+		}
 		for {
 			entries, readErr := dir.ReadDir(128)
 			for _, entry := range entries {
-				if err := x.deleteTree(path.Join(name, entry.Name()), depth+1); err != nil {
+				listed, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				if err := x.deleteTree(path.Join(name, entry.Name()), depth+1, files.Describe(listed)); err != nil {
 					return err
 				}
 			}
@@ -577,7 +595,14 @@ func (x *execution) copy() error {
 	if before.Version != x.request.SourceVersion {
 		return files.ErrChanged
 	}
-	parent, err := x.root.Stat(x.request.TargetParent)
+	excluded := ""
+	if before.Directory {
+		if before.Identity == "" {
+			return files.ErrChanged
+		}
+		excluded = before.Identity
+	}
+	parent, err := x.root.StatOutside(x.request.TargetParent, excluded)
 	if err != nil {
 		return err
 	}
@@ -623,7 +648,7 @@ func (x *execution) copy() error {
 			if err := x.save(true); err != nil {
 				return err
 			}
-			if err := x.copyDirectory(x.request.Source, target, directory, 0); err != nil {
+			if err := x.copyDirectory(x.request.Source, target, directory, 0, before); err != nil {
 				return err
 			}
 			if err := x.root.SyncDirectory(x.request.TargetParent); err != nil {
@@ -673,18 +698,14 @@ func (x *execution) copy() error {
 	return os.ErrExist
 }
 
-func (x *execution) copyDirectory(source, target, temporaryDirectory string, depth int) error {
+func (x *execution) copyDirectory(source, target, temporaryDirectory string, depth int, before files.Info) error {
 	if depth > 128 {
 		return files.ErrUnsupported
 	}
 	if err := x.check(); err != nil {
 		return err
 	}
-	before, err := x.root.Stat(source)
-	if err != nil {
-		return err
-	}
-	if !before.Directory {
+	if !before.Directory || before.Identity == "" || before.Identity == x.result.TargetIdentity {
 		return files.ErrChanged
 	}
 	dir, err := x.root.FS.Open(source)
@@ -692,6 +713,13 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 		return err
 	}
 	defer dir.Close()
+	opened, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	if files.Describe(opened).Version != before.Version {
+		return files.ErrChanged
+	}
 	for {
 		entries, readErr := dir.ReadDir(128)
 		for _, entry := range entries {
@@ -707,10 +735,13 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 				return err
 			}
 			if info.Directory {
+				if info.Identity == x.result.TargetIdentity {
+					return files.ErrInvalidPath
+				}
 				if err := x.root.FS.Mkdir(to, 0755); err != nil {
 					return err
 				}
-				if err := x.copyDirectory(from, to, temporaryDirectory, depth+1); err != nil {
+				if err := x.copyDirectory(from, to, temporaryDirectory, depth+1, info); err != nil {
 					return err
 				}
 			} else {
@@ -867,7 +898,7 @@ func (x *execution) deleteRemote() error {
 	if err = x.save(true); err != nil {
 		return err
 	}
-	if err = x.deleteTree(x.request.Source, 0); err != nil {
+	if err = x.deleteTree(x.request.Source, 0, before); err != nil {
 		return err
 	}
 	x.result.Phase = "deleted"

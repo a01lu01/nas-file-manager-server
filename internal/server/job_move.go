@@ -29,7 +29,7 @@ func (x *execution) move() error {
 	if source.Identity == "" || source.Version != x.request.SourceVersion {
 		return files.ErrChanged
 	}
-	parent, err := x.root.Stat(x.request.TargetParent)
+	parent, err := x.root.StatOutside(x.request.TargetParent, source.Identity)
 	if err != nil {
 		return err
 	}

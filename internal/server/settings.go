@@ -259,6 +259,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if plan := input.Settings.MediaFilters.Options(); plan != nil {
+		plan.CleanupEpoch = cleanupEpoch(plan, previous.MediaFilters.Options())
 		if !s.planAllowed(plan, previous.MediaFilters.Options(), resolved) {
 			fail(w, r, "invalid_request")
 			return

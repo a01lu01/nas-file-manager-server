@@ -12,7 +12,7 @@ func (s *Server) runMediaReviewMail() {
 	if err := s.store.MarkInterruptedReviewMail(s.jobContext); err != nil {
 		slog.Warn("media_review_mail_recovery_pending")
 	}
-	to := s.config.MediaVerification.ReviewMailTo
+
 	mail := *s.config.Administration.Accounts.WelcomeMail
 	timer := time.NewTicker(15 * time.Second)
 	defer timer.Stop()
@@ -27,7 +27,9 @@ func (s *Server) runMediaReviewMail() {
 				cancel()
 				continue
 			}
-			sent := nas.SendMediaReview(ctx, mail, to, s.config.PublicURL) == nil
+			check, e := s.store.NoticeCheck(ctx, notice.TaskID)
+			to := s.mailDestination(ctx, check)
+			sent := e == nil && to != "" && nas.SendMediaReview(ctx, mail, to, s.config.PublicURL) == nil
 			cancel()
 			save, stop := context.WithTimeout(context.Background(), 3*time.Second)
 			if err := s.store.RecordMediaReviewMail(save, notice, sent); err != nil || !sent {

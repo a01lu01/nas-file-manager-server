@@ -181,16 +181,12 @@ export function Tasks({
     if (!mediaRoots.length || activeTab === 'media') return;
     const controller = new AbortController();
     const firstRoot = mediaRoots[0].id;
-    request<{ items: Array<{ decision?: string; output_bytes?: number; report?: { outcome?: string } }> }>(
-      'media-tasks?' + query({ root: firstRoot }),
+    request<{ pending: number }>(
+      'media-tasks?' + query({ root: firstRoot, all: '1', limit: '1' }),
       { signal: controller.signal },
     )
       .then(data => {
-        if (controller.signal.aborted) return;
-        const count = data.items.filter(
-          item => !item.decision && Boolean(item.output_bytes) && item.report?.outcome !== 'input_failed',
-        ).length;
-        setMediaPendingCount(count);
+        if (!controller.signal.aborted) setMediaPendingCount(data.pending);
       })
       .catch(() => {
         // 媒体核查角标为辅助提示，拉取失败时不阻塞主队列

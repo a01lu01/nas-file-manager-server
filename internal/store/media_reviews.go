@@ -17,7 +17,11 @@ type MediaReview struct {
 }
 
 func (s *Store) AutomaticMediaChecks(ctx context.Context, root string, limit int) ([]MediaCheck, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND root_id=? ORDER BY sequence DESC LIMIT ?", assessmentOwner, root, limit)
+	return s.AutomaticMediaPage(ctx, root, limit, 0)
+}
+
+func (s *Store) AutomaticMediaPage(ctx context.Context, root string, limit, offset int) ([]MediaCheck, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND root_id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", assessmentOwner, root, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -117,4 +121,8 @@ func reviewedEncoding(ctx context.Context, db publicationQuery, owner string, vi
 	}
 	output, err := checkedEncodingOutput(ctx, db, check)
 	return check, output, err
+}
+
+func (s *Store) NoticeCheck(ctx context.Context, id string) (MediaCheck, error) {
+	return scanMediaCheck(s.db.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND id=?", assessmentOwner, id))
 }

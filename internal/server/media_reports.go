@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"net/http"
 	"slices"
 	"time"
@@ -75,8 +76,10 @@ func (s *Server) reportMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "permission_denied")
 		return
 	}
-	notify := s.config.MediaVerification != nil && s.config.MediaVerification.ReviewMailTo != ""
-	saved, err := s.store.SaveMediaReportWithReviewNotice(ctx, id, worker.PrincipalID, input.Attempt, *input.Report, time.Now().UnixMilli(), notify)
+	opt, allowed := s.reviewOptions(ctx, check)
+	notify := allowed && s.reviewRecipient(opt, true) != ""
+	issuesOnly := config.Flag(opt.NotifyOnlyIssues) && !belowMinimum(opt, check.Inputs.Source.SizeBytes, input.Report.Candidate.SizeBytes)
+	saved, err := s.store.SaveMediaReportWithReviewNotice(ctx, id, worker.PrincipalID, input.Attempt, *input.Report, time.Now().UnixMilli(), notify, issuesOnly, config.Flag(opt.Notify))
 	if err != nil {
 		mediaCheckFailure(w, r, err)
 		return

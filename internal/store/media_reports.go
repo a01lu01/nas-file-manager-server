@@ -141,7 +141,7 @@ func (s *Store) SaveMediaReport(ctx context.Context, id, worker, attempt string,
 	return s.SaveMediaReportWithReviewNotice(ctx, id, worker, attempt, input, now, false)
 }
 
-func (s *Store) SaveMediaReportWithReviewNotice(ctx context.Context, id, worker, attempt string, input MediaReport, now int64, notify bool) (MediaCheck, error) {
+func (s *Store) SaveMediaReportWithReviewNotice(ctx context.Context, id, worker, attempt string, input MediaReport, now int64, notify bool, preferences ...bool) (MediaCheck, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MediaCheck{}, err
@@ -202,7 +202,9 @@ func (s *Store) SaveMediaReportWithReviewNotice(ctx context.Context, id, worker,
 			return MediaCheck{}, err
 		}
 	}
-	if verifyOutput && notify && check.Inputs.Assessment != nil && record.Outcome == "decoded" {
+	sendDecoded := len(preferences) == 0 || !preferences[0]
+	sendIssues := len(preferences) > 1 && preferences[1]
+	if verifyOutput && notify && check.Inputs.Assessment != nil && (record.Outcome == "decoded" && sendDecoded || record.Outcome == "needs_review" && sendIssues) {
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_review_mail(task_id,output_version,created_ms)
 			VALUES(?,?,?)`, id, input.Candidate.Version, now); err != nil {
 			return MediaCheck{}, err

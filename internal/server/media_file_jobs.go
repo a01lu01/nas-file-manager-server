@@ -115,13 +115,30 @@ func (s *Server) submitMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "source_changed")
 		return
 	}
-	targetName := mediaJPEGOrMP4Name(source.Path, " · NFM", ".mp4")
+	plan := s.mediaFilters.Options()
+	opt := plan.Resolve(input.Root, source.Path)
+	targetName, _ := suggestedOutput(opt, source.Path)
+	if _, err := files.Path(targetName, false); err != nil || path.Base(targetName) != targetName || path.Join(parent, targetName) == source.Path {
+		fail(w, r, "invalid_path")
+		return
+	}
+	if input.RetainHours > 0 && (opt.Cleanup != nil && !*opt.Cleanup || opt.Hours != nil && input.RetainHours < *opt.Hours) {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	if belowMinimum(opt, source.SizeBytes, out.SizeBytes) && review.Decision != "approved" {
+		fail(w, r, "media_output_not_ready")
+		return
+	}
 	if !s.mediaPathsAllowed(input.Root, source.Path, path.Join(parent, targetName)) {
 		fail(w, r, "permission_denied")
 		return
 	}
 	args := jobRequest{RootID: input.Root, Source: source.Path, SourceVersion: info.Version,
 		TargetParent: parent, TargetName: targetName, MediaID: check.ID, MediaVersion: out.Version, RetainHours: input.RetainHours}
+	if input.RetainHours > 0 && plan != nil {
+		args.CleanupEpoch = plan.CleanupEpoch
+	}
 	s.submitPlacementJob(w, r, auth, args, root.Revision, input.RetryOf)
 }
 

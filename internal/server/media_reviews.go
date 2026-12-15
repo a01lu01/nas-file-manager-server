@@ -1,9 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
@@ -12,14 +16,22 @@ import (
 
 type automaticMediaView struct {
 	mediaCheckView
-	Path        string     `json:"path"`
-	SourceBytes int64      `json:"source_bytes"`
-	OutputBytes int64      `json:"output_bytes,omitempty"`
-	Decision    string     `json:"decision,omitempty"`
-	CanApprove  bool       `json:"can_approve,omitempty"`
-	Placement   *store.Job `json:"placement,omitempty"`
-	MailStamp   int64      `json:"mail_stamp,omitempty"`
-	ReviewMail  string     `json:"review_mail,omitempty"`
+	RootID         string        `json:"root_id"`
+	Folder         string        `json:"rule_directory,omitempty"`
+	Metrics        *mediaMetrics `json:"metrics,omitempty"`
+	ProposedName   string        `json:"proposed_name,omitempty"`
+	ProposedParent string        `json:"proposed_parent,omitempty"`
+	LowSavings     bool          `json:"low_savings,omitempty"`
+	Retention      *int          `json:"retention_hours,omitempty"`
+	CanNotify      bool          `json:"can_notify,omitempty"`
+	Path           string        `json:"path"`
+	SourceBytes    int64         `json:"source_bytes"`
+	OutputBytes    int64         `json:"output_bytes,omitempty"`
+	Decision       string        `json:"decision,omitempty"`
+	CanApprove     bool          `json:"can_approve,omitempty"`
+	Placement      *store.Job    `json:"placement,omitempty"`
+	MailStamp      int64         `json:"mail_stamp,omitempty"`
+	ReviewMail     string        `json:"review_mail,omitempty"`
 }
 
 func (s *Server) automaticSource(ctx context.Context, check store.MediaCheck, root *files.Root) (store.MonitorCandidate, bool, error) {
@@ -62,63 +74,152 @@ func (s *Server) listAutomaticMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	checks, err := s.store.AutomaticMediaChecks(ctx, rootID, 20)
-	if err != nil {
-		fail(w, r, "storage_failure")
+	q := r.URL.Query()
+	page, err := strconv.Atoi(q.Get("page"))
+	if q.Get("page") == "" {
+		page = 1
+		err = nil
+	}
+	limit, e := strconv.Atoi(q.Get("limit"))
+	if q.Get("limit") == "" {
+		limit = 20
+		e = nil
+	}
+	status := q.Get("status")
+	if err != nil || e != nil || page < 1 || page > 100000 || limit < 1 || limit > 100 || len(q.Get("q")) > 512 || !slices.Contains([]string{"", "approved", "pending", "rework", "failed"}, status) {
+		fail(w, r, "invalid_request")
 		return
 	}
-	root, release, err := s.openRoot(ctx, auth.principal, rootID)
-	if err != nil {
-		fail(w, r, files.Code(err))
-		return
+	plan := s.mediaFilters.Options()
+	aggregate := plan == nil || plan.Aggregate == nil || *plan.Aggregate
+	roots := []string{rootID}
+	if aggregate && q.Get("all") == "1" && s.config.FileMonitoring != nil {
+		for _, v := range s.config.FileMonitoring.Roots {
+			if _, ok := s.monitor.Status(v.RootID); ok && s.mediaRootConfigured(v.RootID) && s.videoManagementActive(auth, v.RootID) && !slices.Contains(roots, v.RootID) {
+				roots = append(roots, v.RootID)
+			}
+		}
 	}
-	defer release()
-	result := make([]automaticMediaView, 0, len(checks))
-	for _, check := range checks {
-		item, allowed, err := s.automaticSource(ctx, check, root)
-		if err != nil {
-			fail(w, r, files.Code(err))
+	result := mediaPage{status: status, search: strings.ToLower(strings.TrimSpace(q.Get("q"))), seen: map[string]bool{}, items: []automaticMediaView{}, limit: page * limit}
+	for _, id := range roots {
+		if code := s.readMediaRoot(ctx, auth, id, &result); code != "" {
+			fail(w, r, code)
 			return
 		}
-		if !allowed {
-			continue
-		}
-		view := automaticMediaView{mediaCheckView: mediaCheckResponse(check), Path: item.Path, SourceBytes: item.SizeBytes}
-		if check.Kind == store.MediaKindEncode && check.State == "reported" && check.Report != nil && check.Report.Assessment == nil {
-			out, err := s.store.GetMediaOutput(ctx, check)
-			if err == nil && out.State == "verified" {
-				view.OutputBytes = out.SizeBytes
-				view.CanApprove = check.Report.Outcome == "decoded" || check.Report.Outcome == "needs_review"
-			}
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				fail(w, r, "storage_failure")
-				return
-			}
-			review, err := s.store.ReadMediaReview(ctx, check.ID)
-			if err != nil {
-				fail(w, r, "storage_failure")
-				return
-			}
-			view.Decision = review.Decision
-			if s.config.MediaVerification.ReviewMailTo != "" && review.Decision == "" {
-				view.ReviewMail, view.MailStamp, _ = s.store.ReadMediaReviewMail(ctx, check.ID)
-			}
-			placement, err := s.store.LatestMediaPlacement(ctx, auth.principal.ID, rootID, check.ID)
-			if err == nil {
-				view.Placement = &placement
-			}
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				fail(w, r, "storage_failure")
-				return
-			}
-		}
-		result = append(result, view)
 	}
-	if !s.videoManagementActive(auth, rootID) {
-		fail(w, r, "permission_denied")
+	for _, id := range roots {
+		if !s.videoManagementActive(auth, id) {
+			fail(w, r, "permission_denied")
+			return
+		}
+	}
+	result.sort()
+	first := min(len(result.items), (page-1)*limit)
+	w.Header().Set("Cache-Control", "no-store")
+	send(w, http.StatusOK, map[string]any{"items": result.items[first:min(len(result.items), first+limit)], "pending": result.pending, "total": result.total, "aggregate": aggregate, "root": rootID})
+}
+
+type mediaPage struct {
+	search, status        string
+	seen                  map[string]bool
+	items                 []automaticMediaView
+	total, pending, limit int
+}
+
+func (p *mediaPage) sort() {
+	slices.SortFunc(p.items, func(a, b automaticMediaView) int {
+		return cmp.Or(cmp.Compare(b.UpdatedMS, a.UpdatedMS), cmp.Compare(b.ID, a.ID))
+	})
+	if len(p.items) > p.limit {
+		p.items = p.items[:p.limit]
+	}
+}
+func (p *mediaPage) add(v automaticMediaView) {
+	if p.seen[v.ID] {
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"items": result})
+	p.seen[v.ID] = true
+	group := "pending"
+	if v.Decision == "approved" || v.Decision == "rework" {
+		group = v.Decision
+	} else if v.Decision == "" && (v.Report != nil && (v.Report.Outcome == "input_failed" || v.Report.FailureCode != "") || v.State == "failed") {
+		group = "failed"
+	}
+	if group == "pending" && v.OutputBytes > 0 {
+		p.pending++
+	}
+	if p.status != "" && group != p.status || p.search != "" && !strings.Contains(strings.ToLower(v.Path), p.search) {
+		return
+	}
+	p.total++
+	p.items = append(p.items, v)
+	if len(p.items) > p.limit+128 {
+		p.sort()
+	}
+}
+func (s *Server) readMediaRoot(ctx context.Context, auth requestAuth, rootID string, page *mediaPage) string {
+	var root *files.Root
+	for offset := 0; ; offset += 64 {
+		checks, err := s.store.AutomaticMediaPage(ctx, rootID, 64, offset)
+		if err != nil {
+			return "storage_failure"
+		}
+		if len(checks) == 0 {
+			break
+		}
+		if root == nil {
+			var release func()
+			root, release, err = s.openRoot(ctx, auth.principal, rootID)
+			if err != nil {
+				return files.Code(err)
+			}
+			defer release()
+		}
+		for _, check := range checks {
+			item, allowed, err := s.automaticSource(ctx, check, root)
+			if err != nil {
+				return files.Code(err)
+			}
+			if !allowed {
+				continue
+			}
+			view := automaticMediaView{RootID: rootID, mediaCheckView: mediaCheckResponse(check), Path: item.Path, SourceBytes: item.SizeBytes}
+			opt := s.mediaFilters.Options().Resolve(rootID, item.Path)
+			view.fillPolicy(check, opt)
+			if check.Kind == store.MediaKindEncode && check.State == "reported" && check.Report != nil && check.Report.Assessment == nil {
+				out, err := s.store.GetMediaOutput(ctx, check)
+				if err == nil && out.State == "verified" {
+					view.OutputBytes = out.SizeBytes
+					view.LowSavings = belowMinimum(opt, item.SizeBytes, out.SizeBytes)
+					view.CanNotify = s.reviewRecipient(opt, check.Report.Outcome != "decoded" || view.LowSavings) != ""
+					view.CanApprove = check.Report.Outcome == "decoded" || check.Report.Outcome == "needs_review"
+				}
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return "storage_failure"
+				}
+				review, err := s.store.ReadMediaReview(ctx, check.ID)
+				if err != nil {
+					return "storage_failure"
+				}
+				view.Decision = review.Decision
+				if review.Decision == "" {
+					view.ReviewMail, view.MailStamp, _ = s.store.ReadMediaReviewMail(ctx, check.ID)
+				}
+				placement, err := s.store.LatestMediaPlacement(ctx, auth.principal.ID, rootID, check.ID)
+				if err == nil {
+					view.Placement = &placement
+				}
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return "storage_failure"
+				}
+			}
+			page.add(view)
+		}
+		if len(checks) < 64 {
+			break
+		}
+	}
+	return ""
 }
 
 func (s *Server) reviewedMediaAccess(w http.ResponseWriter, r *http.Request, ctx context.Context, rootID string) (requestAuth, store.MediaCheck, store.MediaOutput, bool) {
@@ -246,7 +347,7 @@ func (s *Server) retryReviewMail(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if !body.Confirm || body.Stamp <= 0 || s.config.MediaVerification == nil || s.config.MediaVerification.ReviewMailTo == "" {
+	if !body.Confirm || body.Stamp <= 0 || s.config.MediaVerification == nil {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -254,6 +355,10 @@ func (s *Server) retryReviewMail(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	_, check, out, ok := s.reviewedMediaAccess(w, r, ctx, body.Root)
 	if !ok {
+		return
+	}
+	if s.mailDestination(ctx, check) == "" {
+		fail(w, r, "precondition_failed")
 		return
 	}
 	err := s.store.RetryReviewMail(ctx, store.MediaReviewMail{TaskID: check.ID, OutputVersion: out.Version, CreatedMS: body.Stamp}, time.Now().UnixMilli())

@@ -371,7 +371,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		s.jobWorkers.Go(s.runSlackUnfurls)
 	}
 	s.startAutomaticVideoReplacements()
-	if c.MediaVerification != nil && c.MediaVerification.ReviewMailTo != "" {
+	if c.MediaVerification != nil && c.Administration != nil && c.Administration.Accounts != nil && c.Administration.Accounts.WelcomeMail != nil && (c.MediaVerification.ReviewMailTo != "" || s.mediaFilters.Options() != nil) {
 		s.jobWorkers.Go(s.runMediaReviewMail)
 	}
 	return s, nil

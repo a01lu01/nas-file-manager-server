@@ -34,14 +34,15 @@ type FolderPlan struct {
 	Options   MediaOptions `json:"options"`
 }
 type MediaPlan struct {
-	Global    MediaOptions `json:"global"`
-	Folders   []FolderPlan `json:"folders,omitempty"`
-	Aggregate *bool        `json:"aggregate,omitempty"`
-	Adaptive  bool         `json:"adaptive,omitempty"`
-	Ceiling   int          `json:"ceiling,omitempty"`
-	Floor     int          `json:"floor,omitempty"`
-	Busy      int          `json:"busy,omitempty"`
-	Cool      int          `json:"cool,omitempty"`
+	CleanupEpoch string       `json:"cleanup_epoch,omitempty"`
+	Global       MediaOptions `json:"global"`
+	Folders      []FolderPlan `json:"folders,omitempty"`
+	Aggregate    *bool        `json:"aggregate,omitempty"`
+	Adaptive     bool         `json:"adaptive,omitempty"`
+	Ceiling      int          `json:"ceiling,omitempty"`
+	Floor        int          `json:"floor,omitempty"`
+	Busy         int          `json:"busy,omitempty"`
+	Cool         int          `json:"cool,omitempty"`
 }
 
 func Flag(b *bool) bool { return b != nil && *b }
@@ -70,6 +71,9 @@ func (o MediaOptions) valid() bool {
 		return false
 	}
 	if o.Destination != nil && *o.Destination != "" && !CleanMediaPath(*o.Destination) || o.Suffix != nil && (len(*o.Suffix) > 80 || strings.ContainsAny(*o.Suffix, "/\\\x00\r\n")) {
+		return false
+	}
+	if o.Suffix != nil && (strings.HasSuffix(strings.ToLower(*o.Suffix), ".mp4") || strings.HasSuffix(strings.ToLower(*o.Suffix), ".mov")) {
 		return false
 	}
 	if o.To != nil && *o.To != "" {

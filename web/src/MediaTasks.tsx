@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, Play, RotateCw, Search, X } from 'lucide-react';
 import { bytes, parentOf, post, query, reason, request, type Job, type Root } from './api';
 import { Empty, ErrorMessage, Modal } from './components';
 import type { Language, Translate } from './i18n';
-import { buildCsv, compressionSavings, downloadCsv, paginateItems, placementAction } from './tasks/task-model';
+import { buildCsv, compressionSavings, downloadCsv, placementAction } from './tasks/task-model';
 
 interface MediaTask {
+  root_id: string; proposed_name?: string; proposed_parent?: string; retention_hours?: number;
+  low_savings?: boolean; can_notify?: boolean; rule_directory?: string;
+  metrics?: { reason: string; codec?: string; width?: number; height?: number; fps?: number; bps?: number; duration_ms?: number; requests?: number; bytes?: number; fallback?: string };
+  assessment?: { skip_bitrate_bps: number };
   id: string;
   path: string;
   state: string;
@@ -78,6 +82,13 @@ export function MediaTasks({
   const [statusFilter, setStatusFilter] = useState<MediaStatusFilter>('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [aggregate, setAggregate] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [pendingCount, setPending] = useState(0);
+  const [keep, setKeep] = useState(true);
+  const all = !selected;
+  function rootLabel(id: string) { return available.find(v => v.id === id)?.label || id; }
+
 
   useEffect(() => {
     if (!root) return;
@@ -85,20 +96,25 @@ export function MediaTasks({
     setItems(undefined);
     setError('');
     setPreview('');
-    request<{ items: MediaTask[] }>('media-tasks?' + query({ root }), { signal: controller.signal })
-      .then(value => {
-        if (!controller.signal.aborted) setItems(value.items);
-      })
-      .catch(failure => {
-        if (!controller.signal.aborted) setError(reason(failure));
-      });
-    return () => controller.abort();
-  }, [root, reload]);
-
-  const pendingCount = useMemo(
-    () => (items ?? []).filter(item => mediaTaskStatusKey(item).group === 'pending' && Boolean(item.output_bytes)).length,
-    [items],
-  );
+    const timer = window.setTimeout(() => {
+      request<{ items: MediaTask[]; pending: number; total: number; aggregate: boolean }>('media-tasks?' +
+        query({ root, all: all ? '1' : '0', page: String(page), limit: String(pageSize), q: searchText, status: statusFilter }),
+        { signal: controller.signal })
+        .then(value => {
+          if (controller.signal.aborted) return;
+          setPending(value.pending);
+          setAggregate(value.aggregate);
+          setTotal(value.total);
+          const last = Math.max(1, Math.ceil(value.total / pageSize));
+          if (page > last) setPage(last);
+          else setItems(value.items);
+        })
+        .catch(failure => {
+          if (!controller.signal.aborted) setError(reason(failure));
+        });
+    }, searchText.trim() ? 250 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [root, all, page, pageSize, reload, searchText, statusFilter]);
 
   useEffect(() => {
     onPendingCountChange?.(pendingCount);
@@ -111,7 +127,7 @@ export function MediaTasks({
     setError('');
     try {
       await post('media-tasks/' + encodeURIComponent(task.id) + '/retry-mail',
-        { root_id: root, mail_stamp: task.mail_stamp, confirm: true });
+        { root_id: task.root_id, mail_stamp: task.mail_stamp, confirm: true });
       setItems(current => current?.map(item => item.id === task.id
         ? { ...item, review_mail: 'pending', mail_stamp: undefined } : item));
     } catch (failure) {
@@ -127,8 +143,8 @@ export function MediaTasks({
     setSaving(true);
     setError('');
     try {
-      await post('media-tasks/' + encodeURIComponent(task.id) + '/review', { root_id: root, decision });
-      setItems(current => current?.map(item => (item.id === task.id ? { ...item, decision } : item)));
+      await post('media-tasks/' + encodeURIComponent(task.id) + '/review', { root_id: task.root_id, decision });
+      setReload(n => n + 1);
       setPreview('');
     } catch (failure) {
       setError(reason(failure));
@@ -140,9 +156,10 @@ export function MediaTasks({
   function openPreview(task: MediaTask) {
     chooseMail('');
     setPreview(task.id);
-    setDirectory(task.placement?.request.target_parent || parentOf(task.path));
+    setDirectory(task.placement?.request.target_parent || task.proposed_parent || parentOf(task.path));
+    setKeep(true);
     setCleanupSource(false);
-    setRetention('24');
+    setRetention(String(task.retention_hours || 24));
     setPlacementMessage('');
     setError('');
   }
@@ -155,11 +172,12 @@ export function MediaTasks({
     setError('');
     try {
       const placement = await post<Job>('media-tasks/' + encodeURIComponent(task.id) + '/place', {
-        root_id: root, directory: directory.trim(),
+        root_id: task.root_id, directory: directory.trim(),
         retry_of: action === 'retry' ? task.placement?.id : undefined,
         retain_hours: cleanupSource ? Number(retention) : 0,
       });
       setItems(current => current?.map(item => item.id === task.id ? { ...item, placement } : item));
+      setKeep(!cleanupSource);
       setPlacementMessage(placement.state === 'queued' ? 'mediaPlaceQueued' : '');
     } catch (failure) {
       setError(reason(failure));
@@ -174,7 +192,7 @@ export function MediaTasks({
     setError('');
     try {
       const result = await post<{ cleanup_error_code?: string }>('media-tasks/' + encodeURIComponent(task.id) + '/publish-placement', {
-        root_id: root, placement_id: task.placement.id,
+        root_id: task.root_id, placement_id: task.placement.id, keep_source: keep,
       });
       setPlacementMessage(result.cleanup_error_code ? 'mediaPublishCleanupPending' : 'mediaPlacedPublished');
     } catch (failure) {
@@ -184,22 +202,8 @@ export function MediaTasks({
     }
   }
 
-  const filtered = useMemo(() => {
-    const terms = searchText.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return (items ?? []).filter(task => {
-      const { group, labelKey } = mediaTaskStatusKey(task);
-      if (statusFilter && group !== statusFilter) return false;
-      if (terms.length > 0) {
-        const failureText = task.report?.failure_code ? t(task.report.failure_code) : '';
-        const haystack = [task.path, t(labelKey), failureText].join(' ').toLowerCase();
-        if (!terms.every(term => haystack.includes(term))) return false;
-      }
-      return true;
-    });
-  }, [items, searchText, statusFilter, t]);
-
-  const paged = useMemo(() => paginateItems(filtered, page, pageSize), [filtered, page, pageSize]);
-
+  const filtered = items || [];
+  const paged = { items: filtered, page, total, totalPages: Math.max(1, Math.ceil(total / pageSize)), start: total ? (page - 1) * pageSize + 1 : 0, end: Math.min(page * pageSize, total) };
   if (!root) return null;
   const reviewed = items?.find(item => item.id === preview);
   const placement = placementAction(reviewed?.placement);
@@ -212,7 +216,7 @@ export function MediaTasks({
       const savedPct = compressionSavings(task.source_bytes, task.output_bytes);
       const sizeText = bytes(task.source_bytes) + (task.output_bytes ? ` -> ${bytes(task.output_bytes)}` : '');
       const savingsText = savedPct !== null ? `${savedPct}%` : '';
-      return [task.path, t(labelKey), sizeText, savingsText];
+      return [rootLabel(task.root_id) + '/' + task.path, t(labelKey), sizeText, savingsText];
     });
     downloadCsv(`nfm-media-review-${root}.csv`, buildCsv(headers, rows));
   }
@@ -233,13 +237,14 @@ export function MediaTasks({
             <span>{t('locations')}</span>
             <select
               aria-label={t('locations')}
-              value={root}
+              value={aggregate && all ? "" : root}
               disabled={saving}
               onChange={event => {
                 setSelected(event.target.value);
                 setPage(1);
               }}
             >
+              {aggregate && <option value="">{t('mpAll')}</option>}
               {available.map(item => (
                 <option key={item.id} value={item.id}>{item.label || item.id}</option>
               ))}
@@ -309,11 +314,12 @@ export function MediaTasks({
             <button
               type="button"
               className="button"
+              title={t('tasksExportCsv')}
               disabled={filtered.length === 0}
               onClick={exportMediaCsv}
             >
               <Download size={15} aria-hidden="true" />
-              {t('tasksExportCsv')}
+              {t('mpPageCsv')}
             </button>
             <button
               type="button"
@@ -329,7 +335,7 @@ export function MediaTasks({
 
         {!items ? (
           <Empty loading={!error}>{t(error ? 'noTasks' : 'loading')}</Empty>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && !hasFilter ? (
           <Empty>{t('noTasks')}</Empty>
         ) : paged.items.length === 0 ? (
           <div className="tasks-empty-filtered">
@@ -367,7 +373,18 @@ export function MediaTasks({
                       <tr key={task.id} className={group === 'failed' ? 'is-attention-row' : undefined}>
                         <td data-label={t('video_source')}>
                           <div className="tasks-path-cell">
-                            <span className="tasks-path-main">{task.path}</span>
+                            <span className="tasks-path-main">{aggregate && all ? rootLabel(task.root_id) + '/' : ''}{task.path}</span>
+                            {task.rule_directory && <small>{t('mpRule')} · {task.rule_directory}</small>}
+                            {task.low_savings && <span className="tasks-row-error">{t('mpSavings')}</span>}
+                            {task.metrics && <details>
+                              <summary>{t('mpDetail')}</summary>
+                              <div>{t('mpWhy_' + task.metrics.reason) || task.metrics.reason}</div>
+                              <div>{[task.metrics.codec, task.metrics.width && task.metrics.width+'×'+task.metrics.height,
+                                task.metrics.fps && task.metrics.fps / 1000 + ' FPS', task.metrics.duration_ms && (task.metrics.duration_ms/1000).toFixed(1)+' s',
+                                task.metrics.bps && (task.metrics.bps / 1e6).toFixed(2)+' Mbps'].filter(Boolean).join(' · ')}</div>
+                              {!!task.assessment?.skip_bitrate_bps && <div>{t('mfRate')} · {task.assessment.skip_bitrate_bps / 1e6} Mbps</div>}
+                              {!!task.metrics.requests && <div>Range · {task.metrics.requests} · {bytes(task.metrics.bytes || 0)} {task.metrics.fallback}</div>}
+                            </details>}
                             {openMedia && <button type="button" className="text-button" onClick={()=>openMedia(task.id)}>{t('mcFold')}</button>}
                             {task.report?.failure_code ? (
                               <span className="tasks-row-error">{t(task.report.failure_code)}</span>
@@ -465,13 +482,14 @@ export function MediaTasks({
 
       {reviewed ? (
         <Modal title={t('mediaReview_preview')} t={t} onClose={() => { if (!saving) setPreview(''); }}>
-          <p className="video-path">{reviewed.path}</p>
+          <p className="video-path">{rootLabel(reviewed.root_id)}/{reviewed.path}</p>
+          {reviewed.low_savings && <p role="alert">{t('mpSavings')}</p>}
           <video
             className="review-video"
             controls
             playsInline
             preload="metadata"
-            src={'./api/v1/media-tasks/' + encodeURIComponent(reviewed.id) + '/preview?' + query({ root })}
+            src={'./api/v1/media-tasks/' + encodeURIComponent(reviewed.id) + '/preview?' + query({ root: reviewed.root_id })}
           />
           {reviewed.report?.observations.length ? (
             <ul>{reviewed.report.observations.map(value => <li key={value}>{t(value)}</li>)}</ul>
@@ -479,7 +497,7 @@ export function MediaTasks({
           {error ? <ErrorMessage code={error} t={t} /> : null}
           {placementMessage && (placementMessage !== 'mediaPlaceQueued' || reviewed.placement?.state === 'queued') ? <p role="status">{t(placementMessage)}</p> : null}
           {reviewed.review_mail ? <p>{t('mediaReviewMail_' + reviewed.review_mail)}</p> : null}
-          {reviewed.mail_stamp && reviewed.review_mail === 'needs_verification' && (
+          {reviewed.can_notify && reviewed.mail_stamp && reviewed.review_mail === 'needs_verification' && (
             mailChoice === reviewed.id ? <div className="mf-actions">
               <p>{t('mfMailWarn')}</p>
               <button type="button" className="button" disabled={saving} onClick={() => chooseMail('')}>{t('cancel')}</button>
@@ -496,18 +514,22 @@ export function MediaTasks({
               <label className="field">{t('mediaPlaceDir')}
                 <input value={directory} onChange={event => setDirectory(event.target.value)} required disabled={saving} />
               </label>
-              {available.find(item => item.id === root)?.permissions.includes('delete') ? <>
+              {reviewed.proposed_name && <p className="video-path">{rootLabel(reviewed.root_id)}/{directory === '.' ? '' : directory + '/'}{reviewed.proposed_name}</p>}
+              {reviewed.retention_hours !== 0 && available.find(item => item.id === reviewed.root_id)?.permissions.includes('delete') ? <>
                 <label className="field"><span><input type="checkbox" checked={cleanupSource} disabled={saving}
                   onChange={event => setCleanupSource(event.target.checked)} /> {t('mediaCleanupAfterPublish')}</span></label>
                 {cleanupSource ? <label className="field">{t('mediaRetainHours')}
-                  <input type="number" min={1} max={8760} value={retention} onChange={event => setRetention(event.target.value)} required disabled={saving} />
+                  <input type="number" min={reviewed.retention_hours || 1} max={8760} value={retention} onChange={event => setRetention(event.target.value)} required disabled={saving} />
                 </label> : null}
               </> : null}
-              <button className="button" disabled={saving}>{t(placement === 'retry' ? 'mediaPlaceRetry' : 'mediaPlace')}</button>
+              <button className="button" disabled={saving || (!!reviewed.low_savings && reviewed.decision !== "approved")}>{t(placement === 'retry' ? 'mediaPlaceRetry' : 'mediaPlace')}</button>
             </form>
           ) : null}
-          {reviewed.placement?.state === 'succeeded' && reviewed.decision === 'approved' ? <button className="primary" type="button"
-            disabled={saving} onClick={() => void publishOutput(reviewed)}>{t('mediaPublishPlaced')}</button> : null}
+          {reviewed.placement?.state === 'succeeded' && reviewed.decision === 'approved' ? <>
+            {!!reviewed.placement.request.retain_hours && reviewed.retention_hours !== 0 &&
+              <label className="field"><span><input type="checkbox" checked={!keep} disabled={saving} onChange={e => setKeep(!e.target.checked)} /> {t('mediaCleanupAfterPublish')} · {reviewed.placement.request.retain_hours} h</span></label>}
+            <button className="primary" type="button"
+            disabled={saving} onClick={() => void publishOutput(reviewed)}>{t('mediaPublishPlaced')}</button></> : null}
           {reviewed.decision ? (
             <p role="status">{t('mediaReview_' + reviewed.decision)}</p>
           ) : (

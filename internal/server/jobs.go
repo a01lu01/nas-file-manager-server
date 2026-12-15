@@ -20,6 +20,7 @@ import (
 )
 
 type jobRequest struct {
+	CleanupEpoch   string         `json:"cleanup_epoch,omitempty"`
 	RootID         string         `json:"root_id"`
 	Source         string         `json:"source_path"`
 	SourceVersion  string         `json:"source_version"`
@@ -83,7 +84,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "capability_unavailable")
 		return
 	}
-	if request.ACL != nil || request.MediaID != "" || request.MediaVersion != "" || request.MediaPlacement != "" || request.VideoID != "" || request.RetainHours != 0 || request.NotBeforeMS != 0 {
+	if request.CleanupEpoch != "" || request.ACL != nil || request.MediaID != "" || request.MediaVersion != "" || request.MediaPlacement != "" || request.VideoID != "" || request.RetainHours != 0 || request.NotBeforeMS != 0 {
 		fail(w, r, "invalid_request")
 		return
 	}

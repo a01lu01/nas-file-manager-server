@@ -38,6 +38,7 @@ func (s *Server) publishMediaPlacement(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Root      string `json:"root_id"`
 		Placement string `json:"placement_id"`
+		Keep      bool   `json:"keep_source,omitempty"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -140,7 +141,7 @@ func (s *Server) publishMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"published": true, "video_id": video.ID, "target_path": asset.Path}
-	if args.RetainHours > 0 && s.active(auth, input.Root, "delete") {
+	if !input.Keep && args.RetainHours > 0 && s.canScheduleCleanup(ctx, args) && s.active(auth, input.Root, "delete") {
 		intent := jobRequest{RootID: args.RootID, Source: args.Source, SourceVersion: args.SourceVersion,
 			MediaPlacement: placement.ID, VideoID: video.ID, NotBeforeMS: now.Add(time.Duration(args.RetainHours) * time.Hour).UnixMilli()}
 		body, _ := json.Marshal(intent)
@@ -160,7 +161,7 @@ func (x *execution) cleanupMediaSource() error {
 	s := x.server
 	placement, err := s.store.GetJob(x.ctx, x.request.MediaPlacement, x.job.Owner)
 	args, target, valid := mediaPlacementReceipt(placement)
-	if err != nil || !valid || !s.mediaPathsAllowed(args.RootID, args.Source, target.TargetPath) || args.RootID != x.request.RootID || args.Source != x.request.Source ||
+	if err != nil || !valid || !s.canScheduleCleanup(x.ctx, args) || !s.mediaPathsAllowed(args.RootID, args.Source, target.TargetPath) || args.RootID != x.request.RootID || args.Source != x.request.Source ||
 		args.SourceVersion != x.request.SourceVersion || args.RetainHours <= 0 || target.TargetPath == args.Source {
 		return files.ErrChanged
 	}
@@ -204,5 +205,8 @@ func (x *execution) cleanupMediaSource() error {
 		return files.ErrChanged
 	}
 	// No file operation precedes the standard version-checked deletion job.
+	if !s.canScheduleCleanup(x.ctx, args) {
+		return files.ErrChanged
+	}
 	return x.delete()
 }

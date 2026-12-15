@@ -1,5 +1,7 @@
 # 局域网媒体服务器分步实施计划
 
+**2026-12-15 排期**　按[分阶段计划](server-next-phases.md)先验证单台专用媒体机，使用现有受管协议。CPU 为基准，GPU 按资源授权单独对照。办公室桌面 Worker 和跨机接替推迟到最后两批。下列早期方案保留作历史参考。
+
 计划日期为 2026-11-13。本路线负责 NAS 新视频的本地压缩、检查、回传及可选图库图片派生，需求依据为[局域网媒体处理设计](lan-media-worker.md)与[图库设计](gallery-library-plan.md)。已完成项目与实测见[媒体机交接记录](media-worker-handoff.md)。
 
 **2026-12-12 下一轮已确认**。NFM Server 统一调度，专用媒体机和办公室 Worker 平级接单。详见[媒体机下一轮实施与联调](media-worker-next-round.md)。一体机将用一份 Compose 管理独立的 Server 和可选的 Worker。

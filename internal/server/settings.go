@@ -57,7 +57,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		send(w, 200, map[string]any{"active": s.watchStatuses()})
+		send(w, 200, s.watchPolicy())
 		return
 	}
 	saved, raw, err := readConfiguredSettings(r.Context(), s.store)
@@ -114,8 +114,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 			reply["mount_sync_needed"] = s.mountSyncNeeded(saved)
 		}
 		if a := s.baseConfig.Administration; a != nil && a.StorageWatches != nil {
-			statuses := s.watchStatuses()
-			reply["storage_policy"] = map[string]any{"active": statuses}
+			reply["storage_policy"] = s.watchPolicy()
 		}
 	}
 	reply["account_management"] = s.accountAdmin != nil

@@ -19,6 +19,7 @@ import (
 )
 
 type Controller struct {
+	total   atomic.Int64
 	roots   map[string]*rootMonitor
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
@@ -51,7 +52,8 @@ type rootMonitor struct {
 	policy              config.FileMonitoring
 	store               *store.Store
 	watches             map[int]watchedDirectory
-	identities          map[string]int
+	registrationSteps   int
+	coverageGap         string
 	registration        directoryWalk
 	scanner             directoryWalk
 	pending             map[string]*pendingFile
@@ -76,7 +78,6 @@ type rootMonitor struct {
 	historyGapPending   bool
 	rescans             map[string]bool
 	directorySnapshot   map[string]string
-	watchDirty          bool
 	metricBase          sourceMetrics
 	legacyOverflow      int64
 	uploadOutputs       map[string]bool
@@ -96,7 +97,7 @@ func newEventMonitor(state store.MonitorState, source eventSource, policy config
 	policy.Defaults()
 	m := &rootMonitor{
 		source: source, policy: policy, store: db,
-		watches: map[int]watchedDirectory{}, identities: map[string]int{},
+		watches: map[int]watchedDirectory{}, registrationSteps: 32,
 		pending: map[string]*pendingFile{}, removed: map[string]bool{},
 		changes: map[string]store.MonitorCandidate{}, resume: make(chan struct{}, 1),
 		moves: map[uint32]pendingMove{}, rescans: map[string]bool{},
@@ -127,14 +128,20 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 	}
 	settings := *policy
 	settings.Defaults()
-	total := new(atomic.Int64)
+	activeRoots := 0
+	for _, root := range settings.Roots {
+		if !root.OnDemand || len(root.WatchDirectories) > 0 {
+			activeRoots++
+		}
+	}
 	for _, definition := range settings.Roots {
 		m, err := openMonitor(definition, settings, db, factory)
 		if err != nil {
 			c.Close()
 			return nil, err
 		}
-		m.total = total
+		m.total = &c.total
+		m.registrationSteps = max(1, min(32, 256/max(1, activeRoots)))
 		c.roots[definition.RootID] = m
 		if m.source == nil {
 			continue
@@ -170,6 +177,14 @@ func (c *Controller) Close() {
 		return
 	}
 	c.once.Do(func() { c.cancel(); c.workers.Wait() })
+}
+
+// Total includes legacy and managed roots, including roots shared by multiple scopes.
+func (c *Controller) Total() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.total.Load()
 }
 
 func (c *Controller) Status(root string) (store.MonitorState, bool) {
@@ -250,6 +265,10 @@ func (m *rootMonitor) gapAt(code, scope string, reconcile bool) {
 	m.state.GapCode = code
 	m.dirty = true
 	if !reconcile {
+		// A later directory creation or scan must not hide a persistent hole.
+		if m.coverageGap == "" || code == "root_changed" || code == "watch_system_limit" || code == "watch_total_limit" {
+			m.coverageGap = code
+		}
 		m.hardGap = true
 		return
 	}
@@ -267,7 +286,7 @@ func (m *rootMonitor) addWatch(name string, file files.File) {
 		return
 	}
 	identity := files.Describe(info).Identity
-	if _, ok := m.identities[identity]; ok {
+	if _, ok := m.directorySnapshot[identity]; ok {
 		return
 	}
 	if len(m.watches) >= m.policy.MaxDirectories {
@@ -281,7 +300,7 @@ func (m *rootMonitor) addWatch(name string, file files.File) {
 			return
 		}
 		defer func() {
-			if _, ok := m.identities[identity]; !ok {
+			if _, ok := m.directorySnapshot[identity]; !ok {
 				m.total.Add(-1)
 			}
 		}()
@@ -305,8 +324,10 @@ func (m *rootMonitor) addWatch(name string, file files.File) {
 		return
 	}
 	m.watches[watch] = watchedDirectory{name, identity}
-	m.identities[identity] = watch
-	m.watchDirty = true
+	// One writer per root. Other goroutines resolve identities under snapshotMu.
+	m.snapshotMu.Lock()
+	m.directorySnapshot[identity] = name
+	m.snapshotMu.Unlock()
 	m.dirty = true
 }
 
@@ -314,12 +335,14 @@ func (m *rootMonitor) removeWatches(name string) {
 	for watch, directory := range m.watches {
 		if name == "." || directory.name == name || strings.HasPrefix(directory.name, name+"/") {
 			m.source.Remove(watch)
-			delete(m.identities, directory.identity)
+			m.snapshotMu.Lock()
+			delete(m.directorySnapshot, directory.identity)
+			m.snapshotMu.Unlock()
 			delete(m.watches, watch)
 			if m.total != nil {
 				m.total.Add(-1)
 			}
-			m.watchDirty = true
+			m.dirty = true
 		}
 	}
 }
@@ -585,6 +608,10 @@ func (m *rootMonitor) processRemoved() {
 
 func (m *rootMonitor) publish() {
 	m.updateMetrics()
+	previous := m.state.State
+	if m.coverageGap != "" {
+		m.state.GapCode = m.coverageGap
+	}
 	m.state.ScanPaused = m.paused
 	m.state.WatchCount = len(m.watches)
 	m.state.PendingCount = len(m.pending)
@@ -598,15 +625,11 @@ func (m *rootMonitor) publish() {
 	} else {
 		m.state.State = "watching"
 	}
+	if previous != m.state.State {
+		m.dirty = true
+	}
 	m.snapshotMu.Lock()
 	m.snapshot = m.state
-	if m.watchDirty {
-		m.directorySnapshot = make(map[string]string, len(m.watches))
-		for _, directory := range m.watches {
-			m.directorySnapshot[directory.identity] = directory.name
-		}
-		m.watchDirty = false
-	}
 	m.snapshotMu.Unlock()
 }
 
@@ -620,12 +643,20 @@ func (m *rootMonitor) flush() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	count := min(128-len(items), len(m.history))
-	dropped, err := m.store.SaveMonitorBatch(ctx, m.state, items, m.history[:count], m.policy)
+	state := m.state
+	if state.ErrorCode == "storage_failure" {
+		state.ErrorCode = ""
+	}
+	dropped, err := m.store.SaveMonitorBatch(ctx, state, items, m.history[:count], m.policy)
 	cancel()
 	if err != nil {
-		m.state.ErrorCode = "storage_failure"
+		m.lastFlush = time.Now()
+		if state.ErrorCode == "" {
+			m.state.ErrorCode = "storage_failure"
+		}
 		return
 	}
+	m.state.ErrorCode = state.ErrorCode
 	for _, item := range items {
 		delete(m.changes, item.ID)
 	}
@@ -694,7 +725,7 @@ func (m *rootMonitor) run(ctx context.Context) {
 					m.historyGapPending = false
 					m.recordHistoryGap("history_limit", sourceEvent{})
 				}
-				m.registration.step(m, false, 32)
+				m.registerBatch(ctx)
 				if m.scanner.active() && !m.paused {
 					budget := min(32, m.policy.ScanEntryBudget-m.scanEntries, m.policy.MaxPending-len(m.pending), m.policy.MaxPending-len(m.changes))
 					count := 0

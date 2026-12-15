@@ -1,3 +1,4 @@
+import { watchReason } from './settings/settings-model';
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -257,7 +258,7 @@ export function Monitoring({ roots, t, language }: { roots: Root[]; t: Translate
     {status?.reconciliation_pending ? <div className="monitor-alert-banner" role="status">
       <div className="monitor-alert-text">
         <AlertTriangle size={17} />
-        <p>{t(`monitor_${status.gap_code || 'gap'}`)}</p>
+        <p>{t(status.gap_code?.startsWith('watch_') ? watchReason(status.gap_code) : `monitor_${status.gap_code || 'gap'}`)}</p>
       </div>
       {status.scan_paused ? <button type="button" className="primary" disabled={busy} onClick={resume}>
         <Play size={15} />

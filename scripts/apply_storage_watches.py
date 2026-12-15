@@ -133,9 +133,14 @@ def override(bindings):
     ]}}}
 
 
-def read_settings(state, idle=False, revision=None):
+def read_settings(state, idle=False, revision=None, stopped=False):
     require((state / "nfm.db").resolve() == state / "nfm.db", "unexpected_storage")
-    with closing(sqlite3.connect((state / "nfm.db").as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
+    # A root reader after clean shutdown must not create root-owned WAL sidecars.
+    # Only use immutable mode after stop, and never ignore uncheckpointed pages.
+    wal = state / "nfm.db-wal"
+    immutable = stopped and not wal.is_symlink() and (not wal.exists() or wal.stat().st_size == 0)
+    uri = (state / "nfm.db").as_uri() + "?mode=ro" + ("&immutable=1" if immutable else "")
+    with closing(sqlite3.connect(uri, uri=True, timeout=4)) as db:
         db.execute("BEGIN")
         if idle:
             now = int(time.time() * 1000)
@@ -214,7 +219,7 @@ def probe_access(container, desired):
     return result
 
 
-def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_access=False):
+def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_access=False, adjustment=None):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name), "invalid_container_name")
     prior = inspect(name)
     if guard:
@@ -234,11 +239,11 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_
     require(state.resolve() == state and cfg.resolve() == cfg and base in state.parents and
             base in cfg.parents and state.is_dir() and cfg.is_file(), "unexpected_storage")
     index = Path("/etc/samba/smb.share.conf")
-    def read_plan(idle):
+    def read_plan(idle, stopped=False):
         config = json.loads(cfg.read_text(encoding="utf-8"))
         identity = config["nas"]["identity_directory"]
         require(current[identity] == ("/etc", False), "unexpected_identity_source")
-        saved = read_settings(state, idle, revision)
+        saved = read_settings(state, idle, revision, stopped=stopped)
         return saved, plan(config, saved, share_index(index))
 
     saved, desired = read_plan(apply)
@@ -262,6 +267,9 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_
     previous = compose(layers)
     updated = previous
     changed = old != desired
+    if adjustment is not None:
+        require(apply and guard and not changed and any(w.get("media") for w in saved.get("storage_watches", [])),
+                "settings_changed")
     if changed:
         files = [layer for layer in layers if layer.name != LAYER]
         if desired:
@@ -295,18 +303,27 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_
         progress("restarting")
     try:
         run("stop", "-t", "20", name)
-        require(read_plan(True) == (saved, desired), "settings_changed_during_restart")
+        require(read_plan(True, stopped=True) == (saved, desired), "settings_changed_during_restart")
+        if adjustment is not None:
+            adjustment.apply()
         if changed:
             run(*updated, *start)
         else:
             run("start", name)
         wait_healthy(name, expected, prior["Image"])
     except Exception:
+        rollback_error = False
+        if adjustment is not None:
+            try:
+                adjustment.rollback()
+            except Exception:
+                rollback_error = True
         if changed:
             run(*previous, *start)
         else:
             run("start", name)
         wait_healthy(name, current, prior["Image"])
+        require(not rollback_error, "watch_rollback_failed")
         if progress:
             progress("restored")
         raise

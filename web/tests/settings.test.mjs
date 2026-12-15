@@ -629,3 +629,24 @@ test('queue and history tables keep attempts and task controls apart', () => {
     assert.doesNotMatch(queue+past,/NaN|undefined/);
   }
 });
+
+test('watch usage and quota adjustment follow host support and do not confuse denied children with capacity',()=>{
+  const config=sampleConfig({volume_folders:{volume1:[{id:'root-a',path:'Books',watchable:true}]},storage_policy:{active:[]},restart_available:true});
+  const volumes=[{...config.volumes[0],locations:[{root_id:'root-a',path:'Library'}]}];
+  const w={...loaded.watchLocations(config,volumes)[0].source,directory:'books',jobs:true,media:true,finalize:false};
+  config.settings.storage_watches=[w];
+  config.storage_policy.active=[{...w,active_jobs:true,active_media:false,media_reason:'watch_denied',watch_count:24,watch_limit:16384}];
+  const quota=config.storage_policy.quota={registered:33,limit:65536,system_limit:8192,recommended:131072,can_raise:true};
+  assert.equal(loaded.watchReason('watch_denied'),'watchChildDenied');
+  for(const lang of languages){
+    const t=translator(lang);
+    const render=()=>renderMonitoring(lang,{config,volumes,storageWatches:[w],watches:config.watches,registration:{},busy:false,onChangeStorageWatches(){},onChangeWatches(){},onChangeRegistration(){}});
+    quota.system_limit=8192;quota.can_raise=true;
+    const html=render();
+    assert.ok(html.includes('65536')&&html.includes('8192')&&html.includes(t('watchChildShort'))&&html.includes(t('watchRaise')));
+    quota.can_raise=false;
+    assert.ok(!render().includes(t('watchRaise')) && render().includes(t('watchAskHost')));
+    quota.system_limit=262144;
+    assert.ok(!render().includes(t('watchAskHost')) && !render().includes('131072'));
+  }
+});

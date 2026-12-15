@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 import apply_storage_watches as sync
 
@@ -102,6 +102,43 @@ path=/volume1/homes
         self.assertEqual(sync.read_settings(self.base), {})
         with self.assertRaisesRegex(ValueError, "active_tasks"):
             sync.read_settings(self.base, True)
+
+    def test_watch_quota_only_during_idle_restart_and_rollback(self):
+        conf = self.base / "cfg"
+        state = self.base / "state"
+        conf.mkdir()
+        state.mkdir()
+        (conf / "config.json").write_text(json.dumps(self.config))
+        layer = self.base / "base.yaml"
+        layer.touch()
+        prior = {"Id": "ctr", "Image": "sha", "HostConfig": {"Privileged": False},
+                 "State": {"Health": {"Status": "healthy"}},
+                 "Config": {"Labels": {"com.docker.compose.service": "nfm-server",
+                     "com.docker.compose.project": "test", "com.docker.compose.project.working_dir": str(self.base),
+                     "com.docker.compose.project.config_files": str(layer)}}}
+        self.saved["storage_watches"][0]["media"] = True
+        mounts = {"/etc/nfm": (str(conf), False), "/var/lib/nfm": (str(state), True),
+                  "/run/nas-identity": ("/etc", False), **self.bindings()}
+        events = []
+        quota = Mock()
+        quota.apply.side_effect = lambda: events.append("raise")
+        quota.rollback.side_effect = lambda: events.append("undo")
+        with patch.object(sync, "read_settings", return_value=self.saved) as read, \
+             patch.object(sync, "inspect", return_value=prior), patch.object(sync, "mounts", return_value=mounts), \
+             patch.object(sync, "run", side_effect=lambda *a: events.append(a[0])), \
+             patch.object(sync, "share_index", return_value=self.shares), patch.object(sync, "plan", return_value=self.bindings()), \
+             patch.object(sync, "wait_healthy", side_effect=[ValueError("unhealthy"), None, None]):
+            def run():
+                sync.synchronize("nfm", True, guard=Mock(), adjustment=quota)
+            read.side_effect = ValueError("active_tasks_try_later")
+            self.assertRaises(ValueError, run)
+            self.assertEqual(events, [])
+            read.side_effect = None
+            self.assertRaisesRegex(ValueError, "unhealthy", run)
+            self.assertEqual(events, ["stop", "raise", "start", "undo", "start"])
+            events.clear()
+            run()
+            self.assertEqual(events, ["stop", "raise", "start"])
 
     def test_restart_retains_previous_compose_layers_and_rolls_back_on_failure(self):
         conf = self.base / "cfg"

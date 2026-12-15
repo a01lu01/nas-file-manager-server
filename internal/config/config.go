@@ -58,6 +58,12 @@ type WatchDirectory struct {
 	Path   string `json:"path"`
 }
 
+const (
+	MaxWatchDirectories      = 16384
+	MaxTotalWatchDirectories = 65536
+	RecommendedSystemWatches = 131072
+)
+
 type FileMonitoring struct {
 	Roots               []MonitorRoot `json:"roots"`
 	MaxTotalDirectories int           `json:"max_total_directories,omitempty"`
@@ -72,10 +78,10 @@ type FileMonitoring struct {
 
 func (p *FileMonitoring) Defaults() {
 	if p.MaxTotalDirectories == 0 {
-		p.MaxTotalDirectories = 8192
+		p.MaxTotalDirectories = MaxTotalWatchDirectories
 	}
 	if p.MaxDirectories == 0 {
-		p.MaxDirectories = 2048
+		p.MaxDirectories = MaxWatchDirectories
 	}
 	if p.MaxPending == 0 {
 		p.MaxPending = 512
@@ -445,7 +451,7 @@ func (c Config) Validate() error {
 	principalIDs := map[string]bool{}
 	if c.FileMonitoring != nil {
 		policy := c.FileMonitoring
-		if policy.MaxTotalDirectories < 0 || policy.MaxTotalDirectories > 65536 || len(policy.Roots) == 0 || policy.MaxDirectories < 1 || policy.MaxDirectories > 10000 || policy.MaxPending < 1 || policy.MaxPending > 10000 || policy.MaxCandidates < 1 || policy.MaxCandidates > 100000 || policy.MaxChanges < 1 || policy.MaxChanges > 100000 || policy.ChangeRetentionDays < 1 || policy.ChangeRetentionDays > 365 || policy.ScanEntryBudget < 1 || policy.ScanEntryBudget > 100000 || policy.QuietSeconds < 1 || policy.QuietSeconds > 300 {
+		if policy.MaxTotalDirectories < 0 || policy.MaxTotalDirectories > MaxTotalWatchDirectories || len(policy.Roots) == 0 || policy.MaxDirectories < 1 || policy.MaxDirectories > MaxWatchDirectories || policy.MaxPending < 1 || policy.MaxPending > 10000 || policy.MaxCandidates < 1 || policy.MaxCandidates > 100000 || policy.MaxChanges < 1 || policy.MaxChanges > 100000 || policy.ChangeRetentionDays < 1 || policy.ChangeRetentionDays > 365 || policy.ScanEntryBudget < 1 || policy.ScanEntryBudget > 100000 || policy.QuietSeconds < 1 || policy.QuietSeconds > 300 {
 			return errors.New("config_invalid_file_monitoring")
 		}
 		seen := map[string]bool{}

@@ -52,12 +52,12 @@ const delay = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 // Never replay a restart if the first response is lost. Only poll readiness
 // with the ephemeral receipt. No session survives a successful restart.
 export async function applyRestart(revision: string, ticket: string, signal: AbortSignal,
-  update: (state: RestartState) => void, wait = delay): Promise<RestartState> {
+  update: (state: RestartState) => void, wait = delay, raiseWatchLimit = false): Promise<RestartState> {
   const end = Date.now() + 210000;
   update('checking');
   try {
     const result = await bounded(signal, 12000, s => post<{accepted: boolean}>(
-      'admin/settings/restart', { revision, receipt: ticket }, s));
+      'admin/settings/restart', { revision, receipt: ticket, ...(raiseWatchLimit ? { raise_watch_limit: true } : {}) }, s));
     if (!result.accepted) return 'failed';
   } catch (error) {
     const code = reason(error);

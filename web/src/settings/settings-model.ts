@@ -76,7 +76,10 @@ export interface SettingsResponse {
   watches: Watch[];
   roots: { id: string; label: string; path?: string; volume_id?: string }[];
   volume_folders?: Record<string, { id: string; path: string; scoped?: boolean; watchable?: boolean }[]>;
-  storage_policy?: { active: WatchStatus[] | null };
+  storage_policy?: {
+    active: WatchStatus[] | null;
+    quota?: { registered:number; limit:number; system_limit:number; recommended:number; can_raise:boolean };
+  };
   monitor_mounts: { id: string; root_id: string; prefix: string }[];
   media_presets?: ProfileRef[];
   media_profiles?: Record<string,ProfileRef>;
@@ -488,7 +491,7 @@ export function withWatches(config: SettingsResponse, volumes: Volume[], previou
 export function watchReason(code?: string) {
   const labels: Record<string,string> = {
     missing:'watchNoBind', readonly:'watchRO', write_denied:'watchWriteDenied',
-    read_denied:'watchReadDenied',watch_denied:'watchReadDenied',watch_limit:'watchDirBudget',
+    read_denied:'watchReadDenied',watch_denied:'watchChildDenied',directory_unavailable:'monitor_directory_unavailable',scan_budget:'monitor_scan_budget',source_unavailable:'monitor_source_unavailable',storage_failure:'storage_failure',watch_limit:'watchDirBudget',
     watch_system_limit:'watchSysLimit',watch_total_limit:'watchTotalLimit',watch_queue_limit:'watchQueueLimit',
   };
   return labels[code||''] || 'watchFailure';

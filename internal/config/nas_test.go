@@ -104,6 +104,14 @@ func TestFileMonitoringMappingAndBudgets(t *testing.T) {
 	c := nasConfig(t)
 	c.FileMonitoring = &FileMonitoring{Roots: []MonitorRoot{{RootID: "test", Path: filepath.Join(t.TempDir(), "files")}}}
 	c.FileMonitoring.Defaults()
+	if m := c.FileMonitoring; m.MaxDirectories != 16384 || m.MaxTotalDirectories != 65536 || m.ScanEntryBudget != 5000 {
+		t.Fatal("incorrect watch defaults", m)
+	}
+	old := FileMonitoring{MaxDirectories: 2048, MaxTotalDirectories: 8192}
+	old.Defaults()
+	if old.MaxDirectories != 2048 || old.MaxTotalDirectories != 8192 {
+		t.Fatal("explicit quotas changed")
+	}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +124,8 @@ func TestFileMonitoringMappingAndBudgets(t *testing.T) {
 		func(c *Config) { c.FileMonitoring.Roots[0].RootID = "missing" },
 		func(c *Config) { c.FileMonitoring.Roots[0].Path = c.DataDirectory },
 		func(c *Config) { c.FileMonitoring.Roots[0].Path = "/" },
+		func(c *Config) { c.FileMonitoring.MaxDirectories = 16385 },
+		func(c *Config) { c.FileMonitoring.MaxTotalDirectories = 65537 },
 		func(c *Config) { c.FileMonitoring.MaxPending = 0 },
 		func(c *Config) { c.FileMonitoring.MaxChanges = -1 },
 		func(c *Config) { c.FileMonitoring.ChangeRetentionDays = 366 },

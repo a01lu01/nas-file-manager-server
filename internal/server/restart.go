@@ -79,8 +79,9 @@ func (s *Server) restartSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) submitRestart(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Revision string `json:"revision"`
-		Receipt  string `json:"receipt"`
+		Revision        string `json:"revision"`
+		Receipt         string `json:"receipt"`
+		RaiseWatchLimit bool   `json:"raise_watch_limit,omitempty"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -103,6 +104,14 @@ func (s *Server) submitRestart(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "restart_unavailable")
 		return
 	}
+	verb := "restart"
+	if input.RaiseWatchLimit {
+		if !s.canRaiseWatchLimit(systemWatchLimit()) || s.settingsRevision != revision {
+			fail(w, r, "precondition_failed")
+			return
+		}
+		verb = "watch-limit"
+	}
 	conn, err := net.DialTimeout("unix", filepath.Join(s.restartDir, "control.sock"), 2*time.Second)
 	if err != nil {
 		fail(w, r, "restart_unavailable")
@@ -115,7 +124,7 @@ func (s *Server) submitRestart(w http.ResponseWriter, r *http.Request) {
 	}
 	// Send only fixed-size hashes. The server cannot specify a host path,
 	// a container, a command line or a mount through the control channel.
-	if _, err = io.WriteString(conn, "restart "+config.KeyHash(input.Receipt)+" "+revision+"\n"); err != nil {
+	if _, err = io.WriteString(conn, verb+" "+config.KeyHash(input.Receipt)+" "+revision+"\n"); err != nil {
 		fail(w, r, "restart_unavailable")
 		return
 	}

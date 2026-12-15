@@ -448,7 +448,7 @@ class Setup:
 def coverage(container):
     try:
         pid = int(container["State"]["Pid"])
-        limit = int(Path("/proc/sys/fs/inotify/max_user_watches").read_text())
+        limit = restart.kernel_limit()
         total = 0
         for entry in Path("/proc/{}/fdinfo".format(pid)).glob("[0-9]*"):
             try:
@@ -458,7 +458,10 @@ def coverage(container):
                 continue
         print("媒体监听参考 · 进程监听数", total, "· 系统每用户上限", limit)
         if total >= limit:
-            print("监听额度已满，可在设置中缩小媒体监听子目录。权限检查通过不代表全部覆盖。")
+            print("监听额度已满，请核对设置中的覆盖范围。")
+        if limit < restart.WATCH_LIMIT:
+            print("低于推荐系统额度", restart.WATCH_LIMIT, "。支持额度调整时，可在设置 → 监听目录确认提升并重启。")
+            print("也可由主机管理员提高 fs.inotify.max_user_watches 并重启 NFM，或缩小媒体监听子目录。")
     except (OSError, ValueError, KeyError):
         print("请在设置中查看媒体监听覆盖情况。")
 
@@ -476,6 +479,7 @@ def run(setup, check_only, confirm):
         if t.extra:
             print("    该组已有额外权限，工具不会移除。请在 DSM 核对。")
         pending = pending or bool(t.missing)
+    coverage(setup.current)
     if setup.watch != setup.desired:
         print("按已保存的监听范围同步本地绑定。")
         for source, _ in sorted(set(setup.watch.values()) - set(setup.desired.values())):
@@ -484,7 +488,6 @@ def run(setup, check_only, confirm):
         access = sync.probe_access(setup.current, setup.desired)
         print("现有根目录访问检查，共", access["locations"], "处，读取被拒", access["read_denied"],
               "处，写入被拒", access["write_denied"], "处。")
-        coverage(setup.current)
         if not pending:
             check(not access["read_denied"] and not access["write_denied"],
                   "授权已存在但访问仍受限，请检查 DSM 拒绝规则及子目录继承。")

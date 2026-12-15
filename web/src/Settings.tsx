@@ -405,6 +405,7 @@ export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:b
                   volumes={values.volumes}
                   onMount={()=>setActiveSection('storage')}
                   storageWatches={values.storageWatches}
+                  dirty={dirty.hasChanges}
                   onChangeStorageWatches={storage_watches => change({ storage_watches })}
                   registration={values.registration}
                   busy={busy}

@@ -1,12 +1,14 @@
 package monitor
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"syscall"
+	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 )
@@ -87,6 +89,36 @@ func openDirectory(root *files.Root, name string) (files.File, error) {
 	return file, nil
 }
 
+func (m *rootMonitor) directoryGap(err error) {
+	if errors.Is(err, os.ErrPermission) {
+		m.gap("watch_denied", false)
+		return
+	}
+	m.gap("directory_unavailable", false)
+}
+
+// Bound directory opens, entries and time separately. Empty directories consume
+// a step too. Do not use the reconciliation budget or enqueue existing files.
+func (m *rootMonitor) registerBatch(ctx context.Context) {
+	w := &m.registration
+	if !w.active() {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Millisecond)
+	budget := 512
+	for i := 0; i < m.registrationSteps && budget > 0 && w.active(); i++ {
+		if ctx.Err() != nil || (i > 0 && (m.source.Metrics().Depth > 0 || time.Now().After(deadline))) {
+			break
+		}
+		budget -= w.step(m, false, min(budget, 32))
+	}
+	if !w.active() {
+		w.visited = nil
+		w.queued = nil
+		w.queue = nil
+	}
+}
+
 func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 	if w.file == nil {
 		if len(w.queue) == 0 {
@@ -103,7 +135,7 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 		if err != nil {
 			delete(w.queued, w.current)
 			if m.invalidateMount(w.current) || !errors.Is(err, os.ErrNotExist) {
-				m.gap("directory_unavailable", false)
+				m.directoryGap(err)
 			}
 			return 0
 		}
@@ -138,7 +170,7 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 		entries, err := w.file.ReadDir(32)
 		w.entries = entries
 		if err != nil && !errors.Is(err, io.EOF) {
-			m.gap("directory_unavailable", false)
+			m.directoryGap(err)
 		}
 		if len(entries) == 0 {
 			w.close()

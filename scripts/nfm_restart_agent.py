@@ -10,6 +10,7 @@ import socket
 import stat
 import struct
 import sys
+import tempfile
 import threading
 import time
 
@@ -67,8 +68,71 @@ def deployment(container):
     }
 
 
+WATCH_LIMIT = 131072
+KERNEL_LIMIT = Path("/proc/sys/fs/inotify/max_user_watches")
+
+
+def watch_mode():
+    marker = CONTROL / "watch-limit-v1"
+    if not marker.exists():
+        return None
+    meta = marker.lstat()
+    require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.geteuid() and not meta.st_mode & 0o022
+            and meta.st_size < 64)
+    mode = marker.read_text(encoding="ascii").strip()
+    require(mode in ("available", "enabled"))
+    return mode
+
+
+def write_watch_mode(mode):
+    require(mode in ("available", "enabled"))
+    with tempfile.NamedTemporaryFile(dir=str(CONTROL), delete=False) as f:
+        f.write((mode + "\n").encode("ascii"))
+        f.flush()
+        os.fchmod(f.fileno(), 0o644)
+        os.fsync(f.fileno())
+    os.replace(f.name, CONTROL / "watch-limit-v1")
+
+
+def kernel_limit():
+    value = int(KERNEL_LIMIT.read_text(encoding="ascii"))
+    require(value > 0)
+    return value
+
+
+def ensure_watch_limit():
+    # Fixed target only. Never lower a larger administrator setting.
+    current = kernel_limit()
+    if current < WATCH_LIMIT:
+        KERNEL_LIMIT.write_text(str(WATCH_LIMIT) + "\n", encoding="ascii")
+        require(kernel_limit() >= WATCH_LIMIT)
+
+
+class WatchAdjustment:
+    def __init__(self):
+        self.before = None
+        self.mode = None
+
+    def apply(self):
+        self.mode = watch_mode()
+        require(self.mode is not None)
+        self.before = kernel_limit()
+        ensure_watch_limit()
+        if self.mode != "enabled":
+            write_watch_mode("enabled")
+
+    def rollback(self):
+        if self.before is None:
+            return
+        if self.mode == "available":
+            write_watch_mode("available")
+        if self.before < WATCH_LIMIT and kernel_limit() == WATCH_LIMIT:
+            KERNEL_LIMIT.write_text(str(self.before) + "\n", encoding="ascii")
+            require(kernel_limit() == self.before)
+
+
 def parse(line):
-    found = re.fullmatch(rb"restart ([a-f0-9]{64}) ([a-f0-9]{64})\n", line)
+    found = re.fullmatch(rb"(restart|watch-limit) ([a-f0-9]{64}) ([a-f0-9]{64})\n", line)
     require(found is not None)
     return tuple(value.decode("ascii") for value in found.groups())
 
@@ -102,12 +166,13 @@ class Agent:
         self.uid = int(pinned["user"].split(":")[0])
         self.worker = None
         self.ticket = ""
+        self.operation = None
         self.cooldown = 0.0
 
     def guard(self, inspected):
         require(deployment(inspected) == self.pinned)
 
-    def apply(self, ticket, revision):
+    def apply(self, ticket, revision, operation="restart"):
         state = "checking"
 
         def report(value):
@@ -118,7 +183,9 @@ class Agent:
         try:
             report("checking")
             time.sleep(0.8)  # Let the app flush the HTTP acceptance before a fast stop.
-            sync.synchronize(self.name, True, revision=revision, guard=self.guard, progress=report)
+            adjustment = WatchAdjustment() if operation == "watch-limit" else None
+            sync.synchronize(self.name, True, revision=revision, guard=self.guard,
+                             progress=report, adjustment=adjustment)
             report("ready")
         except Exception as exc:
             if state != "restored":
@@ -133,11 +200,14 @@ class Agent:
         pid, uid, _ = struct.unpack("3i", credentials)
         require(uid == self.uid and pid > 1)
         with connection.makefile("rb") as stream:
-            ticket, revision = parse(stream.readline(140))
+            operation, ticket, revision = parse(stream.readline(144))
         current = sync.inspect(self.name)
         require(current["State"]["Pid"] == pid)
         self.guard(current)
+        if operation == "watch-limit":
+            require(watch_mode() is not None)
         if self.ticket == ticket:
+            require(self.operation == (operation, revision))
             connection.sendall(b"accepted\n")
             return
         if (self.worker and self.worker.is_alive()) or time.monotonic() < self.cooldown:
@@ -145,7 +215,8 @@ class Agent:
             return
         connection.sendall(b"accepted\n")
         self.ticket = ticket
-        self.worker = threading.Thread(target=self.apply, args=(ticket, revision))
+        self.operation = (operation, revision)
+        self.worker = threading.Thread(target=self.apply, args=(ticket, revision, operation))
         self.worker.start()
 
     def serve(self):
@@ -176,7 +247,9 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--pin", metavar="CONTAINER", help="bind a new installation once")
+    parser.add_argument("--allow-watch-limit", action="store_true", help="enable the fixed watch-limit action when pinning")
     args = parser.parse_args()
+    require(not args.allow_watch_limit or args.pin)
     require(os.geteuid() == 0 and CONTROL.resolve() == CONTROL)
     for path in (HOME, CONTROL, Path(__file__), HOME / "apply_storage_watches.py"):
         require(path.stat().st_uid == 0 and not path.stat().st_mode & 0o022)
@@ -186,8 +259,15 @@ def main():
         require(pinned["container"] == args.pin)
         with PIN.open("x", encoding="utf-8") as output:
             json.dump(pinned, output)
+        if args.allow_watch_limit and watch_mode() is None:
+            write_watch_mode("available")
         return
     require(PIN.is_file() and not PIN.is_symlink() and PIN.stat().st_uid == 0)
+    try:
+        if watch_mode() == "enabled":
+            ensure_watch_limit()
+    except (OSError, ValueError):
+        print("NFM watch limit unavailable", flush=True)
     Agent(json.loads(PIN.read_text(encoding="utf-8"))).serve()
 
 

@@ -82,3 +82,16 @@ test('leaving the settings page stops polling without a new request',async t=>{
   await api.applyRestart(revision,ticket,controller.signal,()=>{},async()=>controller.abort());
   assert.equal(fetch.mock.callCount(),1);
 });
+
+test('only explicit watch quota confirmation adds the fixed action',async t=>{
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    if(url.endsWith('restart')){
+      sent.push(JSON.parse(init.body));
+      return Response.json({accepted:true});
+    }
+    return Response.json({status:'ok',restart:'ready'});
+  });
+  await api.applyRestart(revision,ticket,new AbortController().signal,()=>{},async()=>{},true);
+  assert.deepEqual(sent,[{revision,receipt:ticket,raise_watch_limit:true}]);
+});

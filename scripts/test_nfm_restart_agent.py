@@ -111,6 +111,38 @@ class AgentTest(unittest.TestCase):
             self.agent.apply(TICKET, REVISION)
             check("restored")
 
+    def test_watch_limit_requires_explicit_host_support_and_fixed_verb(self):
+        action = REQUEST.replace(b"restart ", b"watch-limit ")
+        self.assertRaises(ValueError, self.agent.handle, peer(line=action))
+        host.write_watch_mode("available")
+        for verb in (b"watch-limit 65536", b"watch-limit /tmp/input", b"sysctl"):
+            self.assertRaises(ValueError, self.agent.handle, peer(line=REQUEST.replace(b"restart", verb)))
+        with patch.object(host.threading, "Thread") as thread:
+            self.agent.handle(peer(line=action))
+            self.assertEqual(thread.call_args.kwargs["args"], (TICKET, REVISION, "watch-limit"))
+            self.assertRaises(ValueError, self.agent.handle, peer())
+        self.assertEqual(host.watch_mode(), "available")
+
+    def test_quota_is_raise_only_and_rolls_back_only_its_own_write(self):
+        path = self.base / "quota"
+        self.enable(patch.object(host, "KERNEL_LIMIT", path))
+        path.write_text("8192")
+        host.write_watch_mode("available")
+        change = host.WatchAdjustment()
+        change.apply()
+        self.assertEqual((host.watch_mode(), host.kernel_limit()), ("enabled", 131072))
+        change.rollback()
+        self.assertEqual((host.watch_mode(), host.kernel_limit()), ("available", 8192))
+        change.apply()
+        path.write_text("262144")
+        change.rollback()
+        self.assertEqual(host.kernel_limit(), 262144)
+        change.apply()
+        self.assertEqual(host.kernel_limit(), 262144)
+        path.write_text("8192")
+        host.ensure_watch_limit()
+        self.assertEqual(host.kernel_limit(), 131072)
+
     def test_revision_uses_exact_saved_bytes(self):
         raw = '{"storage_watches": []}'
         db = sqlite3.connect(self.base / "nfm.db")

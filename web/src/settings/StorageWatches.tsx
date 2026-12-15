@@ -3,6 +3,7 @@ import { CardHeading, FolderGroup, ListSearch, OptionSwitch, StatusBadge } from 
 import { Activity, ChevronDown, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import type { Volume } from '../api';
 import type { Translate } from '../i18n';
+import { RestartButton } from './RestartButton';
 import { FolderPicker } from './FolderPicker';
 import { BatchPicker, flags } from './BatchPicker';
 import {
@@ -41,6 +42,7 @@ export function StorageWatches({
   volumes,
   watches,
   busy,
+  dirty = false,
   invalidFieldId,
   onChange,
   onMount,
@@ -50,6 +52,7 @@ export function StorageWatches({
   volumes: Volume[];
   watches: StorageWatch[];
   busy: boolean;
+  dirty?: boolean;
   invalidFieldId?: string;
   onChange: (w: StorageWatch[]) => void;
   onMount?: () => void;
@@ -68,6 +71,8 @@ export function StorageWatches({
       setClosed([]);
     }
   }, [invalidFieldId]);
+  const quota = config.storage_policy?.quota;
+  const lowSystemLimit = !!quota && quota.system_limit > 0 && quota.system_limit < quota.recommended;
   const places = watchLocations(config, volumes);
   const list = watches.map((w, i) => {
     const place = places.find((p) => p.key === watchKey(w));
@@ -128,6 +133,19 @@ export function StorageWatches({
         />
       </CardHeading>
       <div className="settings-card-body">
+        {quota && config.storage_policy?.active?.some(a => a.media) && (
+          <div className={lowSystemLimit ? 'settings-banner settings-banner-warning settings-restart-banner' : 'settings-info-strip'}>
+            <span>
+              {t('watchOverall', { count: quota.registered, limit: quota.limit })}
+              {' · '}{quota.system_limit ? t('watchSystem', { count: quota.system_limit }) : t('watchSystemUnknown')}
+              {lowSystemLimit && ' · ' + t('watchRecommend', { limit: quota.recommended })}
+              {lowSystemLimit && !quota.can_raise && ' · ' + t('watchAskHost')}
+            </span>
+            {lowSystemLimit && quota.can_raise && !config.needs_restart && !config.mount_sync_needed && (
+              <RestartButton t={t} config={config} dirty={dirty} busy={busy} pending={false} raiseWatchLimit />
+            )}
+          </div>
+        )}
         <div className="tasks-tabs location-filters" role="group" aria-label={t('settingsWatches')}>
           {['watchAll', 'watchProblem', 'watchPending'].map((name, n) => (
             <button
@@ -219,7 +237,9 @@ export function StorageWatches({
                             {label ? (
                               <StatusBadge tone={tone}>
                                 {t(label)}
-                                {(label === 'watchPartial' || label === 'watchInitializing') && count}
+                                {label === 'watchInitializing' && ' · ' + (actual?.watch_count ?? 0)}
+                                {label === 'watchPartial' && (actual?.media_reason === 'watch_denied'
+                                  ? ' · ' + t('watchChildShort') : count)}
                               </StatusBadge>
                             ) : (
                               '—'

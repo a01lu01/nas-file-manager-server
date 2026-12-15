@@ -125,3 +125,31 @@ func TestRestartReceiptSurvivesSessionLossAndFailsClosed(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestWatchActionRequiresMediaHostOptInAndLowerLimit(t *testing.T) {
+	f := newFixture(t)
+	dir, err := os.MkdirTemp("/tmp", "nfm-q-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	f.app.restartDir = dir
+	sock, err := net.Listen("unix", filepath.Join(dir, "control.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	if f.app.canRaiseWatchLimit(8192) {
+		t.Fatal("missing opt-in")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "watch-limit-v1"), []byte("available\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if f.app.canRaiseWatchLimit(8192) {
+		t.Fatal("no active media")
+	}
+	f.app.storageWatches = []watchStatus{{StorageWatch: config.StorageWatch{Media: true}}}
+	if !f.app.canRaiseWatchLimit(8192) || f.app.canRaiseWatchLimit(0) || f.app.canRaiseWatchLimit(131072) || f.app.canRaiseWatchLimit(500000) {
+		t.Fatal("invalid adjustment availability")
+	}
+}

@@ -64,6 +64,8 @@ class PlaybackTest(unittest.TestCase):
             folder = Path(temp).resolve()
             with closing(sqlite3.connect(folder / "nfm.db")) as db:
                 db.executescript("""
+                CREATE TABLE monitor_candidates(record_json);
+                CREATE INDEX monitor_media_ready ON monitor_candidates(json_extract(record_json,'$.MediaReady'));
                 CREATE TABLE video_shares(id,owner,video_id,root_id,revoked_ms,expires_ms);
                 CREATE TABLE videos(id,current_asset_id,published_asset_id);
                 CREATE TABLE video_publications(id,video_id,root_id,source_asset_id);
@@ -78,6 +80,20 @@ class PlaybackTest(unittest.TestCase):
                     host.playback_record(folder, "s", "old")
                 db.execute("UPDATE video_shares SET revoked_ms=1")
                 db.commit()
+                with self.assertRaises(ValueError):
+                    host.playback_record(folder, "s", "p")
+
+
+    def test_playback_refuses_view_substitution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            with closing(sqlite3.connect(folder / "nfm.db")) as db:
+                db.executescript("""
+                CREATE TABLE videos(id,current_asset_id,published_asset_id);
+                CREATE TABLE video_publications(id,video_id,root_id,source_asset_id);
+                CREATE TABLE video_assets(id,root_id,path,identity,read_identity,size_bytes,modified_ms);
+                CREATE VIEW video_shares AS SELECT 's' AS id;
+                """)
                 with self.assertRaises(ValueError):
                     host.playback_record(folder, "s", "p")
 

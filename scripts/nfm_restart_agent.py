@@ -168,7 +168,23 @@ def playback_record(state, share_id, publication):
     source = state / "nfm.db"
     require(source.resolve(strict=True) == source)
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+        # DSM SQLite 3.40 rejects the existing JSON expression indexes if
+        # trusted_schema is disabled during initial schema loading. Inspect only
+        # ordinary tables in the read-only database before the restricted JOIN.
+        db.execute("PRAGMA query_only=ON")
+        tables = {"video_shares", "videos", "video_assets", "video_publications"}
+        present = db.execute("""SELECT name, sql FROM main.sqlite_master
+             WHERE type='table' AND name IN ('video_shares','videos','video_assets','video_publications')""")
+        require({name for name, sql in present if sql and sql.upper().startswith("CREATE TABLE ")} == tables)
         db.execute("PRAGMA trusted_schema=OFF")
+
+        def allow(action, table, column, schema, origin):
+            if origin is None and (action == sqlite3.SQLITE_SELECT or
+                                   action == sqlite3.SQLITE_READ and schema == "main" and table in tables):
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+
+        db.set_authorizer(allow)
         row = db.execute("""SELECT s.owner,s.root_id,a.path,a.identity,a.size_bytes,a.modified_ms
              FROM video_shares s JOIN videos v ON v.id=s.video_id
              JOIN video_assets a ON a.id=v.current_asset_id AND a.root_id=s.root_id

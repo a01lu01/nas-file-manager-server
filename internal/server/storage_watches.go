@@ -181,6 +181,13 @@ type watchStatus struct {
 	MediaReason    string `json:"media_reason,omitempty"`
 	WatchCount     int    `json:"watch_count"`
 	WatchLimit     int    `json:"watch_limit"`
+	Previous       int    `json:"previous_count,omitempty"`
+	Waiting        int    `json:"waiting_directories,omitempty"`
+	Checked        int    `json:"checked,omitempty"`
+	Restored       int    `json:"restored,omitempty"`
+	Elapsed        int64  `json:"elapsed_ms,omitempty"`
+	Recheck        bool   `json:"recheck_pending,omitempty"`
+	Yield          string `json:"yield_reason,omitempty"`
 
 	config.StorageWatch
 	ActiveJobs     bool   `json:"active_jobs"`
@@ -311,6 +318,15 @@ func (s *Server) resolveStorage(saved config.Settings, catalog volumeCatalog, al
 	statuses, err := applyStorageWatches(&c, plans, probe)
 	if err != nil {
 		return c, web, statuses, err
+	}
+	if q := saved.WatchBudgets; q != nil {
+		if q.Root < 1 || q.Total < 1 || q.Root > config.MaxWatchDirectories || q.Total > config.MaxTotalWatchDirectories {
+			return c, web, statuses, errWatch
+		}
+		if c.FileMonitoring != nil {
+			c.FileMonitoring.MaxDirectories = q.Root
+			c.FileMonitoring.MaxTotalDirectories = q.Total
+		}
 	}
 	for _, status := range statuses {
 		if !status.ActiveMedia {

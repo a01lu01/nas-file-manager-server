@@ -9,11 +9,12 @@ import {
   type Registration,
   type SettingsResponse,
   type ValidationIssue,
-  type Watch,
+  type Watch, type WatchBudgets,
   type StorageWatch,
 } from './settings-model';
 
 interface MonitoringVideoSectionProps {
+  budgets?: WatchBudgets; onBudget?:(value:WatchBudgets)=>void;
   t: Translate;
   config: SettingsResponse;
   watches: Watch[];
@@ -36,7 +37,7 @@ export function MonitoringVideoSection({
   config,
   watches,
   volumes,
-  storageWatches, onMount, dirty,
+  storageWatches, onMount, dirty,budgets,onBudget,
   onChangeStorageWatches,
   registration,
   recordingSuffixes = config.settings.recording_suffixes ?? config.recording_defaults ?? [],
@@ -106,7 +107,7 @@ export function MonitoringVideoSection({
   return (
     <div className="settings-stack">
       {config.storage_policy ? (
-        <StorageWatches dirty={dirty} onMount={onMount} config={config} volumes={volumes} watches={storageWatches} busy={busy} t={t}
+        <StorageWatches budgets={budgets} onBudget={onBudget} dirty={dirty} onMount={onMount} config={config} volumes={volumes} watches={storageWatches} busy={busy} t={t}
           invalidFieldId={invalidFieldId} onChange={onChangeStorageWatches} />
       ) : <section className="settings-card">
         <div className="settings-card-header">

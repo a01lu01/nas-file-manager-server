@@ -185,6 +185,19 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "precondition_failed")
 		return
 	}
+	if input.Settings.WatchBudgets == nil {
+		input.Settings.WatchBudgets = previous.WatchBudgets
+	}
+	if q := input.Settings.WatchBudgets; q != nil && !reflect.DeepEqual(q, previous.WatchBudgets) {
+		if auth.token == "" || auth.clientID != "" || !s.settingsUser(auth.name) {
+			fail(w, r, "permission_denied")
+			return
+		}
+		if n := systemWatchLimit(); n > 0 && q.Total > n {
+			fail(w, r, "invalid_storage_watch")
+			return
+		}
+	}
 	if input.Settings.MediaFilters == nil {
 		input.Settings.MediaFilters = previous.MediaFilters
 	}
@@ -305,6 +318,15 @@ func (s *Server) watchStatuses() []watchStatus {
 		}
 		st, ok := s.monitor.Status(w.ResolvedID)
 		w.WatchCount = st.WatchCount
+		w.Previous, w.Waiting, w.Restored, w.Checked = st.PreviousComplete, st.WaitingDirectories, st.Restored, st.Checked
+		w.Yield, w.Recheck = st.YieldReason, st.RecoveryRequired
+		if st.StartedMS > 0 {
+			end := st.VerifiedMS
+			if end == 0 {
+				end = time.Now().UnixMilli()
+			}
+			w.Elapsed = max(0, end-st.StartedMS)
+		}
 		w.ActiveMedia = ok && s.monitor.Scoped(w.ResolvedID) && st.State == "watching"
 		if ok {
 			w.MediaState = st.State

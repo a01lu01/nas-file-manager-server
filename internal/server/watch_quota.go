@@ -33,11 +33,20 @@ func (s *Server) canRaiseWatchLimit(current int) bool {
 }
 
 func (s *Server) watchPolicy() map[string]any {
-	result := map[string]any{"active": s.watchStatuses()}
+	active := s.watchStatuses()
+	var linked int
+	seen := map[string]bool{}
+	for _, w := range active {
+		if w.Media && !seen[w.ResolvedID] {
+			linked += w.WatchCount
+			seen[w.ResolvedID] = true
+		}
+	}
+	result := map[string]any{"active": active}
 	if p := s.config.FileMonitoring; p != nil {
 		system := systemWatchLimit()
 		result["quota"] = map[string]any{
-			"registered": s.monitor.Total(), "limit": p.MaxTotalDirectories, "system_limit": system,
+			"other": max(0, int(s.monitor.Total())-linked), "root_limit": p.MaxDirectories, "registered": s.monitor.Total(), "limit": p.MaxTotalDirectories, "system_limit": system,
 			"recommended": config.RecommendedSystemWatches, "can_raise": s.canRaiseWatchLimit(system),
 		}
 	}

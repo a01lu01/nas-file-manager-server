@@ -30,6 +30,7 @@ export interface WatchStatus extends StorageWatch {
   binding?: string;
   watch_count?: number;
   watch_limit?: number;
+  waiting_directories?:number; previous_count?:number; checked?:number; restored?:number; elapsed_ms?:number; recheck_pending?:boolean; yield_reason?:string;
 }
 
 export interface Gallery {
@@ -69,7 +70,9 @@ export type MediaRule = Required<Omit<MediaFilter, 'assess_manual'>> & {
   directory: string;
   profile: ProfileRef;
 };
+export type WatchBudgets={root:number;total:number};
 export interface SettingsValues {
+  watch_budgets?:WatchBudgets;
   media_filters?: MediaFilters;
   media_profiles?: Record<string,ProfileRef>;
   share_base_url?: string;
@@ -100,7 +103,7 @@ export interface SettingsResponse {
   volume_folders?: Record<string, { id: string; path: string; scoped?: boolean; watchable?: boolean }[]>;
   storage_policy?: {
     active: WatchStatus[] | null;
-    quota?: { registered:number; limit:number; system_limit:number; recommended:number; can_raise:boolean };
+    quota?: { root_limit?:number; other?:number; registered:number; limit:number; system_limit:number; recommended:number; can_raise:boolean };
   };
   monitor_mounts: { id: string; root_id: string; prefix: string }[];
   media_presets?: ProfileRef[];
@@ -286,7 +289,7 @@ export function dirtySummary(config: SettingsResponse, edited: SettingsValues): 
   const watchesChanged = edited.watches !== undefined && stableJson(edited.watches) !== stableJson(config.watches);
   const storageWatchesChanged = edited.storage_watches !== undefined &&
     stableJson(edited.storage_watches) !== stableJson(config.settings.storage_watches ?? []);
-  if (watchesChanged || storageWatchesChanged) {
+  if (watchesChanged || storageWatchesChanged || (edited.watch_budgets && stableJson(edited.watch_budgets)!==stableJson(config.settings.watch_budgets))) {
     sections.add('monitoring');
     count += 1;
   }
@@ -392,6 +395,8 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
     }
   }
 
+  const budgets=edited.watch_budgets??config.settings.watch_budgets;
+  if(budgets)payload.watch_budgets=budgets;
   const filters = edited.media_filters ?? config.settings.media_filters;
   if (filters) payload.media_filters = filters;
   const profiles={...config.settings.media_profiles,...edited.media_profiles};

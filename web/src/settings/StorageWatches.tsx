@@ -11,7 +11,7 @@ import {
   watchKey,
   watchLocations,
   watchReason,
-  type WatchStatus,
+  type WatchStatus, type WatchBudgets,
   type StorageWatch,
   type SettingsResponse,
 } from './settings-model';
@@ -45,8 +45,9 @@ export function StorageWatches({
   dirty = false,
   invalidFieldId,
   onChange,
-  onMount,
+  onMount,budgets,onBudget,
 }: {
+  budgets?: WatchBudgets; onBudget?:(value:WatchBudgets)=>void;
   t: Translate;
   config: SettingsResponse;
   volumes: Volume[];
@@ -72,6 +73,7 @@ export function StorageWatches({
     }
   }, [invalidFieldId]);
   const quota = config.storage_policy?.quota;
+  const limits=budgets??{root:quota?.root_limit??16384,total:quota?.limit??65536};
   const lowSystemLimit = !!quota && quota.system_limit > 0 && quota.system_limit < quota.recommended;
   const places = watchLocations(config, volumes);
   const list = watches.map((w, i) => {
@@ -146,6 +148,15 @@ export function StorageWatches({
             )}
           </div>
         )}
+        {quota && onBudget && <details className="settings-info-strip">
+          <summary>{t('watchCapacity',{root:limits.root,total:limits.total,other:quota.other??0,free:Math.max(0,limits.total-quota.registered)})}</summary>
+          <div className="bulk-options">
+            {(['root','total'] as const).map(k=><label key={k}>{t(k==='root'?'watchRootQuota':'watchServiceQuota')}
+              <input className="input" type="number" min={1} max={k==='root'?32768:98304} value={limits[k]||''} disabled={busy}
+                onChange={e=>onBudget({...limits,[k]:Number(e.currentTarget.value)})}/></label>)}
+          </div>
+          <p>{t('watchEstimate')}</p>
+        </details>}
         <div className="tasks-tabs location-filters" role="group" aria-label={t('settingsWatches')}>
           {['watchAll', 'watchProblem', 'watchPending'].map((name, n) => (
             <button
@@ -266,6 +277,9 @@ export function StorageWatches({
                             {t('watchProgress')}
                             {count}
                             {actual.media_reason && ' · ' + t(watchReason(actual.media_reason))}
+                            <br/>{t('watchDetail',{previous:actual.previous_count??'—',waiting:actual.waiting_directories??0,restored:actual.restored??0,checked:actual.checked??0,seconds:Math.round((actual.elapsed_ms??0)/1000)})}
+                            {actual.recheck_pending && ' · '+t('watchRecheck')}
+                            {actual.yield_reason && ' · '+t('watchYield')}
                           </p>
                         )}
                         <div className="bulk-options">

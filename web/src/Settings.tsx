@@ -128,20 +128,26 @@ export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:b
     if (!watchPanel) return;
     const controller = new AbortController();
     let timer: number;
+    let active=false;
     async function tick() {
+      if(document.hidden || active || controller.signal.aborted) return;
+      active=true;
+      let delay=15000;
       try {
-        if (!document.hidden) {
-          const policy = await request<NonNullable<SettingsResponse['storage_policy']>>('admin/settings?section=watch_status', { signal: controller.signal });
-          if (!controller.signal.aborted) setConfig(old => old ? {...old, storage_policy:policy} : old);
-        }
+        const policy = await request<NonNullable<SettingsResponse['storage_policy']>>('admin/settings?section=watch_status',{signal:controller.signal});
+        if(policy.active?.some(w=>w.media_state==='initializing'||w.media_state==='reconciling'))delay=2000;
+        if(!controller.signal.aborted)setConfig(old=>old?{...old,storage_policy:policy}:old);
       } catch {
-        // A missed status sample must not discard unsaved edits.
+        // Preserve unsaved edits on a missed sample.
       } finally {
-        if (!controller.signal.aborted) timer=window.setTimeout(tick,15000);
+        active=false;
+        if(!document.hidden&&!controller.signal.aborted)timer=window.setTimeout(tick,delay);
       }
     }
+    function visibility(){window.clearTimeout(timer);void tick()}
+    document.addEventListener('visibilitychange',visibility);
     void tick();
-    return () => {controller.abort(); window.clearTimeout(timer)};
+    return ()=>{controller.abort();window.clearTimeout(timer);document.removeEventListener('visibilitychange',visibility)};
   }, [watchPanel]);
 
   if (!config) {
@@ -399,6 +405,7 @@ export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:b
 
               {currentSection === 'monitoring' ? (
                 <MonitoringVideoSection
+                  budgets={edited.watch_budgets??config.settings.watch_budgets} onBudget={watch_budgets=>change({watch_budgets})}
                   t={t}
                   config={config}
                   watches={values.watches}

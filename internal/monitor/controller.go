@@ -19,11 +19,12 @@ import (
 )
 
 type Controller struct {
-	total   atomic.Int64
-	roots   map[string]*rootMonitor
-	cancel  context.CancelFunc
-	workers sync.WaitGroup
-	once    sync.Once
+	total    atomic.Int64
+	pressure atomic.Int64
+	roots    map[string]*rootMonitor
+	cancel   context.CancelFunc
+	workers  sync.WaitGroup
+	once     sync.Once
 }
 
 const StateOnDemand = "on_demand"
@@ -44,6 +45,7 @@ type pendingFile struct {
 }
 
 type rootMonitor struct {
+	recovery
 	total               *atomic.Int64
 	root                *files.Root
 	onDemand            bool
@@ -134,6 +136,7 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 			activeRoots++
 		}
 	}
+	pool := make(chan struct{}, 2)
 	for _, definition := range settings.Roots {
 		m, err := openMonitor(definition, settings, db, factory)
 		if err != nil {
@@ -141,6 +144,9 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 			return nil, err
 		}
 		m.total = &c.total
+		m.pressure = &c.pressure
+		m.pool = pool
+		m.state.StartedMS = time.Now().UnixMilli()
 		m.registrationSteps = max(1, min(32, 256/max(1, activeRoots)))
 		c.roots[definition.RootID] = m
 		if m.source == nil {
@@ -148,6 +154,19 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 		}
 		previous, err := db.LoadMonitorState(ctx, definition.RootID)
 		if err == nil {
+			if previous.Revision == m.state.Revision {
+				m.state.PreviousComplete = previous.PreviousComplete
+				if previous.State == "watching" && previous.WatchCount > 0 {
+					m.state.PreviousComplete = previous.WatchCount
+				}
+				if m.onDemand && (previous.RecoveryRequired || previous.ScanPaused || previous.GapCode == "scan_budget" || previous.GapCode == "event_overflow") {
+					m.gap("event_overflow", true)
+					m.paused = previous.ScanPaused || previous.GapCode == "scan_budget"
+					if m.paused {
+						m.state.GapCode = "scan_budget"
+					}
+				}
+			}
 			m.state.GapCount += previous.GapCount
 			m.state.OverflowCount = previous.OverflowCount
 			m.state.DroppedCount = previous.DroppedCount
@@ -166,6 +185,7 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 			m.gap("storage_failure", false)
 		}
 		m.startWalk(&m.registration, ".")
+		m.restoreIndex(ctx)
 		m.publish()
 		c.workers.Go(func() { m.run(ctx) })
 	}
@@ -279,13 +299,7 @@ func (m *rootMonitor) gapAt(code, scope string, reconcile bool) {
 	m.startWalk(&m.scanner, scope)
 }
 
-func (m *rootMonitor) addWatch(name string, file files.File) {
-	info, err := file.Stat()
-	if err != nil {
-		m.gap("directory_unavailable", false)
-		return
-	}
-	identity := files.Describe(info).Identity
+func (m *rootMonitor) addWatch(name string, file files.File, identity string) {
 	if _, ok := m.directorySnapshot[identity]; ok {
 		return
 	}
@@ -323,6 +337,10 @@ func (m *rootMonitor) addWatch(name string, file files.File) {
 		m.gap("registration_window", true)
 		return
 	}
+	if m.state.FirstWatchMS == 0 {
+		m.state.FirstWatchMS = time.Now().UnixMilli()
+	}
+	m.indexDirty = true
 	m.watches[watch] = watchedDirectory{name, identity}
 	// One writer per root. Other goroutines resolve identities under snapshotMu.
 	m.snapshotMu.Lock()
@@ -339,6 +357,7 @@ func (m *rootMonitor) removeWatches(name string) {
 			delete(m.directorySnapshot, directory.identity)
 			m.snapshotMu.Unlock()
 			delete(m.watches, watch)
+			m.indexDirty = true
 			if m.total != nil {
 				m.total.Add(-1)
 			}
@@ -622,6 +641,20 @@ func (m *rootMonitor) publish() {
 		m.state.GapCode = m.coverageGap
 	}
 	m.state.ScanPaused = m.paused
+	m.state.RecoveryRequired = m.scanner.active() || m.paused || len(m.rescans) > 0
+	m.state.WaitingDirectories = len(m.registration.queued) + len(m.seed)
+	m.state.RunDropped = m.state.QueueDroppedCount - m.metricBase.QueueDropped
+	m.state.RunOverflows = m.state.KernelOverflowCount - m.metricBase.KernelOverflows
+	if !m.registration.active() && !m.hardGap && !m.disabled && len(m.watches) > 0 {
+		if m.state.VerifiedMS == 0 {
+			m.state.VerifiedMS = time.Now().UnixMilli()
+			m.dirty = true
+		}
+		if m.state.RegisteredMS == 0 {
+			m.state.RegisteredMS = m.state.VerifiedMS
+		}
+		m.state.PreviousComplete = len(m.watches)
+	}
 	m.state.WatchCount = len(m.watches)
 	m.state.PendingCount = len(m.pending)
 	m.state.UpdatedMS = time.Now().UnixMilli()
@@ -656,7 +689,7 @@ func (m *rootMonitor) flush() {
 	if state.ErrorCode == "storage_failure" {
 		state.ErrorCode = ""
 	}
-	dropped, err := m.store.SaveMonitorBatch(ctx, state, items, m.history[:count], m.policy)
+	dropped, err := m.store.SaveMonitorMeasured(ctx, &state, items, m.history[:count], m.policy)
 	cancel()
 	if err != nil {
 		m.lastFlush = time.Now()
@@ -666,6 +699,7 @@ func (m *rootMonitor) flush() {
 		return
 	}
 	m.state.ErrorCode = state.ErrorCode
+	m.state.SaveWaitUS, m.state.SaveWorkUS, m.state.SaveCommitUS = state.SaveWaitUS, state.SaveWorkUS, state.SaveCommitUS
 	for _, item := range items {
 		delete(m.changes, item.ID)
 	}
@@ -691,13 +725,15 @@ func (m *rootMonitor) run(ctx context.Context) {
 	defer m.source.Close()
 	defer m.registration.close()
 	defer m.scanner.close()
-	ticker := time.NewTicker(100 * time.Millisecond)
+	period := m.interval()
+	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 	events := m.source.Events()
 	for {
 		select {
 		case <-ctx.Done():
-			m.updateMetrics()
+			m.publish()
+			m.saveIndex(context.Background(), true)
 			m.state.State = "stopped"
 			m.state.UpdatedMS = time.Now().UnixMilli()
 			deadline := time.Now().Add(6 * time.Second)
@@ -735,6 +771,10 @@ func (m *rootMonitor) run(ctx context.Context) {
 					m.recordHistoryGap("history_limit", sourceEvent{})
 				}
 				m.registerBatch(ctx)
+				if next := m.interval(); next != period {
+					period = next
+					ticker.Reset(next)
+				}
 				if m.scanner.active() && !m.paused {
 					budget := min(32, m.policy.ScanEntryBudget-m.scanEntries, m.policy.MaxPending-len(m.pending), m.policy.MaxPending-len(m.changes))
 					count := 0
@@ -767,9 +807,16 @@ func (m *rootMonitor) run(ctx context.Context) {
 			if len(m.history)+len(m.changes) >= 128 {
 				interval = 500 * time.Millisecond
 			}
+			if len(m.changes) == 0 && len(m.history) == 0 && m.registration.active() && !m.hardGap {
+				interval = 5 * time.Second
+			}
+			if m.state.VerifiedMS > m.lastFlush.UnixMilli() {
+				interval = 0
+			}
 			if m.dirty && now.Sub(m.lastFlush) >= interval {
 				m.flush()
 			}
+			m.saveIndex(ctx, false)
 		}
 	}
 }

@@ -458,6 +458,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, "internal_error")
 		}
 	}()
+	if r.Header.Get("Range") != "" || r.ContentLength > 65536 || r.ContentLength < 0 || strings.HasSuffix(r.URL.Path, "/content") {
+		defer s.monitor.Foreground()()
+	}
 	s.handler.ServeHTTP(w, r)
 }
 

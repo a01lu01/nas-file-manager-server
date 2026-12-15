@@ -59,9 +59,11 @@ type WatchDirectory struct {
 }
 
 const (
-	MaxWatchDirectories      = 16384
-	MaxTotalWatchDirectories = 65536
-	RecommendedSystemWatches = 131072
+	DefaultWatchDirectories      = 16384
+	DefaultTotalWatchDirectories = 65536
+	MaxWatchDirectories          = 32768
+	MaxTotalWatchDirectories     = 98304
+	RecommendedSystemWatches     = 131072
 )
 
 type FileMonitoring struct {
@@ -78,10 +80,10 @@ type FileMonitoring struct {
 
 func (p *FileMonitoring) Defaults() {
 	if p.MaxTotalDirectories == 0 {
-		p.MaxTotalDirectories = MaxTotalWatchDirectories
+		p.MaxTotalDirectories = DefaultTotalWatchDirectories
 	}
 	if p.MaxDirectories == 0 {
-		p.MaxDirectories = MaxWatchDirectories
+		p.MaxDirectories = DefaultWatchDirectories
 	}
 	if p.MaxPending == 0 {
 		p.MaxPending = 512

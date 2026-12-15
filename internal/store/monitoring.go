@@ -12,26 +12,32 @@ import (
 )
 
 type MonitorState struct {
-	RootID                string
-	Revision              string
-	RunID                 string
-	State                 string
-	WatchCount            int
-	PendingCount          int
-	GapCount              int64
-	OverflowCount         int64
-	CoalescedCount        int64
-	QueueDroppedCount     int64
-	KernelOverflowCount   int64
-	HistoryDroppedCount   int64
-	EventQueueDepth       int
-	DroppedCount          int64
-	ScannedEntries        int64
-	ReconciliationPending bool
-	ScanPaused            bool
-	GapCode               string
-	ErrorCode             string
-	UpdatedMS             int64
+	StartedMS, FirstWatchMS, RegisteredMS, VerifiedMS       int64
+	PreviousComplete, WaitingDirectories, Restored, Checked int
+	RunDropped, RunOverflows                                int64
+	YieldReason                                             string
+	SaveWaitUS, SaveWorkUS, SaveCommitUS                    int64
+	RecoveryRequired                                        bool
+	RootID                                                  string
+	Revision                                                string
+	RunID                                                   string
+	State                                                   string
+	WatchCount                                              int
+	PendingCount                                            int
+	GapCount                                                int64
+	OverflowCount                                           int64
+	CoalescedCount                                          int64
+	QueueDroppedCount                                       int64
+	KernelOverflowCount                                     int64
+	HistoryDroppedCount                                     int64
+	EventQueueDepth                                         int
+	DroppedCount                                            int64
+	ScannedEntries                                          int64
+	ReconciliationPending                                   bool
+	ScanPaused                                              bool
+	GapCode                                                 string
+	ErrorCode                                               string
+	UpdatedMS                                               int64
 }
 
 type MonitorCandidate struct {
@@ -72,7 +78,16 @@ func (s *Store) LoadMonitorState(ctx context.Context, root string) (MonitorState
 }
 
 func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items []MonitorCandidate, changes []MonitorChange, policy config.FileMonitoring) (int64, error) {
+	return s.SaveMonitorMeasured(ctx, &state, items, changes, policy)
+}
+
+// SaveMonitorMeasured keeps progress-only writes independent of history size.
+func (s *Store) SaveMonitorMeasured(ctx context.Context, sample *MonitorState, items []MonitorCandidate, changes []MonitorChange, policy config.FileMonitoring) (int64, error) {
+	state := *sample
+	start := time.Now()
 	tx, err := s.db.BeginTx(ctx, nil)
+	sample.SaveWaitUS = time.Since(start).Microseconds()
+	work := time.Now()
 	if err != nil {
 		return 0, err
 	}
@@ -155,19 +170,22 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			return 0, err
 		}
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM monitor_candidates WHERE root_id=? AND id IN
+	var dropped int64
+	if len(items) > 0 {
+		result, err := tx.ExecContext(ctx, `DELETE FROM monitor_candidates WHERE root_id=? AND id IN
 	 (SELECT id FROM monitor_candidates WHERE root_id=? ORDER BY updated_ms DESC,id DESC LIMIT -1 OFFSET ?)`, state.RootID, state.RootID, policy.MaxCandidates)
-	if err != nil {
-		return 0, err
-	}
-	dropped, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if dropped > 0 {
-		state.DroppedCount += dropped
-		state.ReconciliationPending = true
-		state.GapCode = "candidate_limit"
+		if err != nil {
+			return 0, err
+		}
+		dropped, err = result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		if dropped > 0 {
+			state.DroppedCount += dropped
+			state.ReconciliationPending = true
+			state.GapCode = "candidate_limit"
+		}
 	}
 	var videoCursor videoEventCursor
 	if len(changes) > 0 {
@@ -227,8 +245,10 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			return 0, err
 		}
 	}
-	if err := pruneMonitorChanges(ctx, tx, state.RootID, policy, time.Now()); err != nil {
-		return 0, err
+	if len(changes) > 0 || state.State == "stopped" {
+		if err := pruneMonitorChanges(ctx, tx, state.RootID, policy, time.Now()); err != nil {
+			return 0, err
+		}
 	}
 	body, err := json.Marshal(state)
 	if err != nil {
@@ -238,7 +258,11 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 	if err != nil {
 		return 0, err
 	}
-	return dropped, tx.Commit()
+	sample.SaveWorkUS = time.Since(work).Microseconds()
+	commit := time.Now()
+	err = tx.Commit()
+	sample.SaveCommitUS = time.Since(commit).Microseconds()
+	return dropped, err
 }
 
 func (s *Store) ListMonitorCandidates(ctx context.Context, root, revision string, before int64, beforeID string, limit int) ([]MonitorCandidate, error) {

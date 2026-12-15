@@ -30,7 +30,12 @@ type MonitorSelection struct {
 
 // Settings contains administrator choices over roots and mounts already
 // provisioned in the deployment configuration.
+type WatchBudgets struct {
+	Root  int `json:"root"`
+	Total int `json:"total"`
+}
 type Settings struct {
+	WatchBudgets      *WatchBudgets                   `json:"watch_budgets,omitempty"`
 	MediaFilters      *MediaFilters                   `json:"media_filters,omitempty"`
 	MediaSince        map[string]int64                `json:"media_since,omitempty"`
 	RecordingSuffixes *[]string                       `json:"recording_suffixes,omitempty"`

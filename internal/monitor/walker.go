@@ -71,22 +71,26 @@ func (w *directoryWalk) cancelScope(scope string) {
 }
 
 func openDirectory(root *files.Root, name string) (files.File, error) {
+	f, _, err := openChecked(root, name)
+	return f, err
+}
+func openChecked(root *files.Root, name string) (files.File, string, error) {
 	if err := root.Check(name); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	file, err := root.FS.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	info, err := file.Stat()
 	if err != nil || !info.IsDir() {
 		file.Close()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return nil, files.ErrUnsupported
+		return nil, "", files.ErrUnsupported
 	}
-	return file, nil
+	return file, files.Describe(info).Identity, nil
 }
 
 func (m *rootMonitor) directoryGap(err error) {
@@ -104,11 +108,29 @@ func (m *rootMonitor) registerBatch(ctx context.Context) {
 	if !w.active() {
 		return
 	}
-	deadline := time.Now().Add(5 * time.Millisecond)
+	steps, span := m.registrationSteps, 5*time.Millisecond
+	if m.pool != nil {
+		select {
+		case m.pool <- struct{}{}:
+			defer func() { <-m.pool }()
+		default:
+			m.state.YieldReason = "other_roots"
+			return
+		}
+		if m.interval() < 100*time.Millisecond {
+			steps = 128
+			span = 12 * time.Millisecond
+		}
+	}
+	deadline := time.Now().Add(span)
 	budget := 512
-	for i := 0; i < m.registrationSteps && budget > 0 && w.active(); i++ {
+	for i := 0; i < steps && budget > 0 && w.active(); i++ {
 		if ctx.Err() != nil || (i > 0 && (m.source.Metrics().Depth > 0 || time.Now().After(deadline))) {
 			break
+		}
+		if len(m.seed) > 0 {
+			m.restoreOne()
+			continue
 		}
 		budget -= w.step(m, false, min(budget, 32))
 	}
@@ -131,7 +153,7 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 			delete(w.queued, w.current)
 			return 0
 		}
-		file, err := openDirectory(root, relative)
+		file, identity, err := openChecked(root, relative)
 		if err != nil {
 			delete(w.queued, w.current)
 			if m.invalidateMount(w.current) || !errors.Is(err, os.ErrNotExist) {
@@ -140,13 +162,6 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 			return 0
 		}
 		w.file = file
-		info, err := file.Stat()
-		if err != nil {
-			w.close()
-			delete(w.queued, w.current)
-			return 0
-		}
-		identity := files.Describe(info).Identity
 		if previous, exists := w.visited[identity]; exists {
 			w.close()
 			delete(w.queued, w.current)
@@ -163,7 +178,8 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 		}
 		w.visited[identity] = w.current
 		if !scan {
-			m.addWatch(w.current, file)
+			m.state.Checked++
+			m.addWatch(w.current, file, identity)
 		}
 	}
 	if len(w.entries) == 0 {
@@ -191,7 +207,7 @@ func (w *directoryWalk) step(m *rootMonitor, scan bool, budget int) int {
 			continue
 		}
 		if entry.IsDir() {
-			if !scan && len(m.watches)+len(w.queue) >= m.policy.MaxDirectories {
+			if !scan && len(w.visited)+len(w.queue) >= m.policy.MaxDirectories {
 				m.gap("watch_limit", false)
 				continue
 			}

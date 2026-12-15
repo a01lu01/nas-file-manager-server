@@ -1,6 +1,13 @@
 export type Language = 'en' | 'zh-CN' | 'zh-HK';
 
 const en = {
+  watchCapacity: "Per root {root} · total {total} · available {free} · other watches {other}",
+  watchRootQuota: "Per root (up to 32,768)",
+  watchServiceQuota: "Service total (up to 98,304)",
+  watchEstimate: "New folder counts are unknown until checked. Apply and restart to change NFM limits only.",
+  watchDetail: "Last complete {previous} · queued {waiting} · restored {restored} · checked {checked} · {seconds}s",
+  watchRecheck: "Reconciliation pending",
+  watchYield: "Yielding to other work",
   mfInFlight: "Reserved for uploads",
   mfVerified: "Verified files",
   mfThisPage: "This page can release {quota} of quota and remove up to {disk} of file data.",
@@ -930,6 +937,13 @@ const en = {
 
 type Key = keyof typeof en;
 const cn: Record<Key, string> = {
+  watchCapacity: "单范围 {root} · 总额度 {total} · 预计余量 {free} · 独立监听 {other}",
+  watchRootQuota: "单范围上限（最多 32,768）",
+  watchServiceQuota: "服务总量（最多 98,304）",
+  watchEstimate: "新目录规模待核对，余量按当前登记数估算。应用并重启后生效，仅调整 NFM 自身额度。",
+  watchDetail: "上次完整 {previous} · 等待 {waiting} · 已恢复 {restored} · 已复核 {checked} · {seconds} 秒",
+  watchRecheck: "历史变动待补查",
+  watchYield: "正在让出资源",
   mfInFlight: "回传中预约",
   mfVerified: "已核验成品",
   mfThisPage: "本页可回收 {quota} 额度，预计移除 {disk} 暂存数据。",
@@ -1838,6 +1852,13 @@ const cn: Record<Key, string> = {
 };
 
 const hk: Record<Key, string> = {
+  watchCapacity: "單一範圍 {root} · 總配額 {total} · 預計餘額 {free} · 獨立監察 {other}",
+  watchRootQuota: "單一範圍上限（最多 32,768）",
+  watchServiceQuota: "服務總量（最多 98,304）",
+  watchEstimate: "新資料夾數量待核對，餘額按目前登記數估算。套用並重新啟動後生效，僅調整 NFM 本身的配額。",
+  watchDetail: "上次完整 {previous} · 等候 {waiting} · 已還原 {restored} · 已核對 {checked} · {seconds} 秒",
+  watchRecheck: "歷史變動待核對",
+  watchYield: "正在讓出資源",
   mfInFlight: "回傳中預留",
   mfVerified: "已核實成品",
   mfThisPage: "本頁可回收 {quota} 配額，預計移除 {disk} 暫存資料。",

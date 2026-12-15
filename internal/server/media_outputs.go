@@ -66,22 +66,28 @@ func (s *Server) outputAccess(w http.ResponseWriter, r *http.Request, ctx contex
 
 func (a mediaOutputAccess) name() string { return a.check.ID + "-" + a.check.AttemptID + ".mp4" }
 
-func (s *Server) mediaOutputHasSpace(size int64) error {
+func (s *Server) mediaDiskFree() (int64, error) {
 	f, err := s.mediaOutput.FS.Open(".")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
 	var stat syscall.Statfs_t
 	fd, ok := f.(interface{ Fd() uintptr })
 	if !ok {
-		return files.ErrUnsupported
+		return 0, files.ErrUnsupported
 	}
 	if err := syscall.Fstatfs(int(fd.Fd()), &stat); err != nil {
+		return 0, err
+	}
+	return int64(stat.Bavail) * int64(stat.Bsize), nil
+}
+func (s *Server) mediaOutputHasSpace(size int64) error {
+	free, err := s.mediaDiskFree()
+	if err != nil {
 		return err
 	}
 	reserve := s.config.MediaVerification.OutputStorage.ReserveBytes
-	free := int64(stat.Bavail) * int64(stat.Bsize)
 	if free < reserve || size > free-reserve {
 		return syscall.ENOSPC
 	}
@@ -114,9 +120,24 @@ func (s *Server) reserveMediaOutput(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
+	unlock, err := s.uploadLocks.acquire(ctx, "media-capacity")
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	defer unlock()
 	// Existing reservations remain queryable when a disk becomes full.
 	if _, err := s.store.GetMediaOutput(ctx, access.check); errors.Is(err, store.ErrNotFound) {
-		if err := s.mediaOutputHasSpace(body.Size); err != nil {
+		if err := s.releaseEmptyHolds(ctx, time.Now().UnixMilli()); err != nil {
+			mediaCheckFailure(w, r, err)
+			return
+		}
+		usage, err := s.store.OutputUsage(ctx)
+		if err != nil {
+			mediaCheckFailure(w, r, err)
+			return
+		}
+		if err := s.mediaOutputHasSpace(body.Size + usage.Reserved - usage.Written); err != nil {
 			fail(w, r, files.Code(err))
 			return
 		}
@@ -331,6 +352,8 @@ func (s *Server) openSealedMediaOutput(check store.MediaCheck, out store.MediaOu
 		return nil, "media_output_not_ready"
 	}
 	name := (mediaOutputAccess{check: check}).name()
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
 	file, info, err := s.mediaOutput.OpenRegular(name)
 	if err != nil {
 		return nil, files.Code(err)
@@ -339,7 +362,18 @@ func (s *Server) openSealedMediaOutput(check store.MediaCheck, out store.MediaOu
 		file.Close()
 		return nil, "media_output_changed"
 	}
-	return file, ""
+	if s.outputReaders == nil {
+		s.outputReaders = make(map[string]int)
+	}
+	s.outputReaders[name]++
+	return &outputReader{File: file, onClose: func() {
+		s.outputMu.Lock()
+		defer s.outputMu.Unlock()
+		s.outputReaders[name]--
+		if s.outputReaders[name] == 0 {
+			delete(s.outputReaders, name)
+		}
+	}}, ""
 }
 
 func (s *Server) readMediaOutput(w http.ResponseWriter, r *http.Request) {

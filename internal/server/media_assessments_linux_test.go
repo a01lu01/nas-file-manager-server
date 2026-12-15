@@ -498,6 +498,27 @@ func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShare
 	if code != 200 || json.Unmarshal(data, &published) != nil || !published.Published || published.ID != first.VideoID || published.Cleanup != "" {
 		t.Fatal("placement publication", code, string(data))
 	}
+	// Only the generated private copy is eligible after the retention period.
+	holds, err := f.app.store.OutputHolds(t.Context(), 0, 10, 0)
+	if err != nil || len(holds) != 1 || holds[0].Target != result.TargetPath {
+		t.Fatal("placement accounting", holds, err)
+	}
+	h := holds[0]
+	auth := requestAuth{principal: f.cfg.Principals[1]}
+	if p := f.app.outputPlan(t.Context(), auth, h, time.Now().UnixMilli()); p.Reason != "retained" || p.Proof != "" {
+		t.Fatal(p)
+	}
+	future := time.Now().Add(48 * time.Hour).UnixMilli()
+	p := f.app.outputPlan(t.Context(), auth, h, future)
+	if p.Reason != "placed" || p.Proof == "" {
+		t.Fatal("no eligible placement", p)
+	}
+	if err := f.app.executeReclaim(t.Context(), h, p, future); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := f.app.store.OutputUsage(t.Context()); err != nil || u.Reserved != 0 {
+		t.Fatal(u, err)
+	}
 	original := filepath.Join(f.root, filename)
 	if have, err := os.ReadFile(original); err != nil || !bytes.Equal(have, src) {
 		t.Fatal("source changed during publication", err)

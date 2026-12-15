@@ -77,6 +77,8 @@ type Server struct {
 	mediaReaders     chan struct{}
 	fleet            nodeFleet
 	mediaOutput      *files.Root
+	outputMu         sync.Mutex
+	outputReaders    map[string]int
 	videoShareKey    []byte
 	deferredKey      []byte
 	videoStreams     chan struct{}
@@ -311,6 +313,8 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/media-worker/node/heartbeat", s.nodeHeartbeat)
 	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/yield", s.yieldMediaCheck)
 	s.mux.HandleFunc("GET /api/v1/admin/media-center", s.mediaCenter)
+	s.mux.HandleFunc("GET /api/v1/admin/media-center/storage", s.mediaStorage)
+	s.mux.HandleFunc("POST /api/v1/admin/media-center/storage", s.reclaimMediaStorage)
 	s.mux.HandleFunc("POST /api/v1/admin/media-center", s.manageMedia)
 	s.mux.HandleFunc("POST /api/v1/media-checks/claim", s.claimMediaCheck)
 	s.mux.HandleFunc("GET /api/v1/media-tasks", s.listAutomaticMedia)

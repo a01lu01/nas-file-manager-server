@@ -1,6 +1,6 @@
 # NFM Media 控制台
 
-0.2.0 · 构建 6，2026-12-12。现场控制台和 Server 已运行构建 6。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
+0.2.0 · 构建 7，2026-12-15。线上 [Server 构建 7](server-build7.md) 已确认，专用 Worker 最近一次部署记录为构建 6。此处的 Worker 构建 7 已在本地验证，尚未部署。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
 
 ## 从哪里开始
 
@@ -92,6 +92,13 @@ go vet ./...
 go test -race ./...
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o nfm-media-worker .
 ```
+
+## 构建 7 验证记录
+
+- **暂停与停用**。暂停仅阻止接收新任务，在途任务仍按租约执行。停用后，Server 6 和 7 在能力查询中移除媒体处理权限。旧 Worker 随即停止申请任务，但会显示“等待上报”，本机计算可能继续到下一次续租。
+- **本机响应**。构建 7 在心跳发现已绑定的同一 Server 返回有效能力列表且撤回媒体处理权限时，显示“节点已停用”并取消在途任务。首次未获授权、能力列表缺失或格式不完整、临时网络中断均不会据此判为停用。恢复授权后重新核对原绑定，已取消的执行上下文保持失效。
+- **隔离联调**。在 Mac 上通过临时 HTTPS 实例连接实际 Server 与 Worker 代码。复现了 Worker 构建 6 的状态偏差，构建 7 已通过登记、预设确认、空队列领取、观察时心跳加速、本机暂停与重启、服务端暂停、停用和重新启用。受管模式和观察模式均有单独的撤权回归。没有在现场停用节点或派发任务。
+- **测试边界**。Worker 本地竞态测试 54 项通过，3 项依赖 Linux 或特定运行环境的测试跳过。Go vet 和 Linux amd64 交叉编译通过。现场进程、真实素材和 GPU 转码仍需另行确认。
 
 ## 构建 6 验证记录
 

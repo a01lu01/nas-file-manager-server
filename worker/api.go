@@ -223,6 +223,10 @@ func serverFault(r *http.Response) error {
 }
 
 func (c *apiClient) instance(ctx context.Context) (string, error) {
+	return c.discoverInstance(ctx, "")
+}
+
+func (c *apiClient) discoverInstance(ctx context.Context, bound string) (string, error) {
 	resp, err := c.request(ctx, http.MethodGet, apiPrefix+"/capabilities", nil)
 	if err != nil {
 		return "", err
@@ -239,7 +243,19 @@ func (c *apiClient) instance(ctx context.Context) (string, error) {
 	if err := decodeLimited(resp.Body, &info); err != nil {
 		return "", err
 	}
-	if info.API != 1 || !hexToken(info.ID, 32) || !slices.Contains(info.Capabilities, "media.verification.worker") {
+	if info.API != 1 || !hexToken(info.ID, 32) || info.Capabilities == nil || slices.Contains(info.Capabilities, "") {
+		return "", fault("worker_capability_missing")
+	}
+	if bound != "" && bound != info.ID {
+		return "", fault("node_identity_mismatch")
+	}
+	if !slices.Contains(info.Capabilities, "media.verification.worker") {
+		// A disabled node still authenticates on Server 6/7, but loses
+		// worker access before it can receive the disabled heartbeat.
+		// Only a complete capability list from the bound server is decisive.
+		if bound != "" {
+			return "", fault("node_disabled")
+		}
 		return "", fault("worker_capability_missing")
 	}
 	c.nodes = slices.Contains(info.Capabilities, nodeCapability)

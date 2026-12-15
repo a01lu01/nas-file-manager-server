@@ -248,3 +248,88 @@ func TestManualIntakeClaimPayload(t *testing.T) {
 		t.Fatal("unexpected registration")
 	}
 }
+
+// Server 6/7 removes media.verification.worker from the capability list
+// before the disabled worker can post its next heartbeat.
+func TestBoundNodeCapabilityWithdrawal(t *testing.T) {
+	for _, protocol := range []string{"managed", "observe"} {
+		t.Run(protocol, func(t *testing.T) {
+			w := testNodeWork(t, protocol)
+			n := w.node
+			ready := allowedReply(n)
+			const (
+				withdrawn int32 = iota
+				missing
+				nullList
+				invalidItem
+				noProtocol
+				enabled
+				otherInstance
+			)
+			var step, posts atomic.Int32
+			client := testAPI(t, func(resp http.ResponseWriter, req *http.Request) {
+				if strings.HasSuffix(req.URL.Path, "/capabilities") {
+					doc := map[string]any{"api_version": 1, "instance_id": testInstance}
+					switch step.Load() {
+					case withdrawn:
+						doc["capabilities"] = []string{}
+					case missing:
+						// Missing field: not an explicit withdrawal.
+					case nullList:
+						doc["capabilities"] = nil
+					case invalidItem:
+						doc["capabilities"] = []any{nil}
+					case noProtocol:
+						doc["capabilities"] = []string{"media.verification.worker"}
+					case enabled:
+						doc["capabilities"] = []string{"media.verification.worker", nodeCapability}
+					case otherInstance:
+						doc["instance_id"] = strings.Repeat("e", 32)
+						doc["capabilities"] = []string{}
+					}
+					json.NewEncoder(resp).Encode(doc)
+					return
+				}
+				if !strings.HasSuffix(req.URL.Path, nodeRoute) || step.Load() != enabled {
+					t.Error("unexpected request", req.URL.Path)
+				}
+				posts.Add(1)
+				json.NewEncoder(resp).Encode(ready)
+			})
+			ctx := t.Context()
+			w.beat(ctx, client)
+			if s := n.state(time.Now()); s.State != "waiting" || s.Reason != "worker_capability_missing" {
+				t.Fatalf("unbound worker: %+v", s)
+			}
+			step.Store(enabled)
+			w.beat(ctx, client)
+			live, detach, err := n.attach(ctx, testInstance)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer detach()
+			for _, invalid := range []int32{missing, nullList, invalidItem, noProtocol} {
+				step.Store(invalid)
+				w.beat(ctx, client)
+				if n.canStart("verification") || live.Err() != nil || n.state(time.Now()).State != "waiting" {
+					t.Fatalf("unexpected revocation on incomplete negotiation %d", invalid)
+				}
+			}
+			step.Store(withdrawn)
+			w.beat(ctx, client)
+			if s := n.state(time.Now()); s.State != "disabled" || s.Reason != "node_disabled" || codeOf(context.Cause(live)) != "node_disabled" || posts.Load() != 1 {
+				t.Fatalf("withdrawal did not stop the active attempt: %+v", s)
+			}
+			step.Store(enabled)
+			w.beat(ctx, client)
+			if !n.canStart("verification") || !n.owns(testNode) || live.Err() == nil || posts.Load() != 2 {
+				t.Fatal("must recover the binding without reviving cancelled work")
+			}
+			step.Store(otherInstance)
+			w.beat(ctx, client)
+			if s := n.state(time.Now()); s.Reason != "node_identity_mismatch" {
+				t.Fatalf("foreign instance: %+v", s)
+			}
+		})
+	}
+}

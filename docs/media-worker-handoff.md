@@ -4,6 +4,8 @@
 
 ## 下一轮交接
 
+2026-12-15，已核对 [Server 构建 7](server-build7.md) 线上版本。媒体机[构建 7 停用处理修复](media-console.md)通过隔离联调，尚未部署。升级时先检查当前节点、预设修订和在途任务，保留原身份、密钥和工作区。
+
 构建 6 的媒体机改动已完成隔离验证，默认沿用原直连协议。请先看[节点接入说明和实测](media-worker-node-draft.md)及[可供接口测试使用的样例](../worker/testdata/node-v1-draft.json)。现场已接入受管协议，见[联合部署记录](media-center-build6.md#现场切换记录)。
 
 2026-12-12，已确定由 NFM Server 统一调度。专用媒体机与办公室 Worker 各自直连 Server。下一轮从[两侧对接清单](media-worker-next-round.md#2-给-server-agent-的对接清单)开始，先确认样例、身份、任务尝试、预设修订及兼容规则。媒体机侧与 Server 侧分别开发和提交。构建 5 及其工作区已保留用于回退，一体机双容器已纳入[下一轮部署计划](media-worker-next-round.md#4-一体机部署计划)。

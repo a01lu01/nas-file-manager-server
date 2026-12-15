@@ -172,16 +172,13 @@ func (w *workArea) acceptReply(start time.Time, id string, r nodeReply) error {
 func (w *workArea) heartbeat(ctx context.Context, api *apiClient) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	id, err := api.instance(ctx)
-	if err != nil {
-		return err
-	}
 	n := w.node
 	n.mu.RLock()
 	bound := n.identity.Instance
 	n.mu.RUnlock()
-	if bound != "" && bound != id {
-		return fault("node_identity_mismatch")
+	id, err := api.discoverInstance(ctx, bound)
+	if err != nil {
+		return err
 	}
 	if !api.nodes {
 		if bound != "" || n.managed() {

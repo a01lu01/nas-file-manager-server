@@ -53,6 +53,24 @@ func TestAutomaticMediaAssessmentWithLocalFFprobe(t *testing.T) {
 		},
 	}}}
 	cfg.FileMonitoring.Defaults()
+	early := os.Getenv("NFM_TEST_EARLY") == "1"
+	adaptive := os.Getenv("NFM_TEST_PACING") == "1"
+	if early || adaptive {
+		db, err := store.Open(cfg.DataDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := json.Marshal(config.Settings{MediaFilters: &config.MediaFilters{Plan: &config.MediaPlan{
+			Global: config.MediaOptions{Early: &early}, Adaptive: adaptive, Ceiling: 12, Floor: 2, Busy: 1, Cool: 1,
+		}}})
+		ok, e := db.WriteSettings(t.Context(), "", string(settings))
+		if e != nil || !ok {
+			t.Fatal(ok, e)
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	app, err := New(cfg, "")
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +96,20 @@ func TestAutomaticMediaAssessmentWithLocalFFprobe(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(samples, name))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if early && name == "suitable.mp4" {
+			padding := make([]byte, 6<<20)
+			binary.BigEndian.PutUint32(padding, uint32(len(padding)))
+			copy(padding[4:8], "free")
+			if os.Getenv("NFM_EARLY_TAIL") == "1" {
+				pos := bytes.Index(data, []byte("moov")) - 4
+				if pos < 0 || pos < len(data)/2 {
+					t.Fatal("need tail fixture")
+				}
+				data = append(append(append([]byte{}, data[:pos]...), padding...), data[pos:]...)
+			} else {
+				data = append(data, padding...)
+			}
 		}
 		if err := os.WriteFile(filepath.Join(directory, name), data, 0600); err != nil {
 			t.Fatal(err)
@@ -209,19 +241,33 @@ func TestAutomaticMediaAssessmentWithLocalFFprobe(t *testing.T) {
 		t.Fatal("lost first report receipt was not propagated", state)
 	}
 	outcomes := map[string]bool{}
+	var saved int64
 	for range 3 {
 		state, outcome, id := run(false)
 		if state != "report_recorded" {
 			t.Fatal("Worker did not record assessment", state, outcome)
 		}
 		outcomes[outcome] = true
+		if early && outcome == "skip" {
+			job, err := app.store.AutomaticMediaCheck(t.Context(), "test", id)
+			if err != nil || job.Report == nil || job.Report.Assessment == nil || !job.Report.Assessment.Partial {
+				t.Fatal("expected a bounded decision", err)
+			}
+			a := job.Report.Assessment
+			saved = a.Source.SizeBytes - a.RangeBytes
+			if saved <= 0 || a.RangeRequests > 8 || a.RangeBytes > 4<<20 || a.Source.TransferSHA != "" {
+				t.Fatal("partial evidence")
+			}
+			t.Logf("partial decision ranges=%d bytes=%d saved=%d", a.RangeRequests, a.RangeBytes, saved)
+		}
+
 		reports, err := filepath.Glob(filepath.Join(root, id, "*", "source.media"))
 		if err != nil || (len(reports) == 1) != (outcome == "encode_recommended") {
 			t.Fatal("recommended sources must retain the verified copy", outcome, reports, err)
 		}
 	}
 	if state, _, _ := run(false); state != "no_task" || !outcomes["skip"] || !outcomes["encode_recommended"] || !outcomes["needs_review"] ||
-		bytesRead.Load() != inputBytes || forbiddenPaths.Load() != 0 || !lostReceipt.Load() {
+		bytesRead.Load() != inputBytes-saved || forbiddenPaths.Load() != 0 || !lostReceipt.Load() {
 		t.Fatal("automatic scope, replay or output isolation failed", state, outcomes, bytesRead.Load(), inputBytes, forbiddenPaths.Load())
 	}
 }

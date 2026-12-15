@@ -285,9 +285,7 @@ func (s *Store) AddHistoryMetadata(ctx context.Context, root string, items []Mon
 		if item.RootID != root || !validMediaDigest(item.Version) || item.Identity == "" || item.Signal != "history_selected" || item.MediaReady || item.WriteClosed {
 			return 0, ErrConflict
 		}
-		if n+total >= limit {
-			return 0, ErrQueueFull
-		}
+
 		raw, _ := json.Marshal(item)
 		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO monitor_candidates(id,root_id,revision,path,updated_ms,record_json) VALUES(?,?,?,?,?,?)`, item.ID, item.RootID, item.Revision, item.Path, item.ObservedMS, string(raw))
 		if err != nil {
@@ -295,6 +293,9 @@ func (s *Store) AddHistoryMetadata(ctx context.Context, root string, items []Mon
 		}
 		count, _ := res.RowsAffected()
 		total += int(count)
+		if n+total > limit {
+			return 0, ErrQueueFull
+		}
 	}
 	return total, tx.Commit()
 }

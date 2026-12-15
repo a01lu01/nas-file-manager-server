@@ -32,6 +32,7 @@ export function MediaSection({ t, config, busy, filters, onFilters }: MediaSecti
   const [name, type] = useState('');
   const [picker, pick] = useState(false);
   const [removing, remove] = useState<Folder>();
+  const [created, setCreated] = useState('');
   const label = (id: string) => config.roots.find(r => r.id === id)?.label || id;
   const target = root && ids.includes(root) ? root : ids[0];
   const prefix = scope(config,target);
@@ -67,7 +68,8 @@ export function MediaSection({ t, config, busy, filters, onFilters }: MediaSecti
           const other=resolve(plan,f.root,f.directory,f);
           const applied=resolve(plan,f.root,f.directory);
           const inactive=!ids.includes(f.root) || !inside(scope(config,f.root),f.directory);
-          return <details className="mp-group" key={JSON.stringify([f.root,f.directory])}>
+          const key=JSON.stringify([f.root,f.directory]);
+          return <details className="mp-group" key={key} open={key===created || undefined}>
             <summary>{label(f.root)} / {f.directory} · {inactive ? t('settingsFolderUnavailable') : t(modeKey(applied.mode))} · {applied.profile?.name}</summary>
             {!inactive && <RuleFields t={t} config={config} parent={other} value={f.options}
               change={options=>update(entries.map((x,n)=>n===i?{...x,options}:x))}/>}
@@ -95,6 +97,7 @@ export function MediaSection({ t, config, busy, filters, onFilters }: MediaSecti
             {vol && <button type="button" className="button" onClick={()=>pick(true)}>{t('settingsBrowseFolders')}</button>}
             <button type="button" className="button" onClick={()=>add(false)}>{t('cancel')}</button>
             <button type="button" className="primary" disabled={!valid || duplicate || !target} onClick={()=>{
+              setCreated(JSON.stringify([target,path]));
               update([...entries,{root:target,directory:path,options:{}}]);add(false);type('');
             }}>{t('mpAdd')}</button>
             {duplicate && <span>{t('mpDuplicate')}</span>}
@@ -107,7 +110,8 @@ export function MediaSection({ t, config, busy, filters, onFilters }: MediaSecti
       <CardHeading icon={SlidersHorizontal} title={t('mpService')} description={t('mpScope')}/>
       <fieldset className="settings-card-body mf-fields" disabled={disabled}>
         {(['aggregate','adaptive'] as const).map(k=><label key={k} className="settings-toggle-row">
-          <span className="settings-toggle-text"><strong>{t('mp_'+k)}</strong><span>{t('mpHint_'+k)}</span></span>
+          <span className="settings-toggle-text"><strong>{t('mp_'+k)}</strong><span>{t('mpHint_'+k)}</span>
+            {k==='adaptive' && <span>{t('mpBypass')}</span>}</span>
           <span className="settings-switch"><input type="checkbox" role="switch" checked={plan[k] ?? k==='aggregate'}
             onChange={e=>save(k==='adaptive'?{...speed,adaptive:e.target.checked}:{aggregate:e.target.checked})}/>
             <span className="settings-switch-track" aria-hidden="true"/></span>

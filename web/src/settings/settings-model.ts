@@ -111,7 +111,7 @@ export interface SettingsResponse {
     quota?: { root_limit?:number; other?:number; registered:number; limit:number; system_limit:number; recommended:number; can_raise:boolean };
   };
   monitor_mounts: { id: string; root_id: string; prefix: string }[];
-  media_presets?: ProfileRef[];
+  media_presets?: (ProfileRef & {settings?: {max_short_edge?: number; max_fps?: number}})[];
   media_profiles?: Record<string,ProfileRef>;
   media_defaults: Record<string, string>;
   recording_defaults?: string[];

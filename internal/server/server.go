@@ -27,7 +27,7 @@ import (
 	"github.com/a01lu01/nas-file-manager-server/internal/webui"
 )
 
-const Version = "0.2.2"
+const Version = "0.2.3"
 
 var BuildNumber = "1"
 

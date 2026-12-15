@@ -15,7 +15,9 @@ export function RuleFields({ t, value, parent, config, change }: Props) {
     .filter((p,i,all) => all.findIndex(x => x.name === p.name && x.revision === p.revision) === i);
   const update = (patch: Options) => change({ ...value, ...patch });
   const size = (patch: MediaFilter) => update({ size: { ...value.size, ...patch } });
-  const criteria = v.criteria || defaults;
+  const settings = config.media_presets?.find(p=>p.revision===v.profile?.revision && p.name===v.profile?.name)?.settings;
+  const supported = 9 | (!settings || settings.max_short_edge ? 2 : 0) | (!settings || settings.max_fps ? 4 : 0);
+  const criteria = v.criteria || {...defaults, triggers:supported};
   const condition = (patch: Partial<Criteria>) => update({ criteria: { ...criteria, ...patch } });
   const revert = (key: keyof Options) => parent && value[key] !== undefined ?
     <button type="button" className="text-button" onClick={() => update({ [key]:undefined })}>{t('mpInherit')}</button> : null;
@@ -74,11 +76,13 @@ export function RuleFields({ t, value, parent, config, change }: Props) {
         </div>
         {criteria.match!=='eligible' && <div className="mf-actions">
           {[2,4,8].map(bit=><label key={bit} className="mf-check">
-            <input type="checkbox" checked={!!((criteria.triggers || 0)&bit)} onChange={()=>condition({triggers:(criteria.triggers || 0)^bit})}/>
+            <input type="checkbox" disabled={!(supported&bit) && !((criteria.triggers || 0)&bit)} checked={!!((criteria.triggers || 0)&bit)} onChange={()=>condition({triggers:(criteria.triggers || 0)^bit})}/>
             {t('mpBit_'+bit)}</label>)}
+          {!!((criteria.triggers || 0)&~supported) && <span role="alert">{t('mpUnavailable')}</span>}
           {!criteria.triggers && <span role="alert">{t('mpNoTrigger')}</span>}
         </div>}
         {revert('criteria')}
+        {!parent && value.criteria && <button type="button" className="text-button" onClick={()=>update({criteria:undefined})}>{t('mpOriginal')}</button>}
       </div>
     </details>
     <div className="mf-grid">

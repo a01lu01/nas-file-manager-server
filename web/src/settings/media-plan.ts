@@ -67,6 +67,8 @@ export function validPlan(c: SettingsResponse, p?: MediaPlan) {
     const s = v.size, a = v.criteria;
     if ((s?.min_bytes ?? 1) <= 0 || (s?.skip_bitrate_bps ?? 1) <= 0 ||
         (s?.max_bytes && s.max_bytes < (s.min_bytes || 1))) return false;
+    const limits=c.media_presets?.find(x=>x.name===v.profile?.name && x.revision===v.profile?.revision)?.settings;
+    if (limits && ((a?.triggers || 0) & 2 && !limits.max_short_edge || (a?.triggers || 0) & 4 && !limits.max_fps)) return false;
     if (v.notify && (!c.media_mail || (!v.to && !c.media_mail_default))) return false;
     if (v.cleanup && !range(v.hours ?? 24,1,8760) || v.saving && !range(v.minimum ?? 15,0,100)) return false;
     if (a && ((a.max_seconds && a.max_seconds < (a.min_seconds || 0)) ||

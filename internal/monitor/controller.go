@@ -45,6 +45,7 @@ type pendingFile struct {
 }
 
 type rootMonitor struct {
+	discovery historyWalk
 	recovery
 	total               *atomic.Int64
 	root                *files.Root
@@ -722,6 +723,7 @@ func (m *rootMonitor) flush() {
 
 func (m *rootMonitor) run(ctx context.Context) {
 	defer m.closeMounts()
+	defer m.discovery.close()
 	defer m.source.Close()
 	defer m.registration.close()
 	defer m.scanner.close()

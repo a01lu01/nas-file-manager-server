@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 )
@@ -63,25 +64,60 @@ func (s MediaAssessmentScope) ForPath(name string) MediaAssessmentScope {
 }
 
 type MediaEstimate struct {
-	Paused      bool           `json:"paused,omitempty"`
-	Groups      map[string]int `json:"groups,omitempty"`
-	Count       int            `json:"count"`
-	Small       int            `json:"small"`
-	Large       int            `json:"large"`
-	Unconfirmed int            `json:"unconfirmed"`
-	Excluded    int            `json:"excluded"`
-	Bytes       int64          `json:"bytes"`
-	Largest     int64          `json:"largest"`
-	Truncated   bool           `json:"truncated"`
-	Proof       string         `json:"proof"`
-	Active      string         `json:"active,omitempty"`
-	Remaining   int            `json:"remaining"`
+	Page          int            `json:"page"`
+	ManualConfirm int            `json:"manual_confirm,omitempty"`
+	EncodeCount   int            `json:"encode_count,omitempty"`
+	Paused        bool           `json:"paused,omitempty"`
+	Groups        map[string]int `json:"groups,omitempty"`
+	Count         int            `json:"count"`
+	Small         int            `json:"small"`
+	Large         int            `json:"large"`
+	Unconfirmed   int            `json:"unconfirmed"`
+	Excluded      int            `json:"excluded"`
+	Bytes         int64          `json:"bytes"`
+	Largest       int64          `json:"largest"`
+	Truncated     bool           `json:"truncated"`
+	Proof         string         `json:"proof"`
+	Active        string         `json:"active,omitempty"`
+	Remaining     int            `json:"remaining"`
 }
 
 // Estimate and authorize the exact same version set under a single
 // transaction. No directory traversal, file reads, or owner changes.
 func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, dir, action, proof string) (MediaEstimate, error) {
+	return s.HistoryPage(ctx, scope, dir, action, proof, 0, false)
+}
+
+// Pick the same revision and preset for each row that a lease would use.
+func historyAvailable(scope MediaAssessmentScope) (string, []any) {
+	args := []any{assessmentOwner}
+	if len(scope.Variants) == 0 {
+		return availableObservation, append(args, scope.RuleRevision, scope.Rule.Profile.Revision)
+	}
+	values := map[string][2]string{}
+	for _, v := range scope.Variants {
+		values[v.Rule.Directory] = [2]string{v.RuleRevision, v.Rule.Profile.Revision}
+	}
+	data, _ := json.Marshal(values)
+	sql := availableObservation
+	for i, defaultValue := range []string{scope.RuleRevision, scope.Rule.Profile.Revision} {
+		expr := `coalesce((SELECT json_extract(z.value,'$[` + string(rune('0'+i)) + `]') FROM json_each(?) z WHERE instr(c.path,z.key||'/')=1 ORDER BY length(z.key) DESC LIMIT 1),?)`
+		if i == 0 {
+			sql = strings.Replace(sql, "||':'||?)", "||':'||"+expr+")", 1)
+		} else {
+			sql = strings.Replace(sql, "'$.profile.revision')=?", "'$.profile.revision')="+expr, 1)
+		}
+		args = append(args, string(data), defaultValue)
+	}
+	return sql, args
+}
+func (s *Store) HistoryPage(ctx context.Context, scope MediaAssessmentScope, dir, action, proof string, page int, confirm bool) (MediaEstimate, error) {
 	var result MediaEstimate
+	if page < 0 || page > 100 {
+		return result, ErrConflict
+	}
+	result.Page = page
+	query, args := historyAvailable(scope)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
@@ -126,7 +162,7 @@ func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, di
 		items, _ := json.Marshal(current.Items)
 		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?) h JOIN monitor_candidates c ON h.key=c.id
  WHERE c.root_id=? AND c.revision=? AND json_extract(c.record_json,'$.MediaReady')=1 AND h.value=json_extract(c.record_json,'$.Version')
- AND (?='.' OR instr(c.path,?||'/')=1)`+availableObservation, string(items), scope.RootID, scope.RootRevision, current.Directory, current.Directory, assessmentOwner, scope.RuleRevision, rule.Profile.Revision).Scan(&result.Remaining)
+ AND (?='.' OR instr(c.path,?||'/')=1)`+query, append([]any{string(items), scope.RootID, scope.RootRevision, current.Directory, current.Directory}, args...)...).Scan(&result.Remaining)
 		if err != nil {
 			return result, err
 		}
@@ -139,9 +175,9 @@ func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, di
 		}
 		result.Active = ""
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.record_json, (1=1 `+availableObservation+`)
+	rows, err := tx.QueryContext(ctx, `SELECT c.record_json, (1=1 `+query+`)
  FROM monitor_candidates c WHERE c.root_id=? AND c.revision=? AND (?='.' OR instr(c.path,?||'/')=1)
- ORDER BY c.updated_ms DESC,c.id DESC LIMIT ?`, assessmentOwner, scope.RuleRevision, rule.Profile.Revision, scope.RootID, scope.RootRevision, dir, dir, historyLimit+1)
+ ORDER BY c.id LIMIT ? OFFSET ?`, append(args, scope.RootID, scope.RootRevision, dir, dir, historyLimit+1, page*historyLimit)...)
 	if err != nil {
 		return result, err
 	}
@@ -171,7 +207,7 @@ func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, di
 			continue
 		}
 		switch {
-		case item.State != "awaiting_verification" || !validMediaDigest(item.Version) || item.Identity == "" || (!item.MediaReady && item.Signal != "closed" && !item.WriteClosed):
+		case item.State != "awaiting_verification" || !validMediaDigest(item.Version) || item.Identity == "" || (!item.MediaReady && item.Signal != "closed" && item.Signal != "history_selected" && !item.WriteClosed):
 			result.Unconfirmed++
 		case item.SizeBytes < rule.MinBytes:
 			result.Small++
@@ -187,6 +223,12 @@ func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, di
 				result.Groups = map[string]int{}
 			}
 			result.Groups[rule.Directory]++
+			if item.Signal == "history_selected" {
+				result.ManualConfirm++
+			}
+			if rule.Dispatch == "automatic" {
+				result.EncodeCount++
+			}
 			result.Count++
 			result.Bytes += item.SizeBytes
 			result.Largest = max(result.Largest, item.SizeBytes)
@@ -202,7 +244,7 @@ func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, di
 	if action == "preview" {
 		return result, nil
 	}
-	if action != "start" || result.Proof != proof || result.Count == 0 || result.Truncated {
+	if (action != "start" && action != "start_page") || result.Proof != proof || result.Count == 0 || (result.Truncated && action != "start_page") || result.ManualConfirm > 0 && !confirm {
 		return result, ErrConflict
 	}
 	// Older builds stored the durable close signal but omitted MediaReady
@@ -221,4 +263,38 @@ func (s *Store) MediaHistory(ctx context.Context, scope MediaAssessmentScope, di
 	result.Remaining = result.Count
 	result.Proof = config.KeyHash(string(data))
 	return result, tx.Commit()
+}
+
+// Supplement metadata without displacing live uploads or synthesizing close events.
+// Only an explicit, version-bound human confirmation may promote these candidates.
+func (s *Store) AddHistoryMetadata(ctx context.Context, root string, items []MonitorCandidate, limit int) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM monitor_candidates WHERE root_id=?", root).Scan(&n); err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, item := range items {
+		if item.RootID != root || !validMediaDigest(item.Version) || item.Identity == "" || item.Signal != "history_selected" || item.MediaReady || item.WriteClosed {
+			return 0, ErrConflict
+		}
+		if n+total >= limit {
+			return 0, ErrQueueFull
+		}
+		raw, _ := json.Marshal(item)
+		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO monitor_candidates(id,root_id,revision,path,updated_ms,record_json) VALUES(?,?,?,?,?,?)`, item.ID, item.RootID, item.Revision, item.Path, item.ObservedMS, string(raw))
+		if err != nil {
+			return 0, err
+		}
+		count, _ := res.RowsAffected()
+		total += int(count)
+	}
+	return total, tx.Commit()
 }

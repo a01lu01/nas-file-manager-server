@@ -13,7 +13,9 @@ type Capacity = {
   available: number; capacity: number; reserve: number; retain_hours: number; max_upload: number;
   items: Hold[];
 };
+type Scan = { next: string; added: number; skipped: number; checked: number };
 type Estimate = {
+  paused?: boolean; page: number; groups?: Record<string, number>; manual_confirm?: number; encode_count?: number;
   count: number; small: number; large: number; unconfirmed: number; excluded: number;
   bytes: number; largest: number; truncated: boolean; proof: string; remaining: number; active?: string;
 };
@@ -143,10 +145,39 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
   const [stopped, setStopped] = useState(false);
   const gate = useRef(false);
   const dir = folder ? (rule.directory === '.' ? folder : rule.directory + '/' + folder) : rule.directory;
-  const automatic = rule.dispatch === 'automatic';
+  const automatic = data ? !!data.encode_count : rule.dispatch === 'automatic';
+  const [scan, setScan] = useState<Scan>();
+  const [confirm, setConfirm] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const stop = useRef(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => { stop.current = true; controller.current?.abort(); }, []);
+  async function scanFolder() {
+    if (gate.current) return;
+    const ctrl = new AbortController();
+    controller.current = ctrl;
+    gate.current = true; stop.current = false;
+    setBusy(true); setError(''); setScanning(true); setData(undefined); setStopped(false);
+    let next = scan?.next;
+    try {
+      do {
+        const part: Scan = await post<Scan>(endpoint + 'history', {
+          root: id, directory: dir, action: 'discover', proof: next,
+        }, ctrl.signal);
+        setScan(part);
+        next = part.next;
+        if (next) await new Promise(resolve => setTimeout(resolve, 200));
+      } while (next && !stop.current);
+    } catch (err) {
+      setError(reason(err)); setScan(undefined);
+    } finally {
+      gate.current = false; setBusy(false); setScanning(false);
+    }
+  }
+
   const nodes = d.nodes.filter(n => n.policy.roots.includes(id));
   const required = (data?.largest ?? 0) * (automatic ? 2 : 1);
-  async function run(action: 'preview' | 'start' | 'stop') {
+  async function run(action: 'preview' | 'start' | 'stop' | 'pause' | 'resume', page = data?.page ?? 0) {
     if (gate.current || action !== 'preview' && !data?.proof) return;
     gate.current = true;
     setBusy(true);
@@ -154,7 +185,7 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
     setStopped(false);
     try {
       const value = await post<Estimate>(endpoint + 'history', {
-        root: id, directory: dir, action, proof: action === 'preview' ? undefined : data?.proof,
+        root: id, directory: dir, page, confirm, action: action === 'start' && data?.truncated ? 'start_page' : action, proof: action === 'preview' ? undefined : data?.proof,
       });
       setData(action === 'stop' ? undefined : value);
       setStopped(action === 'stop');
@@ -163,7 +194,7 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
       setError(reason(err));
     } finally {
       setBusy(false);
-      setReview(false);
+      setReview(false); setConfirm(false);
       gate.current = false;
     }
   }
@@ -182,16 +213,25 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
     </div>)}
     <label className="settings-field">
       <span>{t('mfRelative')}</span>
-      <input value={folder} placeholder={rule.directory === '.' ? t('mfScope') : rule.directory} disabled={busy}
-        onChange={e => { setFolder(e.target.value); setData(undefined); setStopped(false); setError(''); }} />
+      <input value={folder} placeholder={rule.directory === '.' ? t('mfScope') : rule.directory} disabled={busy || !!scan?.next}
+        onChange={e => { setScan(undefined); setFolder(e.target.value); setData(undefined); setStopped(false); setError(''); }} />
     </label>
     <div className="mf-actions">
       <button className="button" disabled={busy} onClick={() => void run('preview')}>{t('mfEstimate')}</button>
+      <button className="button" disabled={busy || d.needs_restart || !!data?.remaining} onClick={() => void scanFolder()}>{t(scan?.next ? 'mhResume' : 'mhScan')}</button>
+      {scanning && <button className="button" onClick={() => { stop.current = true; }}>{t('mhPause')}</button>}
+      {!busy && scan?.next && <button className="button" onClick={() => {
+        setBusy(true);
+        void post(endpoint + 'history', { root: id, directory: dir, action: 'cancel_scan', proof: scan.next })
+          .catch(err => setError(reason(err))).finally(() => { setBusy(false); setScan(undefined); });
+      }}>{t('cancel')}</button>}
+      {scan && <span role="status">{t('mhProgress', { n: scan.checked, added: scan.added, skipped: scan.skipped })}</span>}
       {stopped && <span role="status">{t('mfStopped')}</span>}
     </div>
     {error && <ErrorMessage code={error} t={t} />}
     {data && (data.remaining ? <>
       <p role="status">{t('mfRemaining', { dir: data.active ?? dir, n: data.remaining })}</p>
+      <button className="button" disabled={busy || (!!data.paused && d.needs_restart)} onClick={() => void run(data.paused ? 'resume' : 'pause')}>{t(data.paused ? 'mhResume' : 'mhPause')}</button>
       <button className="button" disabled={busy} onClick={() => void run('stop')}>{t('mfStop')}</button>
     </> : <>
       <Metrics entries={[
@@ -199,19 +239,26 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
         [t('mfSmall'), data.small], [t('mfLarge'), data.large],
         [t('mfIncomplete'), data.unconfirmed], [t('mfExcluded'), data.excluded],
       ]} />
-      {data.truncated && <p role="status">{t('mfNarrow')}</p>}
+      {Object.entries(data.groups ?? {}).map(([group, n]) => <div className="mf-row" key={group}><strong>{group}</strong><span>{n}</span></div>)}
+      {!!data.count && <p>{t('mhConditional', { n: data.encode_count ?? 0 })}</p>}
+      {(data.truncated || data.page > 0) && <div className="mf-actions">
+        <button className="button" disabled={busy || !data.page} onClick={() => void run('preview', data.page - 1)}>{t('shares_prev')}</button>
+        <span>{t('mhPage', { n: data.page + 1 })}</span>
+        <button className="button" disabled={busy || !data.truncated} onClick={() => void run('preview', data.page + 1)}>{t('shares_next')}</button>
+      </div>}
       {!!data.count && <p className="settings-inline-hint">{t('mfNeed', { size: bytes(required) })}</p>}
       {!!required && !nodes.some(n => n.online && (n.snapshot?.report.work_available_bytes ?? 0) >= required) &&
         <p className="settings-inline-hint">{t('mfWorkerWait')}</p>}
-      <button className="primary" disabled={busy || !data.count || data.truncated || d.needs_restart}
+      <button className="primary" disabled={busy || !data.count || !!scan?.next || d.needs_restart}
         onClick={() => setReview(true)}>{t(automatic ? 'mfRun' : 'mfRunAssess')}</button>
     </>)}
-    {review && data && <Modal title={t('mfConfirm')} t={t} busy={busy} onClose={() => setReview(false)}>
+    {review && data && <Modal title={t('mfConfirm')} t={t} busy={busy} onClose={() => { setReview(false); setConfirm(false); }}>
       <strong>{rootName(id)} · {dir}</strong>
+      {!!data.manual_confirm && <label><input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} /> {t('mhConfirm', { n: data.manual_confirm })}</label>}
       <p>{t(automatic ? 'mfStartInfo' : 'mfAssessInfo', { n: data.count, size: bytes(data.bytes) })}</p>
       <div className="modal-actions">
-        <button className="button" disabled={busy} onClick={() => setReview(false)}>{t('cancel')}</button>
-        <button className="primary" disabled={busy || d.needs_restart} onClick={() => void run('start')}>{t(automatic ? 'mfRun' : 'mfRunAssess')}</button>
+        <button className="button" disabled={busy} onClick={() => { setReview(false); setConfirm(false); }}>{t('cancel')}</button>
+        <button className="primary" disabled={busy || d.needs_restart || (!!data.manual_confirm && !confirm)} onClick={() => void run('start')}>{t(automatic ? 'mfRun' : 'mfRunAssess')}</button>
       </div>
     </Modal>}
   </>;

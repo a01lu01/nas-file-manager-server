@@ -243,6 +243,8 @@ func (s *Server) mediaHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Root      string `json:"root"`
+		Page      int    `json:"page,omitempty"`
+		Confirm   bool   `json:"confirm,omitempty"`
 		Directory string `json:"directory"`
 		Action    string `json:"action"`
 		Proof     string `json:"proof"`
@@ -252,11 +254,11 @@ func (s *Server) mediaHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, ok := s.mediaAssessmentScope(body.Root)
 	dir, err := files.Path(body.Directory, true)
-	if !ok || !s.mediaRootConfigured(body.Root) || err != nil || !slices.Contains([]string{"start", "preview", "stop", "pause", "resume"}, body.Action) {
+	if !ok || !s.mediaRootConfigured(body.Root) || err != nil || !slices.Contains([]string{"start", "start_page", "preview", "stop", "pause", "resume", "discover", "cancel_scan"}, body.Action) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	if body.Action == "start" || body.Action == "resume" {
+	if body.Action == "start" || body.Action == "start_page" || body.Action == "resume" || body.Action == "discover" {
 		state, online := s.monitor.Status(body.Root)
 		raw, e := s.store.ReadSettings(r.Context())
 		if !online || state.State != "watching" || state.GapCode != "" || e != nil || config.KeyHash(raw) != s.settingsRevision {
@@ -266,7 +268,20 @@ func (s *Server) mediaHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
-	result, err := s.store.MediaHistory(ctx, scope, dir, body.Action, body.Proof)
+	if body.Action == "discover" || body.Action == "cancel_scan" {
+		result, e := s.monitor.DiscoverHistory(ctx, scope, dir, body.Proof, body.Action == "cancel_scan")
+		if e != nil {
+			if errors.Is(e, store.ErrQueueFull) {
+				fail(w, r, "queue_full")
+			} else {
+				fail(w, r, "precondition_failed")
+			}
+			return
+		}
+		send(w, 200, result)
+		return
+	}
+	result, err := s.store.HistoryPage(ctx, scope, dir, body.Action, body.Proof, body.Page, body.Confirm)
 	if errors.Is(err, store.ErrConflict) {
 		fail(w, r, "precondition_failed")
 		return

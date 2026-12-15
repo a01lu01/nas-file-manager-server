@@ -131,7 +131,7 @@ const nextMediaObservation = `SELECT c.record_json
  AND NOT EXISTS (SELECT 1 FROM json_each(?) suffix WHERE length(suffix.value)>0 AND lower(substr(substr(c.path,1,length(c.path)-4),-length(suffix.value)))=lower(suffix.value))
  AND json_extract(c.record_json,'$.SizeBytes')>=?
  AND (?=0 OR json_extract(c.record_json,'$.SizeBytes')<=?)
- AND ((?=0 AND coalesce(json_extract(c.record_json,'$.FirstMediaMS'),c.updated_ms)>?) OR
+ AND ((?=0 AND coalesce(json_extract(c.record_json,'$.Signal'),'')!='history_selected' AND coalesce(json_extract(c.record_json,'$.FirstMediaMS'),c.updated_ms)>?) OR
  ((c.id||':'||json_extract(c.record_json,'$.Version')) IN (SELECT key||':'||value FROM json_each(?))
  AND (?='.' OR instr(c.path,?||'/')=1))) ` + availableObservation + ` ORDER BY c.updated_ms,c.id LIMIT 1`
 

@@ -181,6 +181,21 @@ func TestHistoryLimitAndPromotionFromOldFilters(t *testing.T) {
 	if _, err = db.MediaHistory(ctx, scope, ".", "start", all.Proof); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
+	tail, e := db.HistoryPage(ctx, scope, ".", "preview", "", 1, false)
+	if e != nil || tail.Count != 1 || tail.Truncated || tail.Proof == all.Proof {
+		t.Fatal(tail, e)
+	}
+	for _, a := range []string{"start_page", "pause", "resume", "stop"} {
+		all, e = db.HistoryPage(ctx, scope, ".", a, all.Proof, 0, false)
+		if e != nil || all.Paused != (a == "pause") {
+			t.Fatal(a, e)
+		}
+		if a == "pause" {
+			if item, err := db.ClaimNewMediaAssessment(ctx, "worker", 1, []MediaAssessmentScope{scope}, 2000, 3000); err == nil && item.ID != "" {
+				t.Fatal("paused history claimed")
+			}
+		}
+	}
 	one, err := db.MediaHistory(ctx, scope, "1", "preview", "")
 	if err != nil || one.Count != 1 || one.Truncated {
 		t.Fatal(one, err)

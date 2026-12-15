@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, useRef, type ReactNode } from 'react';
+import { useEffect, useState, useRef, type ReactNode } from 'react';
 import {
   Activity,
   Clock3,
@@ -61,6 +61,10 @@ function actions(t: Translate, close: () => void, disabled: boolean, submit = 's
 type Update = (payload: Record<string, unknown>) => Promise<void>;
 type Confirm = (title: string, target: string, run: () => void) => void;
 type EditorProps = { t: Translate; busy: boolean; save: Update; close: () => void };
+function scopeLabel(label: string, prefix?: string) {
+  return prefix ? `${label} / ${prefix}` : label;
+}
+
 function NodeForm({
   node,
   all,
@@ -147,7 +151,7 @@ function NodeForm({
       {p.mode === 'managed' && (
         <OptionSwitch label={t('mcGPU')} checked={p.gpu} disabled={busy} change={(gpu) => patch({ gpu })} />
       )}
-      {actions(t, close, busy || p.roots.length === 0 || p.roots.length > 32)}
+      {actions(t, close, busy || p.roots.length === 0 || p.roots.length > 160)}
     </form>
   );
 }
@@ -237,6 +241,7 @@ function DispatchForm({
     (r) => r.capabilities?.includes('media.verification.manage') && d.roots.includes(r.id),
   );
   const [root, pick] = useState(choices[0]?.id ?? '');
+  const prefix = d.watch_prefixes?.[root];
   const [term, search] = useState('');
   const [selection, choose] = useState('');
   const [videos, setList] = useState<VideoMapping[]>([]);
@@ -256,7 +261,12 @@ function DispatchForm({
         signal: ctrl.signal,
       })
         .then((v) => {
-          if (!ctrl.signal.aborted) setList(v.videos.filter((item) => item.state === 'tracked' && item.path));
+          if (ctrl.signal.aborted) return;
+          setList(
+            v.videos.filter(
+              (item) => item.state === 'tracked' && item.path && (!prefix || item.path.startsWith(prefix + '/')),
+            ),
+          );
         })
         .catch((e) => {
           if (!ctrl.signal.aborted) err(reason(e));
@@ -269,7 +279,7 @@ function DispatchForm({
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [root, term]);
+  }, [root, term, prefix]);
   const video = videos.find((x) => x.id === selection && x.root_id === root);
   return (
     <form
@@ -284,7 +294,7 @@ function DispatchForm({
         <select aria-label={t('mcRoots')} value={root} onChange={(e) => pick(e.target.value)}>
           {choices.map((r) => (
             <option value={r.id} key={r.id}>
-              {r.label || r.id}
+              {scopeLabel(r.label || r.id, d.watch_prefixes?.[r.id])}
             </option>
           ))}
         </select>
@@ -383,17 +393,17 @@ function taskTone(task: Task) {
 function Fact({
   title,
   children,
-  value,
-  subtitle,
+  usage,
+  hint,
 }: {
   title: string;
-  children: ReactNode;
-  value?: number | null;
-  subtitle?: ReactNode;
+  children?: ReactNode;
+  usage?: number | null;
+  hint?: string;
 }) {
-  const fill = value != null && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
+  const fill = usage != null && usage >= 0 && usage <= 100 ? usage : null;
   return (
-    <div className="mc-fact">
+    <div className="mc-fact" title={hint}>
       <dt>
         {fill != null && (
           <svg className="mc-meter" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
@@ -410,15 +420,14 @@ function Fact({
         )}
         {title}
       </dt>
-      <dd>
-        {children}
-        {subtitle && <small>{subtitle}</small>}
-      </dd>
+      <dd>{children ?? percent(fill)}</dd>
     </div>
   );
 }
 function ratio(used?: number | null, total?: number | null) {
-  return used != null && total != null && total > 0 ? (100 * used) / total : null;
+  return used != null && total != null && Number.isFinite(total) && total > 0 && used >= 0 && used <= total
+    ? (100 * used) / total
+    : null;
 }
 function Resources({
   b,
@@ -430,6 +439,8 @@ function Resources({
   t: Translate;
 }) {
   const { cpu, ram, available, adapters, limits } = b.system;
+  const memoryUsage = available == null ? null : ratio(ram - available, ram);
+  const devices = adapters?.length ? adapters : [undefined];
   return (
     <div className="mc-resources">
       <section>
@@ -438,21 +449,22 @@ function Resources({
           {!online && <StatusBadge tone="warn">{t('mcStaleSample')}</StatusBadge>}
         </h4>
         <dl className="mc-metrics">
-          <Fact title="CPU" value={cpu}>
-            {percent(cpu)}
-          </Fact>
-          <Fact title={t('mcMemory')} value={ratio(available, ram)}>
-            {ram > 0 ? size(available) + ' / ' + size(ram) : '—'}
-          </Fact>
-          {adapters?.map((g) => (
-            <Fragment key={g.index}>
-              <Fact title={'GPU ' + g.index} value={g.load} subtitle={g.name}>
-                {percent(g.load)}
-              </Fact>
-              <Fact title={t('mcVram')} value={ratio(g.used, g.total)}>
-                {size(g.used)} / {size(g.total)}
-              </Fact>
-            </Fragment>
+          <Fact title="CPU" usage={cpu} />
+          {devices.map((gpu) => (
+            <Fact
+              key={'gpu-' + gpu?.index}
+              title={devices.length > 1 ? 'GPU ' + gpu?.index : 'GPU'}
+              hint={gpu && 'GPU ' + gpu.index + ' · ' + gpu.name}
+              usage={gpu?.load}
+            />
+          ))}
+          <Fact title={t('mcMemory')} usage={memoryUsage} />
+          {devices.map((gpu) => (
+            <Fact
+              key={'vram-' + gpu?.index}
+              title={devices.length > 1 ? t('mcVram') + ' ' + gpu?.index : t('mcVram')}
+              usage={ratio(gpu?.used, gpu?.total)}
+            />
           ))}
         </dl>
       </section>
@@ -468,20 +480,13 @@ function Resources({
           <Fact title={t('mcBudget')}>{size(b.work_available_bytes)}</Fact>
           <Fact title={t('mcData')}>{size(b.disk_free_bytes)}</Fact>
         </dl>
-        {limits && (limits.milliCpu != null || limits.memoryBytes != null || limits.cpus) && (
+        {limits && (limits.milliCpu != null || limits.cpus) && (
           <p className="mc-process">
             <strong>{t('mcProcessBudget')}</strong>
-            {(limits.milliCpu != null || limits.cpus) && (
-              <span>
-                CPU {limits.milliCpu != null ? limits.milliCpu / 1000 : '—'}
-                {limits.cpus && ' (' + limits.cpus + ')'}
-              </span>
-            )}
-            {limits.memoryBytes != null && (
-              <span>
-                {t('mcMemory')} {size(limits.remainingBytes)} / {size(limits.memoryBytes)}
-              </span>
-            )}
+            <span>
+              CPU {limits.milliCpu != null ? limits.milliCpu / 1000 : '—'}
+              {limits.cpus && ' (' + limits.cpus + ')'}
+            </span>
           </p>
         )}
       </section>
@@ -835,7 +840,8 @@ export default function MediaCenter({
   const gate = useRef(false);
   const [approval, ask] = useState<{ title: string; target: string; run: () => void }>();
   const confirm: Confirm = (title, target, run) => ask({ title, target, run });
-  const rootName = (id: string) => roots.find((r) => r.id === id)?.label || id;
+  const rootName = (id: string) =>
+    scopeLabel(roots.find((r) => r.id === id)?.label || id, d?.watch_prefixes?.[id]);
   const close = () => {
     if (!gate.current) {
       show(undefined);

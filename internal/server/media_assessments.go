@@ -45,7 +45,46 @@ func scopeMatchesAssessment(scope store.MediaAssessmentScope, check store.MediaC
 		scope.RuleRevision == input.RuleRevision && scope.Rule.Profile == check.Inputs.Profile
 }
 
+// Root IDs alone are insufficient when only a subtree has been authorized.
+func (s *Server) mediaPathsAllowed(root string, names ...string) bool {
+	rule := s.config.FileMonitoring.VideoRegistrationFor(root)
+	if rule == nil || rule.ManagedPrefix == "" {
+		return !s.watchTemplateTarget(root) || s.explicitMediaRoot(root)
+	}
+	for _, name := range names {
+		if _, err := files.Path(name, false); err != nil || !rule.Managed(name) || !sharePathAllowed(name) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) explicitMediaRoot(root string) bool {
+	if m := s.config.MediaVerification; m != nil {
+		for _, w := range m.Workers {
+			if slices.Contains(w.RootIDs, root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) withinMediaTask(check store.MediaCheck) bool {
+	if check.Inputs.Assessment != nil {
+		scope, ok := s.mediaAssessmentScope(check.RootID)
+		return ok && scopeMatchesAssessment(scope, check)
+	}
+	if check.Kind == store.MediaKindVerify && !s.mediaPathsAllowed(check.RootID, check.Inputs.Candidate.Path) {
+		return false
+	}
+	return s.mediaPathsAllowed(check.RootID, check.Inputs.Source.Path)
+}
+
 func (s *Server) mediaTaskAccess(check store.MediaCheck) string {
+	if !s.withinMediaTask(check) {
+		return "media_check_lease_lost"
+	}
 	if check.Inputs.Assessment != nil {
 		scope, ok := s.mediaAssessmentScope(check.RootID)
 		if !ok || !scopeMatchesAssessment(scope, check) {

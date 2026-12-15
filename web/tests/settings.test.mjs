@@ -506,10 +506,66 @@ test('media center uses separate heartbeat status, intake and exact revision che
     withLimits.snapshot.report.system.limits={cpus:'1-3', milliCpu:1500, memoryBytes:2**30, remainingBytes:0};
     const constrained=loaded.renderNode(lang,withLimits);
     assert.ok(constrained.includes('CPU 1.5 (1-3)') && constrained.includes(loaded.translator(lang)('mcProcessBudget')));
+    assert.doesNotMatch(constrained, /GiB|剩余内存|剩餘記憶體|Remaining memory/);
     assert.doesNotMatch(html,/NaN|undefined/);
     assert.ok(html.includes(loaded.translator(lang)('mcFree')));
   }
 });
+
+test('node host memory reports occupied percent and matching meter, with no meter for missing samples', () => {
+  const gib = 2 ** 30;
+  function render(lang, ram, available) {
+    return loaded.renderNode(lang, {
+      principal: 'worker', online: true, available: true,
+      policy: { state: 'ready', mode: 'managed', node_id: 'node' },
+      snapshot: { received_ms: 1234, report: { system: { ram, available }, slots: 1, free_slots: 1, intake: 'auto' } },
+    });
+  }
+  for (const [lang, label] of [['zh-CN', '内存'], ['zh-HK', '記憶體'], ['en', 'Memory']]) {
+    const html = render(lang, 125 * gib, 107 * gib);
+    assert.ok(html.includes(label + '</dt><dd>14%</dd>'));
+    assert.match(html, /stroke-dasharray="14\.4 100"/);
+    assert.doesNotMatch(html, /107 GiB|86%/);
+  }
+  for (const [available, usage] of [[0, 100], [100, 0]]) {
+    const html = render('en', 100, available);
+    assert.ok(html.includes('Memory</dt><dd>' + usage + '%</dd>'));
+    assert.ok(html.includes('stroke-dasharray="' + usage + ' 100"'));
+  }
+  for (const [ram, available] of [[0, 0], [100, -1], [100, 101], [100, null], [100, undefined], [NaN, 1], [Infinity, 1]]) {
+    const html = render('en', ram, available);
+    assert.ok(html.includes('Memory</dt><dd>—</dd>'));
+    assert.doesNotMatch(html, /mc-meter|NaN|Infinity/);
+  }
+});
+
+test('host resources show only usage percentages, including per-device VRAM', () => {
+  const gib = 2 ** 30;
+  const system = {
+    cpu: 31, ram: 125 * gib, available: 107 * gib,
+    adapters: [{ name: 'Device', index: 0, load: 25, used: 3 * gib, total: 8 * gib }],
+    limits: { memoryBytes: 2 * gib, remainingBytes: gib },
+  };
+  const node = {
+    principal: 'worker', online: true, available: true, policy: { state: 'ready', mode: 'managed' },
+    snapshot: { received_ms: 1234, report: { system, slots: 1, free_slots: 1, intake: 'auto' } },
+  };
+  for (const lang of ['zh-CN', 'zh-HK', 'en']) {
+    const t = translator(lang);
+    const html = loaded.renderNode(lang, node);
+    const host = html.split('class="mc-metrics">')[1].split('</dl>')[0];
+    const metrics = [...host.matchAll(/([^<>]+)<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m.slice(1));
+    assert.deepEqual(metrics, [['CPU', '31%'], ['GPU', '25%'], [t('mcMemory'), '14%'], [t('mcVram'), '38%']]);
+    assert.match(host, /stroke-dasharray="37\.5 100"/);
+    assert.doesNotMatch(html, /GiB|mc-process/);
+  }
+  system.adapters.push({ index: 1, name: 'Other', load: 0, used: 0, total: 0 });
+  const multiple = loaded.renderNode('en', node);
+  assert.ok(multiple.includes('GPU 1</dt><dd>0%</dd>'));
+  assert.ok(multiple.includes('GPU memory 1</dt><dd>—</dd>'));
+  assert.ok(multiple.includes('GPU memory 0</dt><dd>38%</dd>'));
+});
+
 test('enabling automatic encoding requires assessment, new profiles survive unrelated settings edits',()=>{
   const enabled=loaded.nextAllow([], 'automatic_encoding',true);
   assert.ok(enabled.includes('assessment'));
@@ -648,5 +704,30 @@ test('watch usage and quota adjustment follow host support and do not confuse de
     assert.ok(!render().includes(t('watchRaise')) && render().includes(t('watchAskHost')));
     quota.system_limit=262144;
     assert.ok(!render().includes(t('watchAskHost')) && !render().includes('131072'));
+  }
+});
+
+test('managed video suffixes inherit until overridden and do not copy defaults to unrelated roots', () => {
+  const cfg = sampleConfig({
+    managed_recordings: { 'root-a': 'class', 'root-b': '.' },
+    recording_defaults: ['_压缩', '-压缩', '-1', '_1'],
+    registration_defaults: { 'root-a': { inherit_suffixes: true }, 'root-b': { inherit_suffixes: true } },
+  });
+  const edits = { recording_suffixes: ['_smaller'], registration: { 'root-b': { output_suffixes: [] } } };
+  const values = effectiveSettings(cfg, edits);
+  assert.deepEqual(values.registration['root-a'].output_suffixes, ['_smaller']);
+  assert.deepEqual(values.registration['root-b'].output_suffixes, []);
+  const saved = buildSavePayload(cfg, edits);
+  assert.deepEqual(saved.recording_suffixes, ['_smaller']);
+  assert.equal(saved.registration['root-a'], undefined);
+  assert.ok(dirtySummary(cfg, edits).count);
+  assert.equal(validateSettings(cfg, { recording_suffixes: ['_1','_1'] }).messageKey, 'settingsSuffixInvalid');
+  assert.equal(validateSettings(cfg, { registration: { 'root-a': {automatic_replacements: [
+    {source_directory: 'class/raw', output_directory: 'classes/result'}
+  ] } } }).messageKey,'settingsOutsideRecording');
+  for (const language of languages) {
+    const html = renderMonitoring(language, { config: cfg, ...values, busy: false, onChangeSuffixes() {} });
+    assert.match(html, /_smaller/);
+    assert.doesNotMatch(html, /settingsAutoTree|settingsInheritSuffixes|settingsSuffixGlobal|\{path\}/);
   }
 });

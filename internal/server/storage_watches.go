@@ -252,6 +252,10 @@ func applyStorageWatches(c *config.Config, plans []watchPlan, probe func(string)
 		}
 		if status.ActiveMedia {
 			mon.ManagedWatch = true
+			mon.VideoRegistration.ManagedPrefix = path.Clean(w.MediaDirectory)
+			if len(c.Administration.Users) > 0 {
+				c.NAS.Rules = append(c.NAS.Rules, config.NASRule{Users: c.Administration.Users, Grants: []config.Grant{{RootID: w.id, Permissions: []string{"read", config.VideoManage}}}})
+			}
 			mon.WatchDirectories = []config.WatchDirectory{{Prefix: path.Clean(w.MediaDirectory), Within: w.MediaDirectory != "", Path: w.target}}
 		}
 		if c.VideoSharing != nil && !slices.Contains(c.VideoSharing.RootIDs, w.id) {
@@ -261,8 +265,42 @@ func applyStorageWatches(c *config.Config, plans []watchPlan, probe func(string)
 	return statuses, c.Validate()
 }
 
+func (s *Server) watchTemplateTarget(id string) bool {
+	return strings.HasPrefix(id, folderPrefix) || strings.HasPrefix(id, "watch-") ||
+		(s.baseConfig.Administration != nil && s.baseConfig.Administration.StorageWatches != nil && slices.Contains(s.baseConfig.Administration.StorageWatches.Roots, id))
+}
+
 func (s *Server) resolveStorage(saved config.Settings, catalog volumeCatalog, allowOffline bool, probe func(string) (bool, bool)) (config.Config, []string, []watchStatus, error) {
-	c, web, err := s.applyVolumeSettings(saved, catalog, allowOffline)
+	defaults := config.DefaultRecordingSuffixes()
+	if saved.RecordingSuffixes != nil {
+		defaults = *saved.RecordingSuffixes
+	}
+	if err := config.ValidateRecordingSuffixes(defaults); err != nil {
+		return config.Config{}, nil, nil, err
+	}
+	// A dynamic root does not exist before mount resolution. Keep its dormant
+	// settings when a share is offline, without activating any directory.
+	early := saved
+	early.Registration = map[string]config.VideoRegistration{}
+	early.MediaProfiles = map[string]config.MediaEncodingProfile{}
+	early.Dispatch = map[string]string{}
+	for id, v := range saved.Dispatch {
+		if s.baseConfig.FileMonitoring.AutomaticMediaFor(id) != nil || !s.watchTemplateTarget(id) {
+			early.Dispatch[id] = v
+		}
+	}
+	for id, v := range saved.MediaProfiles {
+		if s.baseConfig.FileMonitoring.AutomaticMediaFor(id) != nil || !s.watchTemplateTarget(id) {
+			early.MediaProfiles[id] = v
+		}
+	}
+	for id, rule := range saved.Registration {
+		if s.watchTemplateTarget(id) {
+			continue
+		}
+		early.Registration[id] = rule
+	}
+	c, web, err := s.applyVolumeSettings(early, catalog, allowOffline)
 	if err != nil {
 		return config.Config{}, nil, nil, err
 	}
@@ -271,5 +309,51 @@ func (s *Server) resolveStorage(saved config.Settings, catalog volumeCatalog, al
 		return config.Config{}, nil, nil, err
 	}
 	statuses, err := applyStorageWatches(&c, plans, probe)
-	return c, web, statuses, err
+	if err != nil {
+		return c, web, statuses, err
+	}
+	for _, status := range statuses {
+		if !status.ActiveMedia {
+			continue
+		}
+		id := status.ResolvedID
+		rule := c.FileMonitoring.VideoRegistrationFor(id)
+		prefix := rule.ManagedPrefix
+		if m := c.MediaVerification; m != nil && m.WatchTemplate != nil && slices.ContainsFunc(m.Workers, func(w config.MediaVerificationWorker) bool { return w.FollowMediaWatches }) {
+			r := *m.WatchTemplate
+			r.Directory = prefix
+			if v, ok := saved.Dispatch[id]; ok {
+				if v != "manual" && v != "automatic" {
+					return config.Config{}, nil, nil, errWatch
+				}
+				r.Dispatch = v
+			}
+			if v, ok := saved.MediaProfiles[id]; ok {
+				r.Profile = v
+			}
+			for i := range c.FileMonitoring.Roots {
+				if c.FileMonitoring.Roots[i].RootID == id {
+					c.FileMonitoring.Roots[i].AutomaticMedia = &r
+				}
+			}
+		}
+		override, explicit := saved.Registration[id]
+		if explicit {
+			*rule = override
+			rule.ManagedPrefix = prefix
+		}
+		if rule.InheritSuffixes || !explicit && len(rule.OutputSuffixes) == 0 {
+			rule.InheritSuffixes = true
+			rule.OutputSuffixes = slices.Clone(defaults)
+		}
+		// A narrower watch suspends out-of-scope pairs. Never broaden it to
+		// keep an old rule alive, and never mutate administrator settings.
+		within := func(pair config.VideoOutputDirectory) bool {
+			return rule.Managed(path.Join(pair.SourceDirectory, "probe")) && rule.Managed(path.Join(pair.OutputDirectory, "probe"))
+		}
+		pairs := slices.Clone(rule.AutomaticReplacements)
+		rule.AutomaticReplacements = slices.DeleteFunc(pairs, func(pair config.VideoOutputDirectory) bool { return !within(pair) })
+		// Manual matching rules never authorize automatic replacement.
+	}
+	return c, web, statuses, c.Validate()
 }

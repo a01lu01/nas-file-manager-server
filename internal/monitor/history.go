@@ -13,12 +13,13 @@ import (
 const movePairLifetime = 10 * time.Second
 
 type pendingMove struct {
-	name      string
-	parent    string
-	directory bool
-	epoch     uint64
-	event     sourceEvent
-	upload    uploadClosure
+	name         string
+	parent       string
+	directory    bool
+	epoch        uint64
+	event        sourceEvent
+	upload       uploadClosure
+	deferRemoval bool
 }
 
 func (c *Controller) Directory(root, revision, identity string) (string, bool) {
@@ -105,7 +106,7 @@ func (m *rootMonitor) observeHistory(event sourceEvent, parent watchedDirectory,
 		}
 		if len(m.moves) >= m.policy.MaxPending {
 			m.state.HistoryDroppedCount += int64(len(m.moves))
-			clear(m.moves)
+			m.clearMoves()
 			m.recordHistoryGap("history_limit", event)
 		}
 		m.moves[event.Cookie] = pendingMove{name: name, parent: parent.identity, directory: isDirectory,
@@ -114,7 +115,7 @@ func (m *rootMonitor) observeHistory(event sourceEvent, parent watchedDirectory,
 	}
 	if event.Kind&moveEvent != 0 {
 		previous, paired := m.moves[event.Cookie]
-		delete(m.moves, event.Cookie)
+		m.finishMove(event.Cookie, previous)
 		paired = paired && event.Cookie != 0 && previous.epoch == event.Epoch && previous.directory == isDirectory && event.When.Sub(previous.event.When) >= 0 && event.When.Sub(previous.event.When) <= movePairLifetime
 		if !paired {
 			m.recordChange(store.MonitorChange{Kind: "path_changed", Directory: isDirectory, NewPath: name, NewParentIdentity: parent.identity, Reason: "unpaired_move"}, event)
@@ -148,11 +149,24 @@ func (m *rootMonitor) observeHistory(event sourceEvent, parent watchedDirectory,
 	return uploadPromotion{}
 }
 
+func (m *rootMonitor) finishMove(cookie uint32, move pendingMove) {
+	if move.deferRemoval {
+		m.queueRemoval(move.name, false)
+	}
+	delete(m.moves, cookie)
+}
+
+func (m *rootMonitor) clearMoves() {
+	for cookie, move := range m.moves {
+		m.finishMove(cookie, move)
+	}
+}
+
 func (m *rootMonitor) expireMoves(now time.Time) {
 	for cookie, move := range m.moves {
 		if now.Sub(move.event.When) > movePairLifetime {
 			m.recordChange(store.MonitorChange{Kind: "path_changed", Directory: move.directory, OldPath: move.name, OldParentIdentity: move.parent, Reason: "unpaired_move"}, move.event)
-			delete(m.moves, cookie)
+			m.finishMove(cookie, move)
 		}
 	}
 }

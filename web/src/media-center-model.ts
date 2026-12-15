@@ -132,6 +132,7 @@ export type Dashboard = {
   tasks: Task[];
   presets: Preset[];
   roots: string[];
+  watch_prefixes?: Record<string, string>;
   transfers: number;
   active_transfers: number;
   max_transfers: number;

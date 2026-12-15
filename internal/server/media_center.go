@@ -21,14 +21,26 @@ type nodeView struct {
 	Available    bool          `json:"available"`
 }
 
+func (s *Server) workerScope(w config.MediaVerificationWorker) []string {
+	roots := slices.Clone(w.RootIDs)
+	if w.FollowMediaWatches && s.config.FileMonitoring != nil {
+		for _, r := range s.config.FileMonitoring.Roots {
+			if r.ManagedWatch && !slices.Contains(roots, r.RootID) {
+				roots = append(roots, r.RootID)
+			}
+		}
+	}
+	return roots
+}
+
 func (s *Server) workerRoots(id string) []string {
 	roots := []string{}
 	if m := s.config.MediaVerification; m != nil {
 		for _, w := range m.Workers {
 			if w.PrincipalID == id {
-				return slices.Clone(w.RootIDs)
+				return s.workerScope(w)
 			}
-			roots = append(roots, w.RootIDs...)
+			roots = append(roots, s.workerScope(w)...)
 		}
 	}
 	slices.Sort(roots)
@@ -71,6 +83,7 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 				p.Mode = "legacy"
 			}
 		}
+		p.Roots = worker.RootIDs
 		v := nodeView{Rotatable: c.Secrets[id] != "", Principal: id, Policy: p, AllowedRoots: s.workerRoots(id)}
 		if b, ok := f.last[id]; ok {
 			v.Snapshot = &b
@@ -91,7 +104,14 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	send(w, 200, map[string]any{"has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": s.workerRoots(""), "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
+	roots := s.workerRoots("")
+	prefixes := make(map[string]string)
+	for _, root := range roots {
+		if prefix := s.recordingRules(root).ManagedPrefix; prefix != "" && prefix != "." {
+			prefixes[root] = prefix
+		}
+	}
+	send(w, 200, map[string]any{"has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": roots, "watch_prefixes": prefixes, "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
 }
 
 type mediaChange struct {
@@ -200,9 +220,10 @@ func (s *Server) applyMediaChange(r *http.Request, in mediaChange) (map[string]s
 				return nil, "invalid_request"
 			}
 			p.Label = strings.TrimSpace(p.Label)
-			if !slices.Contains([]string{"managed", "observe"}, p.Mode) || !slices.Contains([]string{"ready", "paused", "disabled"}, p.State) || len(p.Roots) < 1 || len(p.Roots) > 32 || len(p.Label) > 128 || !validSubset(p.Roots, s.workerRoots(in.ID)) || !validSubset(p.Allow, nodeKinds) {
+			if !slices.Contains([]string{"managed", "observe"}, p.Mode) || !slices.Contains([]string{"ready", "paused", "disabled"}, p.State) || len(p.Roots) < 1 || len(p.Roots) > 160 || len(p.Label) > 128 || !validSubset(p.Roots, s.workerRoots(in.ID)) || !validSubset(p.Allow, nodeKinds) {
 				return nil, "invalid_request"
 			}
+			p.Pinned = in.Op == "register" || !validSubset(s.workerRoots(in.ID), p.Roots)
 			c.Policies[in.ID] = p
 		}
 		if in.Op != "policy" {

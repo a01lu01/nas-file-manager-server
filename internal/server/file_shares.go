@@ -421,7 +421,7 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// An application can publish an exact file for the first time. Subsequent
 	// links follow the current publication of that same readable source.
-	selected.KeepPublication = !canPublish
+	selected.KeepPublication = !canPublish || !hasTarget
 	selected.Creation = creation
 	result, changed, err := s.store.ShareVideoFile(ctx, auth.principal.ID, selected, now.UnixMilli(), expires)
 	if err != nil {
@@ -653,7 +653,7 @@ func (s *Server) inspectShareLocation(ctx context.Context, root *files.Root, loc
 	if err != nil {
 		return evidence, "storage_failure"
 	}
-	if inUse {
+	if inUse || s.recordingRules(location.RootID).Managed(location.Path) {
 		evidence.current, evidence.useWatch = watched, true
 	}
 	return evidence, ""

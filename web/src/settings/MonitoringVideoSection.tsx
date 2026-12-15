@@ -22,6 +22,8 @@ interface MonitoringVideoSectionProps {
   storageWatches: StorageWatch[];
   dirty?: boolean;
   onChangeStorageWatches: (watches: StorageWatch[]) => void;
+  recordingSuffixes?: string[];
+  onChangeSuffixes?: (values: string[]) => void;
   registration: Record<string, Registration>;
   busy: boolean;
   invalidFieldId?: ValidationIssue['fieldId'];
@@ -37,6 +39,8 @@ export function MonitoringVideoSection({
   storageWatches, onMount, dirty,
   onChangeStorageWatches,
   registration,
+  recordingSuffixes = config.settings.recording_suffixes ?? config.recording_defaults ?? [],
+  onChangeSuffixes,
   busy,
   invalidFieldId,
   onChangeWatches,
@@ -61,6 +65,68 @@ export function MonitoringVideoSection({
     if (rootEntries.length > 0) initial[rootEntries[0][0]] = true;
     return initial;
   });
+
+  function suffixEditor(root: string, rule: Registration, updateRule: (values: Partial<Registration>) => void) {
+    return (
+      <div className="settings-rule-block">
+        <div className="settings-rule-head">
+          <h4>{t(root === '@global' ? 'settingsSuffixGlobal' : 'settingsSuffixes')}</h4>
+          <button
+            type="button"
+            className="button settings-compact-btn"
+            disabled={busy || (rule.output_suffixes?.length ?? 0) >= 16}
+            onClick={() => updateRule({ output_suffixes: [...(rule.output_suffixes ?? []), ''] })}
+          >
+            <Plus size={14} aria-hidden="true" />
+            {t('settingsSuffixAdd')}
+          </button>
+        </div>
+        {(rule.output_suffixes ?? []).length > 0 ? (
+          <div className="settings-suffix-grid">
+            {(rule.output_suffixes ?? []).map((suffix, index, values) => {
+              const suffixField = `reg-${root}-suffix-${index}`;
+              return (
+                <div className="settings-suffix-chip" key={`${root}-sfx-${index}`}>
+                  <input
+                    required
+                    aria-label={t('settingsSuffix')}
+                    placeholder={t('settingsSuffix')}
+                    data-field-id={suffixField}
+                    aria-invalid={invalidFieldId === suffixField || undefined}
+                    className={invalidFieldId === suffixField ? 'is-invalid' : undefined}
+                    disabled={busy}
+                    value={suffix}
+                    maxLength={64}
+                    onChange={event =>
+                      updateRule({
+                        output_suffixes: values.map((value, row) =>
+                          row === index ? event.target.value : value,
+                        ),
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="icon-button settings-delete-btn"
+                    disabled={busy}
+                    aria-label={t('delete')}
+                    title={t('delete')}
+                    onClick={() =>
+                      updateRule({
+                        output_suffixes: values.filter((_, row) => row !== index),
+                      })
+                    }
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   function rootLabel(id: string) {
     return config.roots.find(root => root.id === id)?.label || id;
@@ -180,6 +246,9 @@ export function MonitoringVideoSection({
           </div>
 
           <div className="settings-card-body settings-accordion-list">
+            {config.recording_defaults && onChangeSuffixes
+              ? suffixEditor('@global', { output_suffixes: recordingSuffixes }, rule => onChangeSuffixes(rule.output_suffixes ?? []))
+              : null}
             {rootEntries.map(([root, defaults]) => {
               const rule = registration[root] ?? defaults;
               const summary = registrationSummary(rule);
@@ -209,70 +278,26 @@ export function MonitoringVideoSection({
                         {t('settingsSummaryManual', { count: summary.manual })}
                       </span>
                       <span className="settings-badge">
-                        {t('settingsSummaryAuto', { count: summary.automatic })}
+                        {config.managed_recordings?.[root] ? t('settingsAutoLocal') : t('settingsSummaryAuto', { count: summary.automatic })}
                       </span>
                     </span>
                   </button>
 
                   {open ? (
                     <div className="settings-accordion-panel">
-                      <div className="settings-rule-block">
-                        <div className="settings-rule-head">
-                          <h4>{t('settingsSuffixes')}</h4>
-                          <button
-                            type="button"
-                            className="button settings-compact-btn"
-                            disabled={busy}
-                            onClick={() => updateRule({ output_suffixes: [...(rule.output_suffixes ?? []), ''] })}
-                          >
-                            <Plus size={14} aria-hidden="true" />
-                            {t('settingsSuffixAdd')}
-                          </button>
+                      {config.managed_recordings?.[root] ? (
+                        <div className="settings-rule-block">
+                          <label className="settings-rule-head">
+                            <span>{t('settingsInheritSuffixes')}</span>
+                            <input type="checkbox" checked={!!rule.inherit_suffixes} disabled={busy}
+                              onChange={e => updateRule({ inherit_suffixes: e.target.checked })} />
+                          </label>
+                          <p className="settings-card-desc">
+                            {t('settingsAutoTree', { path: config.managed_recordings[root] })}
+                          </p>
                         </div>
-                        {(rule.output_suffixes ?? []).length > 0 ? (
-                          <div className="settings-suffix-grid">
-                            {(rule.output_suffixes ?? []).map((suffix, index, values) => {
-                              const suffixField = `reg-${root}-suffix-${index}`;
-                              return (
-                                <div className="settings-suffix-chip" key={`${root}-sfx-${index}`}>
-                                  <input
-                                    required
-                                    aria-label={t('settingsSuffix')}
-                                    placeholder={t('settingsSuffix')}
-                                    data-field-id={suffixField}
-                                    aria-invalid={invalidFieldId === suffixField || undefined}
-                                    className={invalidFieldId === suffixField ? 'is-invalid' : undefined}
-                                    disabled={busy}
-                                    value={suffix}
-                                    maxLength={64}
-                                    onChange={event =>
-                                      updateRule({
-                                        output_suffixes: values.map((value, row) =>
-                                          row === index ? event.target.value : value,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                  <button
-                                    type="button"
-                                    className="icon-button settings-delete-btn"
-                                    disabled={busy}
-                                    aria-label={t('delete')}
-                                    title={t('delete')}
-                                    onClick={() =>
-                                      updateRule({
-                                        output_suffixes: values.filter((_, row) => row !== index),
-                                      })
-                                    }
-                                  >
-                                    <Trash2 size={15} aria-hidden="true" />
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                      </div>
+                      ) : null}
+                      {!rule.inherit_suffixes ? suffixEditor(root, rule, updateRule) : null}
 
                       {(['output_directories', 'automatic_replacements'] as const).map(key => {
                         const rules = rule[key] ?? [];

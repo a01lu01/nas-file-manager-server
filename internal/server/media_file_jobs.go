@@ -116,6 +116,10 @@ func (s *Server) submitMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetName := mediaJPEGOrMP4Name(source.Path, " · NFM", ".mp4")
+	if !s.mediaPathsAllowed(input.Root, source.Path, path.Join(parent, targetName)) {
+		fail(w, r, "permission_denied")
+		return
+	}
 	args := jobRequest{RootID: input.Root, Source: source.Path, SourceVersion: info.Version,
 		TargetParent: parent, TargetName: targetName, MediaID: check.ID, MediaVersion: out.Version, RetainHours: input.RetainHours}
 	s.submitPlacementJob(w, r, auth, args, root.Revision, input.RetryOf)
@@ -151,6 +155,9 @@ func (s *Server) submitPlacementJob(w http.ResponseWriter, r *http.Request, auth
 }
 
 func (x *execution) placeVerifiedEncoding() error {
+	if !x.server.mediaPathsAllowed(x.request.RootID, x.request.Source, path.Join(x.request.TargetParent, x.request.TargetName)) {
+		return files.ErrChanged
+	}
 	check, err := x.server.store.AutomaticMediaCheck(x.ctx, x.request.RootID, x.request.MediaID)
 	if err != nil {
 		return err

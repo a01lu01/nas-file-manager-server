@@ -227,7 +227,7 @@ func (s *Server) openShareEntrance(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "not_found")
 		return
 	}
-	if _, ok := s.shareOwner(owner, root); !ok {
+	if !s.shareVisitorAllowed(r.Context(), id, owner, root) {
 		fail(w, r, "not_found")
 		return
 	}

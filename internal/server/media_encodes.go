@@ -43,7 +43,7 @@ func (s *Server) queueMediaEncoding(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "video_location_unavailable")
 		return
 	}
-	if !s.videoManagementActive(auth, input.RootID) {
+	if !s.mediaPathsAllowed(input.RootID, source.checkedAsset.Path) || !s.videoManagementActive(auth, input.RootID) {
 		fail(w, r, "permission_denied")
 		return
 	}

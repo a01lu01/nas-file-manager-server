@@ -168,7 +168,7 @@ func (s *Server) galleryImageLease(w http.ResponseWriter, r *http.Request) (stor
 	}
 	id, attempt := r.PathValue("id"), r.Header.Get("X-NFM-Media-Attempt")
 	d, err := s.store.GalleryDerivativeLease(r.Context(), id, worker.PrincipalID, attempt, time.Now().UnixMilli())
-	if err != nil || !validVideoToken(id, 64) || !validVideoToken(attempt, 32) || !slices.Contains(worker.RootIDs, d.RootID) {
+	if err != nil || !validVideoToken(id, 64) || !validVideoToken(attempt, 32) || !s.explicitMediaRoot(d.RootID) || !slices.Contains(worker.RootIDs, d.RootID) {
 		fail(w, r, "media_check_lease_lost")
 		return d, false
 	}

@@ -6,10 +6,13 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/nas"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
@@ -21,7 +24,7 @@ func (s *Server) startAutomaticVideoReplacements() {
 	s.autoVideoSlot = make(chan struct{}, 1)
 	for _, root := range s.config.FileMonitoring.Roots {
 		rules := root.VideoRegistration
-		if rules == nil || len(rules.AutomaticReplacements) == 0 {
+		if !rules.Automatic() {
 			continue
 		}
 		wake := make(chan struct{}, 1)
@@ -44,7 +47,11 @@ func (s *Server) automaticReplacementLoop(ctx context.Context, root string, rule
 		commits := s.monitor.Commits(root)
 		state, ok := s.monitor.Status(root)
 		if ok && state.State == "watching" && !state.ReconciliationPending {
-			s.applyAutomaticReplacements(ctx, state, rules)
+			if rules.ManagedPrefix != "" {
+				s.applyWatchReplacements(ctx, state, rules)
+			} else {
+				s.applyAutomaticReplacements(ctx, state, rules)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -174,4 +181,115 @@ func (s *Server) automaticSourceMissing(ctx context.Context, root *files.Root, j
 	}
 	_, err = s.monitor.Current(store.MonitorCandidate{RootID: job.RootID, Revision: job.Revision, Path: job.Path})
 	return errors.Is(err, fs.ErrNotExist)
+}
+
+func (s *Server) applyWatchReplacements(ctx context.Context, state store.MonitorState, rules *config.VideoRegistration) {
+	for after := ""; ctx.Err() == nil; {
+		batch, err := s.store.WatchRemovals(ctx, state, after)
+		if err != nil || len(batch) == 0 {
+			return
+		}
+		for _, job := range batch {
+			work, cancel := files.Deadline(ctx)
+			reason := s.tryWatchReplacement(work, state, rules, job)
+			if reason != "" && work.Err() == nil {
+				_ = s.store.WatchReview(work, job, reason)
+			}
+			cancel()
+		}
+		after = batch[len(batch)-1].EventID
+	}
+}
+
+// A filename can suggest an output, but does not authorize replacing a
+// recording. Require the owner of the closed, opened object to be an
+// explicitly named administrator. Worker receipts use a separate path.
+func (s *Server) trustedWatchOutput(item store.MonitorCandidate) bool {
+	if s.config.NAS == nil || s.config.Administration == nil {
+		return false
+	}
+	file, err := s.monitor.OpenVersion(item)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	raw, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	stat, ok := raw.Sys().(*syscall.Stat_t)
+	if !ok || stat.Nlink != 1 || files.Describe(raw).Version != item.Version {
+		return false
+	}
+	uid := strconv.FormatUint(uint64(stat.Uid), 10)
+	for _, name := range s.config.Administration.Users {
+		identity, err := nas.ReadIdentity(s.config.NAS.IdentityDirectory, name)
+		if err == nil && identity.UID == uid {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) tryWatchReplacement(ctx context.Context, st store.MonitorState, rules *config.VideoRegistration, j store.WatchRemoval) string {
+	if !rules.Managed(j.Path) || !sharePathAllowed(j.Path) || j.Source.Recording == nil {
+		return "watch_scope_changed"
+	}
+	// A late, unrelated upload must not revive an old deletion.
+	if time.Now().UnixMilli()-j.ObservedMS > (5 * time.Minute).Milliseconds() {
+		return "watch_candidate_unconfirmed"
+	}
+	candidate, err := s.store.AutomaticReplacementCandidate(ctx, j.AutomaticRemoval, rules)
+	if errors.Is(err, store.ErrNotFound) {
+		return ""
+	}
+	if err != nil || !rules.Managed(candidate.Path) || !sharePathAllowed(candidate.Path) {
+		return "watch_candidate_conflict"
+	}
+	if candidate.Recording == nil || candidate.Recording.RunID != st.RunID || candidate.Recording.GapCount != st.GapCount {
+		return "watch_history_gap"
+	}
+	unlock, err := s.publicationSlot(ctx, j.RootID)
+	if err != nil {
+		return ""
+	}
+	defer unlock()
+	select {
+	case <-ctx.Done():
+		return ""
+	case s.autoVideoSlot <- struct{}{}:
+		defer func() { <-s.autoVideoSlot }()
+	}
+	if !s.trustedWatchOutput(candidate) {
+		return "watch_writer_unconfirmed"
+	}
+	probe := func(name string) (files.Info, error) {
+		return s.monitor.Current(store.MonitorCandidate{RootID: j.RootID, Revision: j.Revision, Path: name})
+	}
+	parent, err := probe(path.Dir(j.Path))
+	if err != nil || !parent.Directory || parent.Identity != j.Parent {
+		return "watch_source_changed"
+	}
+	target, err := probe(path.Dir(candidate.Path))
+	if err != nil || !target.Directory {
+		return "watch_scope_changed"
+	}
+	if !s.onlyAutomaticCandidate(j.AutomaticRemoval, candidate, rules) {
+		return "watch_candidate_conflict"
+	}
+	if _, err = probe(j.Path); !errors.Is(err, fs.ErrNotExist) {
+		return "watch_source_changed"
+	}
+	current, err := probe(candidate.Path)
+	if err != nil || current.Identity != candidate.Identity || current.Version != candidate.Version {
+		return "watch_candidate_changed"
+	}
+	live, ok := s.monitor.Status(j.RootID)
+	if !ok || live.State != "watching" || live.ReconciliationPending || live.RunID != st.RunID || live.GapCount != st.GapCount {
+		return "watch_history_gap"
+	}
+	if err = s.store.AdoptWatchOutput(ctx, j, candidate, target.Identity, rules, time.Now().UnixMilli()); err != nil {
+		return "watch_candidate_conflict"
+	}
+	return ""
 }

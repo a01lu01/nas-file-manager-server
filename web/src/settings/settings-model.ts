@@ -45,6 +45,7 @@ export interface DirectoryRule {
 }
 
 export interface Registration {
+  inherit_suffixes?: boolean;
   output_suffixes?: string[];
   output_directories?: DirectoryRule[];
   automatic_replacements?: DirectoryRule[];
@@ -54,6 +55,7 @@ export type ProfileRef={name:string;revision:string};
 export interface SettingsValues {
   media_profiles?: Record<string,ProfileRef>;
   share_base_url?: string;
+  recording_suffixes?: string[];
   registration?: Record<string, Registration>;
   galleries?: Gallery[];
   volumes?: Volume[];
@@ -84,6 +86,8 @@ export interface SettingsResponse {
   media_presets?: ProfileRef[];
   media_profiles?: Record<string,ProfileRef>;
   media_defaults: Record<string, string>;
+  recording_defaults?: string[];
+  managed_recordings?: Record<string, string>;
   registration_defaults: Record<string, Registration>;
 }
 
@@ -171,11 +175,14 @@ export function effectiveSettings(config: SettingsResponse, edited: SettingsValu
   const galleries = edited.galleries ?? config.galleries ?? [];
   const watches = edited.watches ?? config.watches ?? [];
 
+  const recordingSuffixes = edited.recording_suffixes ?? config.settings.recording_suffixes ?? config.recording_defaults ?? [];
   const registration: Record<string, Registration> = {};
   for (const [root, defaults] of Object.entries(config.registration_defaults)) {
-    registration[root] = edited.registration?.[root]
+    const rule = edited.registration?.[root]
       ?? config.settings.registration?.[root]
       ?? defaults;
+    registration[root] = rule.inherit_suffixes && config.managed_recordings?.[root]
+      ? { ...rule, output_suffixes: recordingSuffixes } : rule;
   }
 
   const dispatch: Record<string, string> = {};
@@ -191,7 +198,7 @@ export function effectiveSettings(config: SettingsResponse, edited: SettingsValu
     ?? '';
 
   const storageWatches = edited.storage_watches ?? config.settings.storage_watches ?? [];
-  return { shareBaseUrl, volumes, galleries, watches, storageWatches, registration, dispatch };
+  return { shareBaseUrl, volumes, galleries, watches, storageWatches, recordingSuffixes, registration, dispatch };
 }
 
 function stableJson(value: unknown): string {
@@ -209,7 +216,8 @@ function stableJson(value: unknown): string {
 
 function normalizeRegistration(rule: Registration | undefined): Registration {
   return {
-    output_suffixes: rule?.output_suffixes ?? [],
+    inherit_suffixes: !!rule?.inherit_suffixes,
+    output_suffixes: rule?.inherit_suffixes ? [] : rule?.output_suffixes ?? [],
     output_directories: rule?.output_directories ?? [],
     automatic_replacements: rule?.automatic_replacements ?? [],
   };
@@ -262,7 +270,8 @@ export function dirtySummary(config: SettingsResponse, edited: SettingsValues): 
     count += 1;
   }
 
-  let registrationChanged = false;
+  let registrationChanged = edited.recording_suffixes !== undefined &&
+    stableJson(edited.recording_suffixes) !== stableJson(config.settings.recording_suffixes ?? config.recording_defaults ?? []);
   if (edited.registration) {
     for (const [root, defaults] of Object.entries(config.registration_defaults)) {
       if (edited.registration[root] === undefined) continue;
@@ -339,12 +348,14 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
 
   if (edited.storage_watches !== undefined) payload.storage_watches = edited.storage_watches;
 
+  const globalSuffixes = edited.recording_suffixes ?? config.settings.recording_suffixes;
+  if (globalSuffixes !== undefined) payload.recording_suffixes = [...globalSuffixes];
   const mergedRegistration = { ...config.settings.registration, ...edited.registration };
   if (Object.keys(mergedRegistration).length > 0) {
     payload.registration = {};
     for (const [root, rule] of Object.entries(mergedRegistration)) {
       payload.registration[root] = {
-        output_suffixes: [...(rule.output_suffixes ?? [])],
+        ...(rule.inherit_suffixes ? { inherit_suffixes: true } : { output_suffixes: [...(rule.output_suffixes ?? [])] }),
         output_directories: (rule.output_directories ?? []).map(entry => ({
           source_directory: entry.source_directory,
           output_directory: entry.output_directory,
@@ -453,10 +464,15 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
     }
   }
 
-  if (edited.registration) {
-    for (const [root, rule] of Object.entries(edited.registration)) {
-      const suffixes = rule.output_suffixes ?? [];
+  if (edited.registration || edited.recording_suffixes) {
+    const rules: Record<string, Registration> = { ...edited.registration };
+    if (edited.recording_suffixes) rules['@global'] = { output_suffixes: edited.recording_suffixes };
+    for (const [root, rule] of Object.entries(rules)) {
+      const suffixes = rule.inherit_suffixes ? [] : rule.output_suffixes ?? [];
       for (let i = 0; i < suffixes.length; i++) {
+        if (suffixes[i].trim() && (i >= 16 || /[\\/\u0000-\u001f]/.test(suffixes[i]) || suffixes.indexOf(suffixes[i]) !== i)) {
+          return { section: 'monitoring', fieldId: `reg-${root}-suffix-${i}`, messageKey: 'settingsSuffixInvalid' };
+        }
         if (!suffixes[i].trim()) {
           return { section: 'monitoring', fieldId: `reg-${root}-suffix-${i}`, messageKey: 'settingsFieldRequired' };
         }
@@ -464,6 +480,14 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
       for (const key of ['output_directories', 'automatic_replacements'] as const) {
         const rules = rule[key] ?? [];
         for (let i = 0; i < rules.length; i++) {
+          const scope = config.managed_recordings?.[root];
+          if (scope && scope !== '.') {
+            for (const [field, dir] of [['src', rules[i].source_directory], ['out', rules[i].output_directory]]) {
+              if (dir && dir !== scope && !dir.startsWith(scope + '/')) {
+                return { section: 'monitoring', fieldId: `reg-${root}-${key}-${i}-${field}`, messageKey: 'settingsOutsideRecording' };
+              }
+            }
+          }
           if (!rules[i].source_directory.trim()) {
             return { section: 'monitoring', fieldId: `reg-${root}-${key}-${i}-src`, messageKey: 'settingsFieldRequired' };
           }

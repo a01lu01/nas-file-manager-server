@@ -16,8 +16,8 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.0"
-BUILD_NUMBER = "8"
+VERSION = "0.2.1"
+BUILD_NUMBER = "1"
 
 
 def command(arguments, cwd=ROOT, env=None):
@@ -231,6 +231,7 @@ def main():
                     "config/nas-watch.example.json": (ROOT / "configs/nas-watch.example.json").read_bytes(),
                     "nfm_restart_agent.py": (ROOT / "scripts/nfm_restart_agent.py").read_bytes(),
                     "nfm-server-restart.service": (ROOT / "deploy/nfm-server-restart.service").read_bytes(),
+                    "0.2.1-recording-association.md": (ROOT / "docs/0.2.1-recording-association.md").read_bytes(),
                     "storage-watches.md": (ROOT / "docs/storage-watches.md").read_bytes(),
                     "compose.watch-access.example.yaml": (ROOT / "compose.watch-access.example.yaml").read_bytes(),
                     "compose.media-worker.example.yaml": (ROOT / "compose.media-worker.example.yaml").read_bytes(),

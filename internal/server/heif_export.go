@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,7 @@ func (s *Server) queueHEIFExport(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	if !s.settingsAllowed(auth) || !s.mediaFileWriteAllowed(auth.principal, input.Root) {
+	if !s.settingsAllowed(auth) || !s.explicitMediaRoot(input.Root) || !s.mediaFileWriteAllowed(auth.principal, input.Root) {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -191,7 +192,8 @@ func (s *Server) claimImageTask(r *http.Request, auth requestAuth, worker config
 		if s.nas != nil {
 			owners = s.nas.Owners()
 		}
-		return s.store.ClaimImageTaskWithin(r.Context(), worker.PrincipalID, worker.RootIDs, at.UnixMilli(), at.Add(2*time.Minute).UnixMilli(), heif, budget, owners, !grant.allow("preview"))
+		imageRoots := slices.DeleteFunc(slices.Clone(worker.RootIDs), func(id string) bool { return !s.explicitMediaRoot(id) })
+		return s.store.ClaimImageTaskWithin(r.Context(), worker.PrincipalID, imageRoots, at.UnixMilli(), at.Add(2*time.Minute).UnixMilli(), heif, budget, owners, !grant.allow("preview"))
 	}
 	wait, err := time.ParseDuration(r.URL.Query().Get("wait") + "s")
 	if err != nil || wait <= 0 {

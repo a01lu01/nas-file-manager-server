@@ -53,7 +53,7 @@ func (s *Server) rootCapabilities(auth requestAuth, root config.Root) []string {
 	if permitted(auth.principal, id, "upload") {
 		result = append(result, "uploads.http")
 	}
-	if s.settingsAllowed(auth) && s.mediaFileWriteAllowed(auth.principal, id) {
+	if s.settingsAllowed(auth) && s.explicitMediaRoot(id) && s.mediaFileWriteAllowed(auth.principal, id) {
 		result = append(result, "media.heif_export")
 	}
 	if s.protocolDelegationAllowed(auth, root) {

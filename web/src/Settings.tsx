@@ -408,11 +408,13 @@ export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:b
                   dirty={dirty.hasChanges}
                   onChangeStorageWatches={storage_watches => change({ storage_watches })}
                   registration={values.registration}
+                  recordingSuffixes={values.recordingSuffixes}
+                  onChangeSuffixes={recording_suffixes => change({ recording_suffixes })}
                   busy={busy}
                   invalidFieldId={activeFieldError}
                   onChangeWatches={(watches: Watch[]) => change({ watches })}
                   onChangeRegistration={(root: string, rule: Registration) =>
-                    change({ registration: { ...values.registration, [root]: rule } })
+                    change({ registration: { ...edited.registration, [root]: rule } })
                   }
                 />
               ) : null}

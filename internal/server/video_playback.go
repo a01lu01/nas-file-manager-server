@@ -69,17 +69,37 @@ func (s *Server) openVerifiedVideoOutput(check, attempt string, out store.MediaO
 // The publishing actor and the share creator may be different. Playback uses
 // the creator's current NAS authorization before opening a bound asset.
 func (s *Server) openPlaybackVersion(ctx context.Context, share store.VideoShare, p store.VideoPublication) (files.File, func(), string) {
-	owner, ok := s.shareOwner(share.Owner, share.RootID)
+	owner, ok := s.videoOwner(share.Owner, share.RootID)
 	if !ok {
 		return nil, nil, "permission_denied"
 	}
 	v, err := s.store.GetVideo(ctx, share.RootID, share.VideoID)
-	if err != nil || v.CurrentAssetID != p.SourceAssetID {
+	if err != nil || v.CurrentAssetID != p.SourceAssetID || v.PublishedAssetID != p.ID {
 		return nil, nil, "video_location_unavailable"
+	}
+	if _, live := s.shareOwner(share.Owner, share.RootID); !live {
+		return s.openWatchedPlayback(ctx, share, v, p)
 	}
 	root, release, err := s.openRoot(ctx, owner, share.RootID)
 	if err != nil {
 		return nil, nil, files.Code(err)
+	}
+	if strings.HasPrefix(v.Asset.ReadIdentity, "watch:") {
+		// For an online owner, require a live SMB open and confirm the local
+		// object before promoting the read proof. A denial must never fall
+		// through to a different account.
+		current, err := root.Stat(v.Asset.Path)
+		if err != nil {
+			release()
+			return nil, nil, "permission_denied"
+		}
+		a, _, code := s.checkShareVideoFile(ctx, s.watchState(v.Asset.RootID), root, v.Asset.Path, current.Version)
+		if code != "" || a.Identity != v.Asset.Identity || a.Version != v.Asset.Version || a.SizeBytes != p.SizeBytes || p.Version != a.Version || p.CheckID != "" ||
+			s.store.ConfirmWatchRead(ctx, v, a) != nil {
+			release()
+			return nil, nil, "source_changed"
+		}
+		v.Asset.ReadIdentity, v.Asset.ReadVersion, v.Asset.ReadParentIdentity, v.Asset.ReadRevision = a.ReadIdentity, a.ReadVersion, a.ReadParentIdentity, a.ReadRevision
 	}
 	file, code := s.openPlaybackSource(ctx, root, v, p, share.Owner)
 	if code != "" {
@@ -87,7 +107,7 @@ func (s *Server) openPlaybackVersion(ctx context.Context, share store.VideoShare
 		return nil, nil, code
 	}
 	if file != nil {
-		return file, release, ""
+		return playbackHandle{file, v.Asset.ReadVersion}, release, ""
 	}
 	release()
 	file, code = s.openPlaybackOutput(ctx, p)
@@ -105,14 +125,14 @@ func (s *Server) openPlaybackSource(ctx context.Context, root *files.Root, v sto
 	}
 	// The publishing actor has a private-output grant. Other share owners
 	// still prove access to the bound source before using that output.
-	if p.CheckID != "" && p.Actor == owner {
+	if p.CheckID != "" && p.Actor == owner && !s.recordingRules(v.Asset.RootID).Managed(v.Asset.Path) {
 		return nil, ""
 	}
 	source, code := s.openPublishedNASFile(ctx, root, v.Asset)
 	if code != "" {
 		return nil, code
 	}
-	if p.CheckID == "" && p.Version == v.Asset.ReadVersion && p.SizeBytes == v.Asset.SizeBytes {
+	if p.CheckID == "" && (p.Version == v.Asset.ReadVersion || p.Version == v.Asset.Version) && p.SizeBytes == v.Asset.SizeBytes {
 		return source, ""
 	}
 	source.Close()
@@ -235,7 +255,7 @@ func (s *Server) serveVideoShare(w http.ResponseWriter, r *http.Request) {
 		renderPlaybackPage(w, r, http.StatusNotFound, page)
 		return
 	}
-	if _, ok := s.shareOwner(share.Owner, share.RootID); !ok {
+	if _, ok := s.videoOwner(share.Owner, share.RootID); !ok {
 		renderPlaybackPage(w, r, http.StatusNotFound, page)
 		return
 	}
@@ -358,7 +378,7 @@ func (s *Server) serveVideoPlayback(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "not_found")
 		return
 	}
-	if _, ok := s.shareOwner(share.Owner, share.RootID); !ok {
+	if _, ok := s.videoOwner(share.Owner, share.RootID); !ok {
 		fail(w, r, "not_found")
 		return
 	}
@@ -372,14 +392,18 @@ func (s *Server) serveVideoPlayback(w http.ResponseWriter, r *http.Request) {
 	}
 	w, finish := s.shareMediaWriter(ctx, w, r, share.ID, viewer, expires)
 	defer finish()
-	serveSharedBytes(w, r, ctx, file, p.MediaType, p.ID, p.Version, p.SizeBytes, expires, func() bool {
+	proof := p.Version
+	if h, ok := file.(playbackHandle); ok {
+		proof = h.version
+	}
+	serveSharedBytes(w, r, ctx, file, p.MediaType, p.ID, proof, p.SizeBytes, expires, func() bool {
 		if !s.sharePlaybackAllowed(r, share.ID) {
 			return false
 		}
 		if _, err := s.store.GetVideoShare(ctx, share.ID, time.Now().UnixMilli()); err != nil {
 			return false
 		}
-		_, ok := s.shareOwner(share.Owner, share.RootID)
+		_, ok := s.videoOwner(share.Owner, share.RootID)
 		return ok
 	})
 }

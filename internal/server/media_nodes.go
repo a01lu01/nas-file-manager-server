@@ -147,6 +147,7 @@ func nodeInterval(b nodeReport, watching bool) int {
 var nodeKinds = []string{"verification", "encoding", "assessment", "automatic_encoding", "preview", "heif"}
 
 type nodePolicy struct {
+	Pinned  bool     `json:"pinned_roots,omitempty"`
 	ID      string   `json:"node_id,omitempty"`
 	Install string   `json:"installation_id,omitempty"`
 	Label   string   `json:"label,omitempty"`
@@ -238,6 +239,7 @@ func (s *Server) configuredWorker(id string) (config.MediaVerificationWorker, bo
 	var w config.MediaVerificationWorker
 	var roots []string
 	for _, v := range s.config.MediaVerification.Workers {
+		v.RootIDs = s.workerScope(v)
 		if v.PrincipalID == id {
 			w = v
 		}
@@ -259,6 +261,15 @@ func (s *Server) configuredWorker(id string) (config.MediaVerificationWorker, bo
 		return zero, false
 	}
 	w.NodeProtocol = p.Mode
+	// A dedicated installation can follow new watches. An explicitly narrowed
+	// policy must never regain the removed roots, including after a restart.
+	if w.FollowMediaWatches && !p.Pinned {
+		for _, base := range s.config.MediaVerification.Workers {
+			if base.PrincipalID == id && validSubset(base.RootIDs, p.Roots) {
+				return w, true
+			}
+		}
+	}
 	w.RootIDs = nil
 	for _, r := range p.Roots {
 		if slices.Contains(roots, r) {

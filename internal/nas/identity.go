@@ -114,3 +114,37 @@ func Principal(identity Identity, rules []config.NASRule) config.Principal {
 	}
 	return principal
 }
+
+// ResolveOwner checks the current UID, name hash and group rules. This is not
+// authentication and must never create a NAS session or a general file grant.
+func ResolveOwner(directory, id string, rules []config.NASRule) (config.Principal, bool) {
+	parts := strings.Split(id, "-")
+	if len(parts) != 3 || parts[0] != "nas" || len(parts[2]) != 16 {
+		return config.Principal{}, false
+	}
+	file, err := os.Open(filepath.Join(directory, "passwd"))
+	if err != nil {
+		return config.Principal{}, false
+	}
+	defer file.Close()
+	scan := bufio.NewScanner(io.LimitReader(file, 4<<20))
+	name := ""
+	for scan.Scan() {
+		fields := strings.Split(scan.Text(), ":")
+		if len(fields) == 7 && fields[2] == parts[1] {
+			if name != "" {
+				return config.Principal{}, false
+			}
+			name = fields[0]
+		}
+	}
+	if scan.Err() != nil || name == "" {
+		return config.Principal{}, false
+	}
+	identity, err := ReadIdentity(directory, name)
+	if err != nil {
+		return config.Principal{}, false
+	}
+	principal := Principal(identity, rules)
+	return principal, principal.ID == id
+}

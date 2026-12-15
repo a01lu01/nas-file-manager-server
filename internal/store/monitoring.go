@@ -78,6 +78,27 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 	defer tx.Rollback()
 	registration := policy.VideoRegistrationFor(state.RootID)
 	automatic := policy.AutomaticMediaFor(state.RootID)
+	if registration != nil && registration.ManagedPrefix != "" && (len(changes) > 0 || len(items) > 0) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM watch_removals WHERE root_id=? AND (run_id<>? OR gap<>? OR rowid IN
+         (SELECT rowid FROM watch_removals WHERE root_id=? ORDER BY rowid DESC LIMIT -1 OFFSET 256))`, state.RootID, state.RunID, state.GapCount, state.RootID); err != nil {
+			return 0, err
+		}
+	}
+	prior := make(map[string]MonitorCandidate)
+	for _, change := range changes {
+		if change.Directory || !isRemoval(change) || !registration.Managed(change.OldPath) || config.RecordingExtension(change.OldPath) == "" {
+			continue
+		}
+		old, err := scanMonitorCandidate(tx.QueryRowContext(ctx, `SELECT record_json FROM monitor_candidates
+          WHERE root_id=? AND revision=? AND path=? AND json_extract(record_json,'$.State')!='missing' ORDER BY updated_ms DESC LIMIT 1`,
+			state.RootID, state.Revision, change.OldPath))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return 0, err
+		}
+		if err == nil {
+			prior[change.ID] = old
+		}
+	}
 	for _, item := range items {
 		if item.RootID != state.RootID || item.Revision != state.Revision || item.ID == "" {
 			return 0, errors.New("invalid_monitor_candidate")
@@ -166,10 +187,20 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			return 0, err
 		}
 		if count > 0 && (change.RunSequence == 0 || change.RunSequence > videoCursor.Sequence) {
+			if registration != nil && registration.ManagedPrefix != "" {
+				if err = moveWatchedPath(ctx, tx, change); err != nil {
+					return 0, err
+				}
+			}
 			if err = applyVideoChange(ctx, tx, change, scoped); err != nil {
 				return 0, err
 			}
-			if err = rememberAutomaticRemoval(ctx, tx, change, registration); err != nil {
+			if registration != nil && registration.ManagedPrefix != "" {
+				err = rememberWatchRemoval(ctx, tx, state, change, prior[change.ID], registration)
+			} else {
+				err = rememberAutomaticRemoval(ctx, tx, change, registration)
+			}
+			if err != nil {
 				return 0, err
 			}
 			if change.RunSequence > videoCursor.Sequence {

@@ -99,7 +99,7 @@ func (s *Server) mediaWorker(auth requestAuth) (config.MediaVerificationWorker, 
 func (s *Server) mediaRootConfigured(rootID string) bool {
 	if s.config.MediaVerification != nil {
 		for _, worker := range s.config.MediaVerification.Workers {
-			if slices.Contains(worker.RootIDs, rootID) {
+			if slices.Contains(s.workerScope(worker), rootID) {
 				return true
 			}
 		}
@@ -171,7 +171,7 @@ func (s *Server) queueMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
-	if !s.videoManagementActive(auth, input.RootID) {
+	if !s.mediaPathsAllowed(input.RootID, source.checkedAsset.Path, output.Path) || !s.videoManagementActive(auth, input.RootID) {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -348,7 +348,7 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 			if candidate.Inputs.Assessment != nil && kind == store.MediaKindEncode {
 				kind = "automatic_encoding"
 			}
-			if !grant.allow(kind) || !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
+			if !s.withinMediaTask(candidate) || !grant.allow(kind) || !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
 				return false
 			}
 			if preferPeer(candidate) {

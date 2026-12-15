@@ -34,7 +34,7 @@ func (s *Server) automaticSource(ctx context.Context, check store.MediaCheck, ro
 	if err != nil {
 		return item, false, err
 	}
-	if item.Identity != source.Identity || item.Version != source.Version || !sharePathAllowed(item.Path) {
+	if !s.mediaPathsAllowed(check.RootID, item.Path) || item.Identity != source.Identity || item.Version != source.Version || !sharePathAllowed(item.Path) {
 		return item, false, nil
 	}
 	observed, err := s.monitor.Current(item)

@@ -59,7 +59,7 @@ func (s *Server) publishMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "media_output_not_ready")
 		return
 	}
-	if !s.videoSharingEnabled(input.Root) || !s.videoSharingActive(auth, input.Root) {
+	if !s.mediaPathsAllowed(input.Root, args.Source, result.TargetPath) || !s.videoSharingEnabled(input.Root) || !s.videoSharingActive(auth, input.Root) {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -107,6 +107,22 @@ func (s *Server) publishMediaPlacement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	binding := bindings[object]
+	if binding.VideoID == "" && check.VideoID != "" && check.Inputs.Assessment != nil {
+		// A task may predate its first share. Do not discard the source's ID
+		// or publish over a newer version of a previously bound recording.
+		existing, lookup := s.store.GetVideo(ctx, input.Root, check.VideoID)
+		if lookup == nil {
+			if existing.Asset.Identity != check.Inputs.Source.Identity || existing.Asset.Version != check.Inputs.Source.Version {
+				fail(w, r, "video_mapping_changed")
+				return
+			}
+			binding.VideoID, binding.Revision, binding.Current = existing.ID, existing.MappingRevision, true
+		} else if !errors.Is(lookup, store.ErrNotFound) {
+			fail(w, r, "storage_failure")
+			return
+		}
+		recording = check.VideoID
+	}
 	if binding.VideoID != "" && !binding.Current && binding.CurrentObject != (store.ReadObject{Identity: asset.ReadIdentity, Version: asset.ReadVersion}) {
 		fail(w, r, "video_mapping_changed")
 		return
@@ -144,7 +160,7 @@ func (x *execution) cleanupMediaSource() error {
 	s := x.server
 	placement, err := s.store.GetJob(x.ctx, x.request.MediaPlacement, x.job.Owner)
 	args, target, valid := mediaPlacementReceipt(placement)
-	if err != nil || !valid || args.RootID != x.request.RootID || args.Source != x.request.Source ||
+	if err != nil || !valid || !s.mediaPathsAllowed(args.RootID, args.Source, target.TargetPath) || args.RootID != x.request.RootID || args.Source != x.request.Source ||
 		args.SourceVersion != x.request.SourceVersion || args.RetainHours <= 0 || target.TargetPath == args.Source {
 		return files.ErrChanged
 	}

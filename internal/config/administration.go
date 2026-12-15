@@ -31,14 +31,15 @@ type MonitorSelection struct {
 // Settings contains administrator choices over roots and mounts already
 // provisioned in the deployment configuration.
 type Settings struct {
-	MediaProfiles  map[string]MediaEncodingProfile `json:"media_profiles,omitempty"`
-	ShareBaseURL   *string                         `json:"share_base_url,omitempty"`
-	Volumes        *[]Volume                       `json:"volumes,omitempty"`
-	Galleries      *[]Gallery                      `json:"galleries,omitempty"`
-	StorageWatches []StorageWatch                  `json:"storage_watches,omitempty"`
-	Watches        *[]MonitorSelection             `json:"watches,omitempty"`
-	Dispatch       map[string]string               `json:"dispatch,omitempty"`
-	Registration   map[string]VideoRegistration    `json:"registration,omitempty"`
+	RecordingSuffixes *[]string                       `json:"recording_suffixes,omitempty"`
+	MediaProfiles     map[string]MediaEncodingProfile `json:"media_profiles,omitempty"`
+	ShareBaseURL      *string                         `json:"share_base_url,omitempty"`
+	Volumes           *[]Volume                       `json:"volumes,omitempty"`
+	Galleries         *[]Gallery                      `json:"galleries,omitempty"`
+	StorageWatches    []StorageWatch                  `json:"storage_watches,omitempty"`
+	Watches           *[]MonitorSelection             `json:"watches,omitempty"`
+	Dispatch          map[string]string               `json:"dispatch,omitempty"`
+	Registration      map[string]VideoRegistration    `json:"registration,omitempty"`
 }
 
 func (c Config) validateAdministration(nasRoots map[string]bool) error {

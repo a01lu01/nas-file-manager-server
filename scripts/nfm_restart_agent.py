@@ -7,6 +7,10 @@ import os
 from pathlib import Path
 import re
 import socket
+import pwd
+import sqlite3
+import subprocess
+from contextlib import closing
 import stat
 import struct
 import sys
@@ -159,6 +163,102 @@ def reason(exc):
     return "failed"
 
 
+def playback_record(state, share_id, publication):
+    """The client cannot select a path, login or command on the host."""
+    source = state / "nfm.db"
+    require(source.resolve(strict=True) == source)
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        row = db.execute("""SELECT s.owner,s.root_id,a.path,a.identity,a.size_bytes,a.modified_ms
+             FROM video_shares s JOIN videos v ON v.id=s.video_id
+             JOIN video_assets a ON a.id=v.current_asset_id AND a.root_id=s.root_id
+             JOIN video_publications p ON p.id=v.published_asset_id AND p.video_id=v.id
+                AND p.source_asset_id=a.id AND p.root_id=s.root_id
+             WHERE s.id=? AND s.revoked_ms=0 AND s.expires_ms>? AND p.id=?
+               AND a.identity<>a.read_identity""", (share_id, int(time.time()*1000), publication)).fetchone()
+    require(row is not None)
+    return row
+
+
+def playback_scope(binds, key, settings, root_id, relative):
+    mount = Path(binds[sync.PREFIX + key][0])
+    require(mount.is_absolute() and len(mount.parts) >= 3)
+    volume, share = mount.parts[1:3]
+    require(re.fullmatch(r"volume[1-9][0-9]*", volume) and share.lower() not in sync.EXCLUDED)
+    require(not share.startswith(("-", "@", ".")) and sync.relative(share) == (share,))
+    names = sync.relative(relative)
+    require(names and names[-1].lower().endswith((".mov", ".mp4")))
+    for w in settings.get("storage_watches", []):
+        directory = w["location_directory"]
+        parts = sync.relative(directory) + sync.relative(w["directory"])
+        if not w["media"] or parts != mount.parts[3:] or sync.key(volume, share, "/".join(parts)) != key:
+            continue
+        rid = w["root_id"]
+        if directory:
+            rid = "dsm-folder-" + sync.key(rid, directory)
+        if w["directory"] or directory and not w["root_id"].startswith("dsm-folder-"):
+            rid = "watch-" + key
+        prefix = sync.relative(w.get("media_directory", ""))
+        require(root_id == rid and len(names) > len(prefix) and names[:len(prefix)] == prefix)
+        return mount.joinpath(*names), share
+    require(False)
+
+
+def nas_info(tool, name):
+    return subprocess.run(["/usr/syno/sbin/" + tool, "--get", name], check=True, timeout=1,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                          env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}).stdout.decode("utf-8")
+
+
+def allowed_account(owner, share):
+    match = re.fullmatch(r"nas-([1-9][0-9]{0,9})-([a-f0-9]{16})", owner)
+    require(match and int(match[1]) >= 1024)
+    account = pwd.getpwuid(int(match[1]))
+    name = account.pw_name
+    require(name and not name.startswith("-") and name.lower() != "guest" and
+            hashlib.sha256(name.encode()).hexdigest()[:16] == match[2])
+    require(re.search(r"(?m)^\s*Expired\s*:\s*\[false\]\s*$", nas_info("synouser", name)))
+    # Only support DSM shares whose SMB access is controlled by filesystem ACL.
+    # Do not guess a separate SMB allow/deny list on other installations.
+    info = nas_info("synoshare", share)
+    for field in ("ACL", "WinShare", "Skip smb perm"):
+        require(re.search(r"(?m)^\s*" + field + r"\s*\.+\[yes\]\s*$", info))
+    return account.pw_uid
+
+
+def check_read():
+    """One short-lived child, no privileged opens or file contents returned."""
+    uid, filename, identity, size, modified = json.loads(sys.stdin.buffer.read(16384))
+    require(isinstance(uid, int) and uid >= 1024)
+    account = pwd.getpwuid(uid)
+    os.initgroups(account.pw_name, account.pw_gid)
+    os.setgid(account.pw_gid)
+    os.setuid(uid)
+    require(os.getuid() == uid and os.geteuid() == uid)
+    parts = Path(filename).parts
+    require(len(parts) >= 4 and parts[0] == "/" and ".." not in parts)
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    for part in parts[1:-1]:
+        child = os.open(part, flags, dir_fd=fd)
+        os.close(fd)
+        fd = child
+    target = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    result = os.fstat(target)
+    require(stat.S_ISREG(result.st_mode) and result.st_size == size and
+            result.st_mtime_ns // 1000000 == modified and "%x:%x" % (result.st_dev, result.st_ino) == identity)
+
+
+def verify_playback(binds, share_id, publication, key):
+    state = Path(binds["/var/lib/nfm"][0])
+    owner, root, relative, identity, size, modified = playback_record(state, share_id, publication)
+    target, share = playback_scope(binds, key, sync.read_settings(state), root, relative)
+    uid = allowed_account(owner, share)
+    proof = json.dumps([uid, str(target), identity, size, modified]).encode()
+    subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--check-read"],
+                   input=proof, check=True, timeout=1, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 class Agent:
     def __init__(self, pinned):
         self.pinned = pinned
@@ -168,6 +268,7 @@ class Agent:
         self.ticket = ""
         self.operation = None
         self.cooldown = 0.0
+        self.playback_peer = None
 
     def guard(self, inspected):
         require(deployment(inspected) == self.pinned)
@@ -200,7 +301,21 @@ class Agent:
         pid, uid, _ = struct.unpack("3i", credentials)
         require(uid == self.uid and pid > 1)
         with connection.makefile("rb") as stream:
-            operation, ticket, revision = parse(stream.readline(144))
+            line = stream.readline(144)
+        playback = re.fullmatch(rb"playback ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32})\n", line)
+        if playback:
+            # Docker mounts are immutable for the lifetime of a container.
+            # Revalidate a changed peer, never cache an ACL decision.
+            start = Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split()[19]
+            if not self.playback_peer or self.playback_peer[:2] != (pid, start):
+                container = sync.inspect(self.name)
+                require(container["State"]["Pid"] == pid)
+                self.guard(container)
+                self.playback_peer = (pid, start, sync.mounts(container))
+            verify_playback(self.playback_peer[2], *(x.decode("ascii") for x in playback.groups()))
+            connection.sendall(b"allowed\n")
+            return
+        operation, ticket, revision = parse(line)
         current = sync.inspect(self.name)
         require(current["State"]["Pid"] == pid)
         self.guard(current)
@@ -245,6 +360,9 @@ class Agent:
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:] == ["--check-read"]:
+        check_read()
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("--pin", metavar="CONTAINER", help="bind a new installation once")
     parser.add_argument("--allow-watch-limit", action="store_true", help="enable the fixed watch-limit action when pinning")

@@ -89,6 +89,30 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	managed := map[string]string{}
+	if monitoring := s.config.FileMonitoring; monitoring != nil {
+		for _, entry := range monitoring.Roots {
+			if !entry.ManagedWatch || entry.VideoRegistration == nil {
+				continue
+			}
+			managed[entry.RootID] = entry.VideoRegistration.ManagedPrefix
+			if entry.AutomaticMedia != nil {
+				media[entry.RootID] = "manual"
+				refs[entry.RootID] = entry.AutomaticMedia.Profile
+			}
+			if _, ok := registration[entry.RootID]; !ok {
+				registration[entry.RootID] = config.VideoRegistration{InheritSuffixes: true}
+			} else if r := registration[entry.RootID]; len(r.OutputSuffixes) == 0 {
+				r.InheritSuffixes = true
+				registration[entry.RootID] = r
+			}
+			if _, base := configuredRoot(s.baseConfig, entry.RootID); !base {
+				if root, ok := configuredRoot(s.config, entry.RootID); ok {
+					roots = append(roots, configuredLocation(s.config, root))
+				}
+			}
+		}
+	}
 	configured := s.baseConfig.Volumes
 	if saved.Volumes != nil {
 		configured = *saved.Volumes
@@ -102,7 +126,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		galleries = *saved.Galleries
 	}
 	reply := map[string]any{
-		"galleries": galleries, "registration_defaults": registration,
+		"galleries": galleries, "registration_defaults": registration, "recording_defaults": config.DefaultRecordingSuffixes(), "managed_recordings": managed,
 		"watches":  watches,
 		"revision": config.KeyHash(raw), "needs_restart": config.KeyHash(raw) != s.settingsRevision,
 		"settings": saved, "volumes": configured, "roots": roots, "monitor_mounts": mounts, "media_defaults": media, "media_profiles": refs, "media_presets": s.fleet.registry.Load().Presets,
@@ -166,6 +190,9 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		(auth.token == "" || auth.clientID != "" || !s.settingsUser(auth.name)) {
 		fail(w, r, "permission_denied")
 		return
+	}
+	if input.Settings.RecordingSuffixes == nil {
+		input.Settings.RecordingSuffixes = previous.RecordingSuffixes
 	}
 	if input.Settings.StorageWatches == nil {
 		input.Settings.StorageWatches = previous.StorageWatches

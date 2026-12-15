@@ -7,6 +7,7 @@ import (
 )
 
 type MediaVerification struct {
+	WatchTemplate  *AutomaticMedia           `json:"watch_template,omitempty"`
 	Workers        []MediaVerificationWorker `json:"workers"`
 	MaxNodeLeases  int                       `json:"max_node_leases,omitempty"`
 	MaxReadStreams int                       `json:"max_read_streams,omitempty"`
@@ -20,9 +21,10 @@ type MediaOutputStorage struct {
 }
 
 type MediaVerificationWorker struct {
-	NodeProtocol string   `json:"node_protocol,omitempty"`
-	PrincipalID  string   `json:"principal_id"`
-	RootIDs      []string `json:"root_ids"`
+	FollowMediaWatches bool     `json:"follow_media_watches,omitempty"`
+	NodeProtocol       string   `json:"node_protocol,omitempty"`
+	PrincipalID        string   `json:"principal_id"`
+	RootIDs            []string `json:"root_ids"`
 }
 
 func (c Config) validateMediaVerification() error {
@@ -38,6 +40,9 @@ func (c Config) validateMediaVerification() error {
 		return nil
 	}
 	invalid := errors.New("config_invalid_media_verification")
+	if t := policy.WatchTemplate; t != nil && (!t.valid() || t.Dispatch != "manual" || t.Directory != ".") {
+		return invalid
+	}
 	if c.FileMonitoring == nil || len(policy.Workers) < 1 || len(policy.Workers) > 16 ||
 		policy.MaxNodeLeases < 0 || policy.MaxNodeLeases > 4 || policy.MaxReadStreams < 0 || policy.MaxReadStreams > 4 {
 		return invalid
@@ -71,6 +76,16 @@ func (c Config) validateMediaVerification() error {
 		if seen[worker.PrincipalID] || !workers[worker.PrincipalID] || len(worker.RootIDs) == 0 || len(worker.RootIDs) > 32 {
 			return invalid
 		}
+		if worker.FollowMediaWatches && worker.NodeProtocol != "managed" {
+			return invalid
+		}
+		if worker.FollowMediaWatches {
+			for _, r := range c.FileMonitoring.Roots {
+				if r.ManagedWatch {
+					workerRoots[r.RootID] = true
+				}
+			}
+		}
 		seen[worker.PrincipalID] = true
 		roots := map[string]bool{}
 		for _, rootID := range worker.RootIDs {
@@ -82,7 +97,7 @@ func (c Config) validateMediaVerification() error {
 		}
 	}
 	for _, root := range c.FileMonitoring.Roots {
-		if rule := root.AutomaticMedia; rule != nil && (root.OnDemand || !workerRoots[root.RootID] || !rule.valid()) {
+		if rule := root.AutomaticMedia; rule != nil && (root.OnDemand && (!root.ManagedWatch || rule.Directory != root.VideoRegistration.ManagedPrefix) || !workerRoots[root.RootID] || !rule.valid()) {
 			return errors.New("config_invalid_automatic_media")
 		}
 	}

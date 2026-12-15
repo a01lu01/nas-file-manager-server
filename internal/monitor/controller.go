@@ -104,13 +104,13 @@ func newEventMonitor(state store.MonitorState, source eventSource, policy config
 		directorySnapshot: map[string]string{}, historyEpoch: source.Metrics().Epoch,
 		state: state, committed: make(chan struct{}),
 	}
-	if registration := policy.VideoRegistrationFor(state.RootID); registration != nil && len(registration.AutomaticReplacements) > 0 {
+	if registration := policy.VideoRegistrationFor(state.RootID); registration.Automatic() {
 		m.uploadOutputs = make(map[string]bool, len(registration.AutomaticReplacements))
 		for _, rule := range registration.AutomaticReplacements {
 			m.uploadOutputs[rule.OutputDirectory] = true
 		}
 	}
-	if len(m.uploadOutputs) != 0 || policy.AutomaticMediaFor(state.RootID) != nil {
+	if m.uploadOutputs != nil || policy.AutomaticMediaFor(state.RootID) != nil {
 		m.uploadClosures = make(map[string]uploadClosure)
 	}
 	return m
@@ -355,7 +355,7 @@ func (m *rootMonitor) handle(event sourceEvent) {
 		}
 		m.gapAt("event_overflow", scope, true)
 		if event.HistoryLost {
-			clear(m.moves)
+			m.clearMoves()
 			m.historyEpoch = max(m.historyEpoch, event.Epoch)
 			for _, entry := range m.pending {
 				if entry.activeWriter {
@@ -395,7 +395,16 @@ func (m *rootMonitor) handle(event sourceEvent) {
 	promotion := m.observeHistory(event, directory, name)
 	m.observeUploadClosure(event, directory, name)
 	if event.Kind&removeEvent != 0 {
-		m.queueRemoval(name, event.Kind&directoryEvent != 0)
+		// A move to a recycle bin may never get a visible destination.
+		// Keep the exact old observation until the pairing window closes.
+		move, ok := m.moves[event.Cookie]
+		if event.Kind&moveFromEvent != 0 && ok && move.name == name && !move.directory &&
+			config.RecordingExtension(name) != "" && m.policy.VideoRegistrationFor(m.state.RootID).Managed(name) {
+			move.deferRemoval = true
+			m.moves[event.Cookie] = move
+		} else {
+			m.queueRemoval(name, event.Kind&directoryEvent != 0)
+		}
 		delete(m.pending, name)
 		if event.Kind&directoryEvent != 0 {
 			m.removeWatches(name)

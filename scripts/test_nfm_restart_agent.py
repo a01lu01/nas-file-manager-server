@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import struct
 import tempfile
 import unittest
@@ -21,6 +22,64 @@ def peer(pid=501, uid=1039, line=REQUEST):
     client.getsockopt.return_value = struct.pack("3i", pid, uid, 100)
     client.makefile.return_value = io.BytesIO(line)
     return client
+
+
+class PlaybackTest(unittest.TestCase):
+    def test_root_scope_and_media_subdirectory(self):
+        key = host.sync.key("volume1", "Training", "raw")
+        binds = {host.sync.PREFIX + key: ("/volume1/Training/raw", False)}
+        watch = dict(root_id="training", directory="raw", location_directory="",
+                     media=True, media_directory="class")
+        saved = dict(storage_watches=[watch])
+        valid = "class/lesson/one.mp4"
+        target, share = host.playback_scope(binds, key, saved, "watch-" + key, valid)
+        self.assertEqual(str(target), "/volume1/Training/raw/" + valid)
+        self.assertEqual(share, "Training")
+        for name in ("classes/private.mp4", "class/../one.mp4", "/etc/passwd", "class/out.mp4.uploading",
+                     "class/@eaDir/one.mp4", "class/file.pdf"):
+            with self.assertRaises(ValueError):
+                host.playback_scope(binds, key, saved, "watch-" + key, name)
+        watch["media"] = False
+        with self.assertRaises(ValueError):
+            host.playback_scope(binds, key, saved, "watch-" + key, valid)
+
+    def test_disabled_and_recycled_account(self):
+        uid = 1200
+        owner = "nas-1200-" + hashlib.sha256(b"alice").hexdigest()[:16]
+        user = Mock(pw_uid=uid, pw_name="alice")
+        permissions = " ACL .....[yes]\n WinShare ...[yes]\n Skip smb perm.[yes]"
+        with patch.object(host.pwd, "getpwuid", return_value=user), patch.object(host, "nas_info") as info:
+            info.side_effect = ["Expired : [false]", permissions]
+            self.assertEqual(host.allowed_account(owner, "Training"), uid)
+            for answers in (["Expired : [true]"], ["Expired : [false]", "ACL ....[no]"]):
+                info.side_effect = answers
+                with self.assertRaises(ValueError):
+                    host.allowed_account(owner, "Training")
+            user.pw_name = "bob"
+            with self.assertRaises(ValueError):
+                host.allowed_account(owner, "Training")
+
+    def test_playback_requires_active_share_and_current_publication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            with closing(sqlite3.connect(folder / "nfm.db")) as db:
+                db.executescript("""
+                CREATE TABLE video_shares(id,owner,video_id,root_id,revoked_ms,expires_ms);
+                CREATE TABLE videos(id,current_asset_id,published_asset_id);
+                CREATE TABLE video_publications(id,video_id,root_id,source_asset_id);
+                CREATE TABLE video_assets(id,root_id,path,identity,read_identity,size_bytes,modified_ms);
+                INSERT INTO video_shares VALUES('s','owner','v','root',0,9999999999999);
+                INSERT INTO videos VALUES('v','a','p');
+                INSERT INTO video_publications VALUES('p','v','root','a');
+                INSERT INTO video_assets VALUES('a','root','lesson.mov','local','remote',1,2);
+                """)
+                self.assertEqual(host.playback_record(folder, "s", "p")[2], "lesson.mov")
+                with self.assertRaises(ValueError):
+                    host.playback_record(folder, "s", "old")
+                db.execute("UPDATE video_shares SET revoked_ms=1")
+                db.commit()
+                with self.assertRaises(ValueError):
+                    host.playback_record(folder, "s", "p")
 
 
 class AgentTest(unittest.TestCase):

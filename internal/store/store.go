@@ -352,7 +352,13 @@ func (s *Store) initialize() error {
 	 CREATE INDEX IF NOT EXISTS monitor_recording_stems
 	 ON monitor_candidates(root_id,revision,substr(path,1,length(path)-4))
 	 WHERE lower(substr(path,-4)) IN ('.mov','.mp4');
-	 CREATE TABLE IF NOT EXISTS video_automatic_removals (
+	 CREATE TABLE IF NOT EXISTS watch_removals(
+      root_id TEXT NOT NULL, event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, gap INTEGER NOT NULL,
+      video_id TEXT NOT NULL, evidence TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+      UNIQUE(root_id,video_id));
+     CREATE INDEX IF NOT EXISTS watch_removals_run ON watch_removals(root_id,run_id,gap,event_id);
+     CREATE INDEX IF NOT EXISTS monitor_recording_paths ON monitor_candidates(root_id,revision,path);
+     CREATE TABLE IF NOT EXISTS video_automatic_removals (
 	  video_id TEXT PRIMARY KEY, root_id TEXT NOT NULL, root_revision TEXT NOT NULL,
 	  asset_id TEXT NOT NULL, publication_id TEXT NOT NULL, source_path TEXT NOT NULL,
 	  event_id TEXT NOT NULL, observed_ms INTEGER NOT NULL

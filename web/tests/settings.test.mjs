@@ -12,6 +12,8 @@ const entry = [
   "import { GalleriesSection } from './src/settings/GalleriesSection';",
   "import { MonitoringVideoSection } from './src/settings/MonitoringVideoSection';",
   "import { MediaSection } from './src/settings/MediaSection';",
+  "import { HistoryRun } from './src/MediaStorage';",
+  "export function renderRun(language, props){return renderToStaticMarkup(React.createElement(HistoryRun,{...props,t:translator(language)}))}",
   "export * from './src/settings/settings-model';",
   "export * from './src/media-center-model';",
   "import {NodePanel,NodeList,TaskList,MediaOverview} from './src/MediaCenter';",
@@ -781,5 +783,40 @@ test('eleven watched roots render one global editor and reveal only the invalid 
     assert.ok(open.includes(t('settingsRule_automatic_replacements')) && open.includes(t('settingsRule_output_directories')));
     const empty = renderMonitoring(language, {...props, recordingSuffixes: []});
     assert.ok(empty.includes(t('settingsSuffixExact')) && !empty.includes('settings-suffix-chip'));
+  }
+});
+
+test('recording size, explicit unlimited and inherited thresholds round-trip without changing dispatch', () => {
+  const base = { min_bytes: 10, max_bytes: 128 * 2 ** 20, skip_bitrate_bps: 2000000 };
+  const config = sampleConfig({media_bases: {'root-a': base}});
+  const media_filters = { default: { max_bytes: 512 * 2 ** 20 }, roots: { 'root-a': { max_bytes: 0, assess_manual: true } } };
+  assert.equal(validateSettings(config, { media_filters }), null);
+  assert.deepEqual(dirtySummary(config,{media_filters}).sections, ['media']);
+  const payload = buildSavePayload(config, { media_filters });
+  assert.deepEqual(payload.media_filters, media_filters);
+  assert.equal(payload.dispatch, undefined);
+  config.settings.media_filters = media_filters;
+  assert.deepEqual(buildSavePayload(config, {}).media_filters, media_filters);
+  for (const filter of [{min_bytes: 0}, {max_bytes: 1}, {skip_bitrate_bps: -1}, {min_bytes: 129 * 2 ** 20}]) {
+    assert.equal(validateSettings(config, {media_filters: {default: filter}})?.section, 'media');
+  }
+  for (const fields of [{capacity_bytes: 0}, {retain_hours: 0}, {retain_hours: 1.5}, {retain_hours: 8761}]) {
+    assert.equal(validateSettings(config, {media_filters: {default: {}, ...fields}})?.section, 'media');
+  }
+});
+
+test('media filters and historical runs show active limits, worker budgets, manual mode and pending changes', () => {
+  const base = { directory: 'course', dispatch: 'manual', min_bytes: 1, max_bytes: 128 * 2 ** 20,
+    skip_bitrate_bps: 2500000, profile: {name: 'course', revision: 'a'.repeat(64)} };
+  const config = sampleConfig({media_bases: {'root-a': base}, output_storage: {capacity_bytes: 256 * 2 ** 20, reserve_bytes: 2 ** 30}});
+  for (const language of languages) {
+    const t = translator(language);
+    const html = renderMedia(language, {config, dispatch: {}, onFilters() {}, onChangeDispatch() {}, busy: false});
+    assert.ok(html.includes(t('mfFilters')) && html.includes(t('mfCapacity')) && html.includes('placeholder="128"'));
+    const d = { rules: {'root-a': base}, nodes: [{policy: {roots: ['root-a']}, online:true, principal:'test', snapshot: { report: { work_available_bytes: 3 * 2 ** 30 } }}], needs_restart: true };
+    const run = loaded.renderRun(language, {d, rootName: () => 'Root <safe>'});
+    for (const key of ['mfEstimate', 'mfRestart', 'mfHold', 'mfWork']) assert.ok(run.includes(t(key)), key);
+    assert.ok(run.includes('128 MiB') && run.includes('2.5 Mbps') && run.includes('3.0 GiB') && run.includes('Root &lt;safe&gt;'));
+    assert.ok(!run.includes(t('mfRun')));
   }
 });

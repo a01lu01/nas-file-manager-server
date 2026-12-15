@@ -14,6 +14,7 @@ interface MediaTask {
   can_approve?: boolean;
   decision?: string;
   placement?: Job;
+  mail_stamp?: number;
   review_mail?: 'pending' | 'sent' | 'needs_verification';
   report?: { outcome: string; observations: string[]; failure_code?: string };
 }
@@ -103,6 +104,24 @@ export function MediaTasks({
     onPendingCountChange?.(pendingCount);
   }, [pendingCount, onPendingCountChange]);
 
+  const [mailChoice, chooseMail] = useState('');
+  async function retryMail(task: MediaTask) {
+    if (saving || !task.mail_stamp) return;
+    setSaving(true);
+    setError('');
+    try {
+      await post('media-tasks/' + encodeURIComponent(task.id) + '/retry-mail',
+        { root_id: root, mail_stamp: task.mail_stamp, confirm: true });
+      setItems(current => current?.map(item => item.id === task.id
+        ? { ...item, review_mail: 'pending', mail_stamp: undefined } : item));
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setSaving(false);
+      chooseMail('');
+    }
+  }
+
   async function decide(task: MediaTask, decision: 'approved' | 'rework') {
     if (saving) return;
     setSaving(true);
@@ -119,6 +138,7 @@ export function MediaTasks({
   }
 
   function openPreview(task: MediaTask) {
+    chooseMail('');
     setPreview(task.id);
     setDirectory(task.placement?.request.target_parent || parentOf(task.path));
     setCleanupSource(false);
@@ -459,6 +479,13 @@ export function MediaTasks({
           {error ? <ErrorMessage code={error} t={t} /> : null}
           {placementMessage && (placementMessage !== 'mediaPlaceQueued' || reviewed.placement?.state === 'queued') ? <p role="status">{t(placementMessage)}</p> : null}
           {reviewed.review_mail ? <p>{t('mediaReviewMail_' + reviewed.review_mail)}</p> : null}
+          {reviewed.mail_stamp && reviewed.review_mail === 'needs_verification' && (
+            mailChoice === reviewed.id ? <div className="mf-actions">
+              <p>{t('mfMailWarn')}</p>
+              <button type="button" className="button" disabled={saving} onClick={() => chooseMail('')}>{t('cancel')}</button>
+              <button type="button" className="primary" disabled={saving} onClick={() => void retryMail(reviewed)}>{t('mfConfirmRetry')}</button>
+            </div> : <button type="button" className="button" disabled={saving} onClick={() => chooseMail(reviewed.id)}>{t('mfRetry')}</button>
+          )}
           {reviewed.placement ? <>
             <p>{t('mediaPlace')} · {t(reviewed.placement.state)}</p>
             {reviewed.placement.result?.target_path ? <p className="video-path">{reviewed.placement.result.target_path}</p> : null}

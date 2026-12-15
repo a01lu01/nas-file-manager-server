@@ -424,6 +424,8 @@ export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:b
                   t={t}
                   config={config}
                   dispatch={values.dispatch}
+                  filters={edited.media_filters}
+                  onFilters={(media_filters) => change({ media_filters })}
                   profiles={edited.media_profiles}
                   onProfile={(root,profile)=>change({media_profiles:{...edited.media_profiles,[root]:profile}})}
                   busy={busy}

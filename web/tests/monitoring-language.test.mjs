@@ -31,3 +31,16 @@ test('history retention and direct-upload guidance keep localized parameters', (
     assert.notEqual(t('monitor_confirmed_upload'), t('monitor_awaiting_verification'));
   }
 });
+
+test('all media storage, review and backfill labels preserve their parameters', () => {
+  const keys = new Set([...source.matchAll(/^  (mf\w+):/gm)].map(match => match[1]));
+  assert.ok(keys.size >= 60);
+  for (const key of keys) {
+    const params = language => [...translator(language)(key).matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
+    for (const language of ['en', 'zh-CN', 'zh-HK']) {
+      const t = translator(language);
+      assert.notEqual(t(key), t('storage_failure'), language + ' ' + key);
+      assert.deepEqual(params(language), params('en'), language + ' ' + key);
+    }
+  }
+});

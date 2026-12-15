@@ -52,7 +52,25 @@ export interface Registration {
 }
 
 export type ProfileRef={name:string;revision:string};
+export interface MediaFilter {
+  min_bytes?: number;
+  max_bytes?: number;
+  skip_bitrate_bps?: number;
+  assess_manual?: boolean;
+}
+export interface MediaFilters {
+  default: MediaFilter;
+  roots?: Record<string, MediaFilter>;
+  capacity_bytes?: number;
+  retain_hours?: number;
+}
+export type MediaRule = Required<Omit<MediaFilter, 'assess_manual'>> & {
+  dispatch?: string;
+  directory: string;
+  profile: ProfileRef;
+};
 export interface SettingsValues {
+  media_filters?: MediaFilters;
   media_profiles?: Record<string,ProfileRef>;
   share_base_url?: string;
   recording_suffixes?: string[];
@@ -65,6 +83,8 @@ export interface SettingsValues {
 }
 
 export interface SettingsResponse {
+  media_bases?: Record<string, MediaRule>;
+  output_storage?: { capacity_bytes: number; reserve_bytes: number };
   revision: string;
   needs_restart: boolean;
   restart_available?: boolean;
@@ -303,7 +323,7 @@ export function dirtySummary(config: SettingsResponse, edited: SettingsValues): 
       }
     }
   }
-  if (dispatchChanged) {
+  if (dispatchChanged || edited.media_filters && stableJson(edited.media_filters) !== stableJson(config.settings.media_filters ?? { default: {} })) {
     sections.add('media');
     count += 1;
   }
@@ -372,6 +392,8 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
     }
   }
 
+  const filters = edited.media_filters ?? config.settings.media_filters;
+  if (filters) payload.media_filters = filters;
   const profiles={...config.settings.media_profiles,...edited.media_profiles};
   if(Object.keys(profiles).length)payload.media_profiles=profiles;
   const mergedDispatch = { ...config.settings.dispatch, ...edited.dispatch };
@@ -383,6 +405,17 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
 }
 
 export function validateSettings(config: SettingsResponse, edited: SettingsValues): ValidationIssue | null {
+  if (edited.media_filters) {
+    const f = edited.media_filters;
+    const positive = (n?: number) => n === undefined || Number.isSafeInteger(n) && n > 0;
+    const valid = (r: MediaFilter) => positive(r.min_bytes) && positive(r.skip_bitrate_bps) &&
+      (r.max_bytes === 0 || positive(r.max_bytes) && (r.max_bytes ?? Infinity) >= (r.min_bytes ?? 1));
+    if (!positive(f.capacity_bytes) || !positive(f.retain_hours) || (f.retain_hours ?? 24) > 8760 ||
+        !valid(f.default) || Object.entries(config.media_bases ?? {}).some(([id, base]) =>
+         !valid({ ...base, ...f.default, ...f.roots?.[id] }))) {
+      return { section: 'media', fieldId: 'filter-root', messageKey: 'mfInvalid' };
+    }
+  }
   if (edited.share_base_url !== undefined && edited.share_base_url !== '') {
     let validHttps = false;
     try {

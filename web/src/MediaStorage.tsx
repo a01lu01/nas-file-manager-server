@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from 'react';
+import { HardDrive, ListFilter, RefreshCw } from 'lucide-react';
+import { bytes, post, reason, request } from './api';
+import { CardHeading } from './admin-ui';
+import { ErrorMessage, Modal } from './components';
+import { nodeName, type Dashboard } from './media-center-model';
+import type { Translate } from './i18n';
+
+const endpoint = 'admin/media-center/';
+type Hold = { task: string; attempt: string; size: number; written: number; reason: string; proof?: string };
+type Capacity = {
+  usage: { count: number; reserved: number; written: number; receiving: number; verified: number };
+  available: number; capacity: number; reserve: number; retain_hours: number; max_upload: number;
+  items: Hold[];
+};
+type Estimate = {
+  count: number; small: number; large: number; unconfirmed: number; excluded: number;
+  bytes: number; largest: number; truncated: boolean; proof: string; remaining: number; active?: string;
+};
+function Metrics({ entries }: { entries: [string, string | number][] }) {
+  return <dl className="mf-metrics">
+    {entries.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+  </dl>;
+}
+export function MediaStorage({ t }: { t: Translate }) {
+  const [snapshot, setSnapshot] = useState<Capacity>();
+  const [page, setPage] = useState(0);
+  const [version, refresh] = useState(0);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [selected, choose] = useState<Hold>();
+  const lock = useRef(false);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setSnapshot(undefined);
+    setError('');
+    request<Capacity>(endpoint + 'storage?offset=' + page * 25, { signal: ctrl.signal }).then(data => {
+      if (ctrl.signal.aborted) return;
+      if (page && !data.items.length) setPage(page - 1);
+      else setSnapshot(data);
+    }).catch(err => { if (!ctrl.signal.aborted) setError(reason(err)); });
+    return () => ctrl.abort();
+  }, [page, version]);
+  async function reclaim(item: Hold) {
+    if (lock.current || !item.proof) return;
+    lock.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      await post(endpoint + 'storage', { task: item.task, attempt: item.attempt, proof: item.proof, confirm: true });
+      refresh(v => v + 1);
+    } catch (err) {
+      setError(reason(err));
+    } finally {
+      choose(undefined);
+      setSaving(false);
+      lock.current = false;
+    }
+  }
+  const usage = snapshot?.usage;
+  return <section className="settings-card">
+    <CardHeading icon={HardDrive} title={t('mfStorage')} description={t('mfStorageHint')}>
+      <button className="button" disabled={saving} onClick={() => refresh(v => v + 1)}>
+        <RefreshCw size={15} />{t('refresh')}
+      </button>
+    </CardHeading>
+    <div className="settings-card-body mf-stack">
+      {error && <ErrorMessage t={t} code={error} />}
+      {!snapshot && !error && <p role="status">{t('loading')}</p>}
+      {usage && snapshot && <>
+        <Metrics entries={[
+          [t('mfReserved'), bytes(usage.reserved) + ' / ' + bytes(snapshot.capacity)],
+          [t('mfWritten'), bytes(usage.written)],
+          [t('mfInFlight'), bytes(usage.receiving)],
+          [t('mfVerified'), bytes(usage.verified)],
+          [t('mfAvailable'), bytes(snapshot.available)],
+          [t('mfReserve'), bytes(snapshot.reserve)],
+          [t('mfSingle'), bytes(snapshot.max_upload)],
+        ]}/>
+        {!snapshot.available && <p role="status" className="settings-inline-hint">{t('mfWait')}</p>}
+        <details className="mf-details">
+          <summary>{t('mfPreview', { n: usage.count, hours: snapshot.retain_hours })}</summary>
+          <p className="settings-inline-hint">{t('mfReclaimHint')}</p>
+          <p className="settings-inline-hint">
+            {t('mfThisPage', {
+              disk: bytes(snapshot.items.reduce((size, i) => size + (i.proof && i.reason !== 'resume' ? i.written : 0), 0)),
+              quota: bytes(snapshot.items.reduce((size, i) => size + (i.proof ? i.size : 0), 0)),
+            })}
+          </p>
+          {snapshot.items.map(item => <div className="mf-row" key={item.task + item.attempt}>
+            <div><strong>{item.task.slice(0, 10)} · {item.attempt.slice(0, 8)}</strong>
+              <small>{t('mfWritten')} {bytes(item.written)} / {bytes(item.size)}</small></div>
+            <span>{t('mfReason_' + item.reason)}</span>
+            {item.proof && <button className="button" disabled={saving} onClick={() => choose(item)}>
+              {t('mfReclaim')} · {bytes(item.size)}
+            </button>}
+          </div>)}
+          {(page > 0 || usage.count > 25) && <div className="mf-actions">
+            <button className="button" disabled={!page || saving} onClick={() => setPage(page - 1)}>{t('mfPrev')}</button>
+            <span>{page + 1} / {Math.ceil(usage.count / 25)}</span>
+            <button className="button" disabled={saving || (page + 1) * 25 >= usage.count} onClick={() => setPage(page + 1)}>{t('mfNext')}</button>
+          </div>}
+        </details>
+      </>}
+    </div>
+    {selected && <Modal t={t} title={t('mfReclaim')} busy={saving} onClose={() => choose(undefined)}>
+      <p>{t(selected.reason === 'empty' ? 'mfEmptyWarn' : 'mfDeleteWarn', { size: bytes(selected.size) })}</p>
+      <p className="settings-inline-hint">{selected.task} · {selected.attempt.slice(0, 8)}</p>
+      <div className="modal-actions">
+        <button className="button" disabled={saving} onClick={() => choose(undefined)}>{t('cancel')}</button>
+        <button type="button" className="danger" disabled={saving} onClick={() => void reclaim(selected)}>{t('mfReclaim')}</button>
+      </div>
+    </Modal>}
+  </section>;
+}
+
+type Props = { d: Dashboard; rootName: (id: string) => string; t: Translate };
+export function HistoryRun(props: Props) {
+  const ids = Object.keys(props.d.rules ?? {});
+  const [selection, select] = useState('');
+  const id = ids.includes(selection) ? selection : ids[0];
+  if (!id) return null;
+  return <section className="settings-card">
+    <CardHeading icon={ListFilter} title={props.t('mfHistory')} description={props.t('mfHistoryHint')} />
+    <div className="settings-card-body mf-stack">
+      <label className="settings-field">
+        <span>{props.t('mfScope')}</span>
+        <select value={id} onChange={e => select(e.target.value)}>
+          {ids.map(v => <option key={v} value={v}>{props.rootName(v)}</option>)}
+        </select>
+      </label>
+      <BatchControls {...props} key={id + JSON.stringify(props.d.rules?.[id])} id={id} />
+    </div>
+  </section>;
+}
+function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
+  const rule = d.rules![id];
+  const [folder, setFolder] = useState('');
+  const [data, setData] = useState<Estimate>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const gate = useRef(false);
+  const dir = folder ? (rule.directory === '.' ? folder : rule.directory + '/' + folder) : rule.directory;
+  const automatic = rule.dispatch === 'automatic';
+  const nodes = d.nodes.filter(n => n.policy.roots.includes(id));
+  const required = (data?.largest ?? 0) * (automatic ? 2 : 1);
+  async function run(action: 'preview' | 'start' | 'stop') {
+    if (gate.current || action !== 'preview' && !data?.proof) return;
+    gate.current = true;
+    setBusy(true);
+    setError('');
+    setStopped(false);
+    try {
+      const value = await post<Estimate>(endpoint + 'history', {
+        root: id, directory: dir, action, proof: action === 'preview' ? undefined : data?.proof,
+      });
+      setData(action === 'stop' ? undefined : value);
+      setStopped(action === 'stop');
+    } catch (err) {
+      setData(undefined);
+      setError(reason(err));
+    } finally {
+      setBusy(false);
+      setReview(false);
+      gate.current = false;
+    }
+  }
+  return <>
+    {d.needs_restart && <p className="settings-inline-hint">{t('mfRestart')}</p>}
+    <Metrics entries={[
+      [t('mfCurrent'), bytes(rule.min_bytes) + ' – ' + (rule.max_bytes ? bytes(rule.max_bytes) : t('mfNoLimit'))],
+      [t('mfRate'), rule.skip_bitrate_bps / 1e6 + ' Mbps'],
+      [t('mcPreset'), rule.profile.name + ' · ' + rule.profile.revision.slice(0, 8)],
+      [t('mfNew'), t(automatic ? 'mfAutomatic' : rule.dispatch !== 'manual' || d.assess_manual?.[id] ? 'mfAssess' : 'mfHold')],
+    ]}/>
+    {nodes.map(n => <div className="mf-row" key={n.principal}>
+      <strong>{nodeName(n)}</strong>
+      <span>{t('mfWork')} · {n.online && n.snapshot?.report.work_available_bytes != null
+        ? bytes(n.snapshot.report.work_available_bytes) : '—'}</span>
+    </div>)}
+    <label className="settings-field">
+      <span>{t('mfRelative')}</span>
+      <input value={folder} placeholder={rule.directory === '.' ? t('mfScope') : rule.directory} disabled={busy}
+        onChange={e => { setFolder(e.target.value); setData(undefined); setStopped(false); setError(''); }} />
+    </label>
+    <div className="mf-actions">
+      <button className="button" disabled={busy} onClick={() => void run('preview')}>{t('mfEstimate')}</button>
+      {stopped && <span role="status">{t('mfStopped')}</span>}
+    </div>
+    {error && <ErrorMessage code={error} t={t} />}
+    {data && (data.remaining ? <>
+      <p role="status">{t('mfRemaining', { dir: data.active ?? dir, n: data.remaining })}</p>
+      <button className="button" disabled={busy} onClick={() => void run('stop')}>{t('mfStop')}</button>
+    </> : <>
+      <Metrics entries={[
+        [t('mfCount'), data.count], [t('mfSize'), bytes(data.bytes)],
+        [t('mfSmall'), data.small], [t('mfLarge'), data.large],
+        [t('mfIncomplete'), data.unconfirmed], [t('mfExcluded'), data.excluded],
+      ]} />
+      {data.truncated && <p role="status">{t('mfNarrow')}</p>}
+      {!!data.count && <p className="settings-inline-hint">{t('mfNeed', { size: bytes(required) })}</p>}
+      {!!required && !nodes.some(n => n.online && (n.snapshot?.report.work_available_bytes ?? 0) >= required) &&
+        <p className="settings-inline-hint">{t('mfWorkerWait')}</p>}
+      <button className="primary" disabled={busy || !data.count || data.truncated || d.needs_restart}
+        onClick={() => setReview(true)}>{t(automatic ? 'mfRun' : 'mfRunAssess')}</button>
+    </>)}
+    {review && data && <Modal title={t('mfConfirm')} t={t} busy={busy} onClose={() => setReview(false)}>
+      <strong>{rootName(id)} · {dir}</strong>
+      <p>{t(automatic ? 'mfStartInfo' : 'mfAssessInfo', { n: data.count, size: bytes(data.bytes) })}</p>
+      <div className="modal-actions">
+        <button className="button" disabled={busy} onClick={() => setReview(false)}>{t('cancel')}</button>
+        <button className="primary" disabled={busy || d.needs_restart} onClick={() => void run('start')}>{t(automatic ? 'mfRun' : 'mfRunAssess')}</button>
+      </div>
+    </Modal>}
+  </>;
+}

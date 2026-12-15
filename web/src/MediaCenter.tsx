@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Check,
 } from 'lucide-react';
+import { MediaStorage, HistoryRun } from './MediaStorage';
 import type { Translate } from './i18n';
 import { bytes, request, post, reason, query, type Root, type VideoMapping } from './api';
 import { CardHeading, StatusBadge, ListSearch, OptionSwitch } from './admin-ui';
@@ -1067,6 +1068,8 @@ export default function MediaCenter({
       )}
       {tab === 3 && (
         <>
+          {d.output_enabled && <MediaStorage t={t} />}
+          {d.has_rules && <HistoryRun t={t} d={d} rootName={rootName} />}
           <section className="settings-card">
             <CardHeading icon={Settings2} title={t('mcGrant')} description={t('mcStaged')}>
               {d.has_rules && (

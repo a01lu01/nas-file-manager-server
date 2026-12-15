@@ -1,4 +1,4 @@
-import type { ProfileRef } from './settings/settings-model';
+import type { MediaRule, ProfileRef } from './settings/settings-model';
 export const kinds = {
   verification: 'mcVerification',
   encoding: 'mcEncoding',
@@ -127,6 +127,9 @@ export function editablePreset(initial?: Preset) {
   };
 }
 export type Dashboard = {
+  rules?: Record<string, MediaRule>;
+  assess_manual?: Record<string, boolean>;
+  needs_restart?: boolean;
   revision: string;
   nodes: NodeInfo[];
   tasks: Task[];

@@ -1168,3 +1168,51 @@
   .settings-section-actions { justify-content: space-between; width: 100%; }
   .settings-restart-banner button { width: 100%; }
 }
+
+/* Folder filters and private output accounting use the shared admin cards. */
+.mf-fields,
+.mf-stack {
+  display: grid;
+  min-inline-size: 0;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.mf-fields { margin: 0; border: 0; }
+.mf-stack > button { justify-self: start; }
+.mf-grid,
+.mf-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 14px;
+}
+.mf-grid > *, .mf-fields .settings-field { min-width: 0; }
+.mf-metrics { margin: 0; }
+.mf-metrics dt, .mf-row small {
+  display: block;
+  font-size: 12px;
+  color: var(--admin-secondary);
+}
+.mf-metrics dd {
+  margin: 5px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mf-actions,
+.mf-check,
+.mf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 14px;
+}
+.mf-check input { width: auto; accent-color: var(--brand); }
+.mf-row {
+  padding-block: 12px;
+  justify-content: space-between;
+  border-block-start: 1px solid var(--line);
+}
+.mf-row strong { font-weight: 600; }
+.mf-details summary { cursor: pointer; color: var(--brand); font-size: 14px; }
+.mf-details .settings-inline-hint { margin-block: 12px; }

@@ -1,8 +1,12 @@
+import { FilterEditor } from './FilterEditor';
+import type { MediaFilters } from './settings-model';
 import { Film } from 'lucide-react';
 import type { Translate } from '../i18n';
 import type { ProfileRef, SettingsResponse } from './settings-model';
 
 interface MediaSectionProps {
+  filters?: MediaFilters;
+  onFilters?: (value: MediaFilters) => void;
   t: Translate;
   config: SettingsResponse;
   dispatch: Record<string, string>;
@@ -18,6 +22,8 @@ export function MediaSection({
   dispatch,
   busy,
   onChangeDispatch,
+  filters,
+  onFilters,
   profiles,
   onProfile,
 }: MediaSectionProps) {
@@ -27,6 +33,8 @@ export function MediaSection({
 
   return (
     <div className="settings-stack">
+      {onFilters && <FilterEditor t={t} config={config} disabled={busy} label={rootLabel}
+        value={filters ?? config.settings.media_filters ?? { default: {} }} change={onFilters} />}
       <section className="settings-card">
         <div className="settings-card-header">
           <div className="settings-card-title">

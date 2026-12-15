@@ -140,6 +140,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reply["media_bases"] = bases
+	reply["media_mail"] = s.config.Administration != nil && s.config.Administration.Accounts != nil && s.config.Administration.Accounts.WelcomeMail != nil
+	reply["media_mail_default"] = s.config.MediaVerification != nil && s.config.MediaVerification.ReviewMailTo != ""
 	if m := s.baseConfig.MediaVerification; m != nil {
 		reply["output_storage"] = m.OutputStorage
 	}

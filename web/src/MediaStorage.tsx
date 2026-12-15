@@ -136,7 +136,7 @@ export function HistoryRun(props: Props) {
   </section>;
 }
 function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
-  const rule = d.rules![id];
+  const base = d.rules![id];
   const [folder, setFolder] = useState('');
   const [data, setData] = useState<Estimate>();
   const [error, setError] = useState('');
@@ -144,7 +144,10 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
   const [review, setReview] = useState(false);
   const [stopped, setStopped] = useState(false);
   const gate = useRef(false);
-  const dir = folder ? (rule.directory === '.' ? folder : rule.directory + '/' + folder) : rule.directory;
+  const dir = folder ? (base.directory === '.' ? folder : base.directory + '/' + folder) : base.directory;
+  const matched = d.effective_rules?.[id]?.filter(({rule: v}) => v.directory === '.' || v.directory === dir || dir.startsWith(v.directory + '/'))
+    .sort((a, b) => b.rule.directory.split('/').length - a.rule.directory.split('/').length || Number(a.rule.directory === '.') - Number(b.rule.directory === '.'))[0];
+  const rule = matched?.rule ?? base;
   const automatic = data ? !!data.encode_count : rule.dispatch === 'automatic';
   const [scan, setScan] = useState<Scan>();
   const [confirm, setConfirm] = useState(false);
@@ -201,10 +204,11 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
   return <>
     {d.needs_restart && <p className="settings-inline-hint">{t('mfRestart')}</p>}
     <Metrics entries={[
+      [t('mpRule'), rule.directory],
       [t('mfCurrent'), bytes(rule.min_bytes) + ' – ' + (rule.max_bytes ? bytes(rule.max_bytes) : t('mfNoLimit'))],
       [t('mfRate'), rule.skip_bitrate_bps / 1e6 + ' Mbps'],
       [t('mcPreset'), rule.profile.name + ' · ' + rule.profile.revision.slice(0, 8)],
-      [t('mfNew'), t(automatic ? 'mfAutomatic' : rule.dispatch !== 'manual' || d.assess_manual?.[id] ? 'mfAssess' : 'mfHold')],
+      [t('mfNew'), t(rule.dispatch === 'automatic' ? 'mfAutomatic' : (matched ? !matched.manual : rule.dispatch !== 'manual' || d.assess_manual?.[id]) ? 'mfAssess' : 'mfHold')],
     ]}/>
     {nodes.map(n => <div className="mf-row" key={n.principal}>
       <strong>{nodeName(n)}</strong>
@@ -213,12 +217,12 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
     </div>)}
     <label className="settings-field">
       <span>{t('mfRelative')}</span>
-      <input value={folder} placeholder={rule.directory === '.' ? t('mfScope') : rule.directory} disabled={busy || !!scan?.next}
+      <input value={folder} placeholder={base.directory === '.' ? t('mfScope') : base.directory} disabled={busy || !!scan?.next}
         onChange={e => { setScan(undefined); setFolder(e.target.value); setData(undefined); setStopped(false); setError(''); }} />
     </label>
     <div className="mf-actions">
       <button className="button" disabled={busy} onClick={() => void run('preview')}>{t('mfEstimate')}</button>
-      <button className="button" disabled={busy || d.needs_restart || !!data?.remaining} onClick={() => void scanFolder()}>{t(scan?.next ? 'mhResume' : 'mhScan')}</button>
+      <button className="button" disabled={busy || d.needs_restart || matched?.history === false || !!data?.remaining} onClick={() => void scanFolder()}>{t(scan?.next ? 'mhResume' : 'mhScan')}</button>
       {scanning && <button className="button" onClick={() => { stop.current = true; }}>{t('mhPause')}</button>}
       {!busy && scan?.next && <button className="button" onClick={() => {
         setBusy(true);
@@ -226,6 +230,7 @@ function BatchControls({ d, id, t, rootName }: Props & { id: string }) {
           .catch(err => setError(reason(err))).finally(() => { setBusy(false); setScan(undefined); });
       }}>{t('cancel')}</button>}
       {scan && <span role="status">{t('mhProgress', { n: scan.checked, added: scan.added, skipped: scan.skipped })}</span>}
+      {matched && !matched.history && <span role="status">{t('mpHistoryOff')}</span>}
       {stopped && <span role="status">{t('mfStopped')}</span>}
     </div>
     {error && <ErrorMessage code={error} t={t} />}

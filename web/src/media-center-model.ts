@@ -128,6 +128,7 @@ export function editablePreset(initial?: Preset) {
 }
 export type Dashboard = {
   rules?: Record<string, MediaRule>;
+  effective_rules?: Record<string, {rule:MediaRule;manual:boolean;history:boolean;early:boolean}[]>;
   assess_manual?: Record<string, boolean>;
   needs_restart?: boolean;
   revision: string;

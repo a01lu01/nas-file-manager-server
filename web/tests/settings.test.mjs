@@ -15,6 +15,7 @@ const entry = [
   "import { HistoryRun } from './src/MediaStorage';",
   "export function renderRun(language, props){return renderToStaticMarkup(React.createElement(HistoryRun,{...props,t:translator(language)}))}",
   "export * from './src/settings/settings-model';",
+  "export * from './src/settings/media-plan';",
   "export * from './src/media-center-model';",
   "import {NodePanel,NodeList,TaskList,MediaOverview} from './src/MediaCenter';",
   "export function renderDashboard(view,language,props){return renderToStaticMarkup(React.createElement({NodeList,TaskList,MediaOverview}[view],{...props,t:translator(language)}))}",
@@ -818,5 +819,27 @@ test('media filters and historical runs show active limits, worker budgets, manu
     for (const key of ['mfEstimate', 'mfRestart', 'mfHold', 'mfWork']) assert.ok(run.includes(t(key)), key);
     assert.ok(run.includes('128 MiB') && run.includes('2.5 Mbps') && run.includes('3.0 GiB') && run.includes('Root &lt;safe&gt;'));
     assert.ok(!run.includes(t('mfRun')));
+  }
+});
+
+test('0.2.3 migration keeps manual watches and nested overrides without prefix leaks', () => {
+  const base = {directory:'.', min_bytes:1, max_bytes:300, skip_bitrate_bps:500,profile:{name:'course',revision:'e'.repeat(64)}};
+  const c=sampleConfig({media_bases:{one:base,two:base},media_defaults:{one:'manual',two:'automatic'},managed_recordings:{two:'course'}});
+  const plan=loaded.initialPlan(c,{default:{},roots:{two:{max_bytes:0}}});
+  assert.equal(loaded.resolve(plan,'one','a.mov').mode,'manual');
+  assert.equal(loaded.resolve(plan,'two','course/1.mov').mode,'automatic');
+  assert.equal(loaded.resolve(plan,'two','course/1.mov').size.max_bytes,0);
+  plan.folders.push({root:'two',directory:'course/edit',options:{mode:'manual',history:false}});
+  assert.equal(loaded.resolve(plan,'two','course/edit2').mode,'automatic');
+  assert.equal(loaded.resolve(plan,'two','course/edit').history,false);
+  assert.equal(loaded.resolve(plan,'two','course/edit/1').size.max_bytes,0);
+  assert.equal(loaded.validPlan(c,plan),true);
+  plan.global.criteria={rate:'ignore',match:'any',triggers:0};
+  assert.equal(loaded.validPlan(c,plan),false);
+  for(const language of languages){
+    const t=translator(language);
+    const html=renderMedia(language,{config:c,dispatch:{},onFilters(){},onChangeDispatch(){},busy:false});
+    for(const key of ['aggregate','history','saving','naming','cleanup','notify','early','adaptive'])
+      assert.ok(html.includes(t('mp_'+key)),key);
   }
 });

@@ -1216,3 +1216,15 @@
 .mf-row strong { font-weight: 600; }
 .mf-details summary { cursor: pointer; color: var(--brand); font-size: 14px; }
 .mf-details .settings-inline-hint { margin-block: 12px; }
+
+.mp-group {
+  border-top: 1px solid var(--admin-border);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.mp-group > summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
+.mp-group[open] > .mf-stack { margin: 4px 0 16px; }
+.mp-switch .settings-toggle-row { flex-wrap: wrap; gap: 12px; }
+.mp-switch .settings-toggle-text { flex: 1 1 220px; }
+.mp-switch > .mf-grid, .mp-switch > .settings-field { margin: 4px 0 16px; }
+.mp-switch select { max-width: 100%; }

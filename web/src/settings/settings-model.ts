@@ -1,3 +1,4 @@
+import { validPlan } from './media-plan';
 import type { Volume, VolumeLocation } from '../api';
 
 export type SettingsSectionId = 'storage' | 'galleries' | 'monitoring' | 'media' | 'accounts';
@@ -60,6 +61,7 @@ export interface MediaFilter {
   assess_manual?: boolean;
 }
 export interface MediaFilters {
+  plan?: import('./media-plan').MediaPlan;
   default: MediaFilter;
   roots?: Record<string, MediaFilter>;
   capacity_bytes?: number;
@@ -86,6 +88,8 @@ export interface SettingsValues {
 }
 
 export interface SettingsResponse {
+  media_mail?: boolean;
+  media_mail_default?: boolean;
   media_bases?: Record<string, MediaRule>;
   output_storage?: { capacity_bytes: number; reserve_bytes: number };
   revision: string;
@@ -416,7 +420,7 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
     const positive = (n?: number) => n === undefined || Number.isSafeInteger(n) && n > 0;
     const valid = (r: MediaFilter) => positive(r.min_bytes) && positive(r.skip_bitrate_bps) &&
       (r.max_bytes === 0 || positive(r.max_bytes) && (r.max_bytes ?? Infinity) >= (r.min_bytes ?? 1));
-    if (!positive(f.capacity_bytes) || !positive(f.retain_hours) || (f.retain_hours ?? 24) > 8760 ||
+    if (!validPlan(config, f.plan) || !positive(f.capacity_bytes) || !positive(f.retain_hours) || (f.retain_hours ?? 24) > 8760 ||
         !valid(f.default) || Object.entries(config.media_bases ?? {}).some(([id, base]) =>
          !valid({ ...base, ...f.default, ...f.roots?.[id] }))) {
       return { section: 'media', fieldId: 'filter-root', messageKey: 'mfInvalid' };

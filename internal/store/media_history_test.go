@@ -84,7 +84,10 @@ func TestHistoryBoundariesSnapshotStopAndManual(t *testing.T) {
 		t.Fatal("stop did not fence unclaimed jobs")
 	}
 	scope.ManualOnly = false
-	save("f", "course/sub/renamed.mov", "moved", 129<<20, 301)
+	if _, err = db.SaveMonitorBatch(ctx, state, []MonitorCandidate{{ID: strings.Repeat("f", 64), RootID: "r", Revision: "rev", Identity: "f", Version: strings.Repeat("c", 64), Path: "course/sub/renamed.mov", SizeBytes: 129 << 20, ObservedMS: 300, Signal: "moved", State: "writing"}}, nil, policy); err != nil {
+		t.Fatal(err)
+	}
+	save("f", "course/sub/renamed.mov", "closed", 129<<20, 301)
 	if next := claim(); next.Inputs.Source.SizeBytes != 11 || next.Kind != MediaKindAssess {
 		t.Fatal(next)
 	}
@@ -152,5 +155,41 @@ func TestReviewMailRetryIsSeparateAndIdempotent(t *testing.T) {
 	}
 	if e = f.db.RetryReviewMail(ctx, second, 111); !errors.Is(e, ErrConflict) {
 		t.Fatal("decided", e)
+	}
+}
+
+func TestHistoryLimitAndPromotionFromOldFilters(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	rule := config.AutomaticMedia{Dispatch: "manual", Directory: ".", MinBytes: 1, SkipBitrateBPS: 2000, Profile: MediaEncodingProfile{Name: "avc", Revision: strings.Repeat("b", 64)}}
+	scope := MediaAssessmentScope{RootID: "r", RootRevision: "rev", RuleRevision: rule.Revision(), Rule: rule, Policy: &rule, ManualOnly: true}
+	_, err = db.db.ExecContext(ctx, `WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<1001)
+ INSERT INTO monitor_candidates(id,root_id,revision,path,updated_ms,record_json)
+ SELECT cast(n AS TEXT),'r','rev',n||'/course.mov',n,json_object('ID',cast(n AS TEXT),'Revision','rev','RootID','r','Version',?,
+ 'Identity','obj-'||n,'SizeBytes',200000000,'Path',n||'/course.mov','State','awaiting_verification','ObservedMS',n,'Signal','closed') FROM numbers`, strings.Repeat("f", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := db.MediaHistory(ctx, scope, ".", "preview", "")
+	if err != nil || !all.Truncated || all.Count != historyLimit {
+		t.Fatal(all, err)
+	}
+	if _, err = db.MediaHistory(ctx, scope, ".", "start", all.Proof); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	one, err := db.MediaHistory(ctx, scope, "1", "preview", "")
+	if err != nil || one.Count != 1 || one.Truncated {
+		t.Fatal(one, err)
+	}
+	if _, err = db.MediaHistory(ctx, scope, "1", "start", one.Proof); err != nil {
+		t.Fatal(err)
+	}
+	c, err := db.ClaimNewMediaAssessment(ctx, "worker", 1, []MediaAssessmentScope{scope}, 2000, 3000)
+	if err != nil || c.ID == "" || c.Inputs.Assessment.CandidateID != "1" {
+		t.Fatal(c, err)
 	}
 }

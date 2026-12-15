@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -264,15 +265,20 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 			Directory: "recordings", MinBytes: 1, SkipBitrateBPS: 100_000_000, Dispatch: "automatic", Profile: profile,
 		}}}}
 	cfg.FileMonitoring.Defaults()
-	large := os.Getenv("NFM_TEST_LARGE_RECORDING") == "1"
-	const fixtureBytes = 129 << 20
+	variant := os.Getenv("NFM_TEST_LARGE_RECORDING")
+	large := variant == "1" || variant == "gib"
+	fixtureBytes := 129 << 20
+	if variant == "gib" {
+		fixtureBytes = 1 << 30
+	}
 	if large {
 		cfg.FileMonitoring.Roots[0].AutomaticMedia.MaxBytes = 128 << 20
 		db, err := store.Open(cfg.DataDirectory)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := db.WriteSettings(t.Context(), "", `{"media_filters":{"default":{},"roots":{"test":{"max_bytes":135266304}}}}`)
+		settings, _ := json.Marshal(config.Settings{MediaFilters: &config.MediaFilters{Roots: map[string]config.MediaFilter{"test": {MaxBytes: new(int64(fixtureBytes))}}}})
+		ok, err := db.WriteSettings(t.Context(), "", string(settings))
 		if err != nil || !ok {
 			t.Fatal(ok, err)
 		}
@@ -311,17 +317,27 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 		if len(source)+8 >= fixtureBytes {
 			t.Fatal("fixture too large")
 		}
-		padded := make([]byte, fixtureBytes)
-		n := copy(padded, source)
-		binary.BigEndian.PutUint32(padded[n:], uint32(fixtureBytes-n))
-		copy(padded[n+4:], "free")
-		source = padded
+		size := fixtureBytes - len(source)
+		source = binary.BigEndian.AppendUint32(source, uint32(size))
+		source = append(source, "free"...)
 	}
 	const filename = "recordings/high-fps.mp4"
 	target := filepath.Join(f.root, filename)
-	if err := os.WriteFile(target+".uploading", source, 0600); err != nil {
+	// Extend the final box on the same descriptor before closing it. A
+	// separate truncate after close invalidates the monitor's write evidence.
+	upload, err := os.OpenFile(target+".uploading", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = upload.Write(source); err == nil && large {
+		err = upload.Truncate(int64(fixtureBytes))
+	}
+	closeErr := upload.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	originalSum := fixtureDigest(t, target+".uploading")
+	started := time.Now()
 	if err := os.Rename(target+".uploading", target); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +349,15 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 		}
 		return len(records) == 1 && records[0].MediaReady
 	})
+	const history = "/api/v1/admin/media-center/history"
+	var estimate store.MediaEstimate
+	code, body, _ := f.request("POST", history, f.adminKey, `{"action":"preview","root":"test","directory":"recordings"}`, nil)
+	if code != 200 || json.Unmarshal(body, &estimate) != nil || estimate.Count != 1 || estimate.Bytes < 1 || estimate.Proof == "" {
+		t.Fatal("scope preview", code, string(body))
+	}
+	if large && estimate.Bytes != int64(fixtureBytes) {
+		t.Fatal(estimate.Bytes)
+	}
 	toolsVersion, err := exec.Command("/usr/bin/ffprobe", "-version").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +391,7 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 105*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 220*time.Second)
 	defer cancel()
 	check := exec.CommandContext(ctx, workerBin, command, "-config", cfgFile)
 	check.Env = []string{"NFM_SERVER_URL=" + tls.URL, "NFM_API_KEY_FILE=" + keyFile, "SSL_CERT_FILE=" + certFile, "TMPDIR=" + f.directory, "LANG=C"}
@@ -394,15 +419,15 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 
-	code, body, _ := f.request("GET", "/api/v1/media-tasks?root=test", f.adminKey, "", nil)
+	code, body, _ = f.request("GET", "/api/v1/media-tasks?root=test", f.adminKey, "", nil)
 	var tasks struct{ Items []automaticMediaView }
 	if code != 200 || json.Unmarshal(body, &tasks) != nil || len(tasks.Items) != 1 {
 		t.Fatal(code, string(body))
 	}
 	result := tasks.Items[0]
 	if large {
-		t.Logf("large fixture bytes=%d output=%d", result.SourceBytes, result.OutputBytes)
-		if result.SourceBytes != fixtureBytes {
+		t.Logf("large fixture bytes=%d output=%d elapsed=%s", result.SourceBytes, result.OutputBytes, time.Since(started))
+		if result.SourceBytes != int64(fixtureBytes) {
 			t.Fatal("unexpected source size")
 		}
 	}
@@ -476,18 +501,25 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	if code != 206 || len(body) != 32 || string(body[4:8]) != "ftyp" {
 		t.Fatal(code, string(body))
 	}
-	if stored, err := os.ReadFile(filepath.Join(f.root, filename)); err != nil || sha256.Sum256(stored) != sha256.Sum256(source) {
-		t.Fatal("original changed", err)
+	if fixtureDigest(t, target) != originalSum {
+		t.Fatal("original changed")
+	}
+	code, body, _ = f.request("GET", "/api/v1/admin/media-center/storage", f.adminKey, "", nil)
+	var plan struct {
+		Items []outputPlan `json:"items"`
+	}
+	if code != 200 || json.Unmarshal(body, &plan) != nil || len(plan.Items) != 1 || plan.Items[0].Reason != "published" || plan.Items[0].Proof != "" {
+		t.Fatal("published output should be protected", code, string(body))
 	}
 
 	t.Run("place_and_publish", func(t *testing.T) {
-		checkPlacedRecording(t, f, base, opened, string(fileInput), filename, source)
+		checkPlacedRecording(t, f, base, opened, string(fileInput), filename, originalSum)
 	})
 }
 
 // Verify a real Worker output through the file jobs used by the media center.
 // A private preview alone cannot establish playback rights after source removal.
-func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShareResult, fileInput, filename string, src []byte) {
+func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShareResult, fileInput, filename string, src [sha256.Size]byte) {
 	code, data, _ := f.request("POST", "/api/v1/files/share", f.key, fileInput, nil)
 	var other fileShareResult
 	if code != 201 || json.Unmarshal(data, &other) != nil || other.VideoID != first.VideoID || other.URL == "" || other.URL == first.URL {
@@ -520,7 +552,7 @@ func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShare
 		t.Fatal("invalid placement", job.State, string(job.Result))
 	}
 	placed, err := os.ReadFile(filepath.Join(f.root, result.TargetPath))
-	if err != nil || len(placed) < 64 || bytes.Equal(placed, src) {
+	if err != nil || len(placed) < 64 || sha256.Sum256(placed) == src {
 		t.Fatal("missing output", err)
 	}
 	request, _ := json.Marshal(map[string]string{"root_id": "test", "placement_id": job.ID})
@@ -548,6 +580,12 @@ func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShare
 	if p.Reason != "placed" || p.Proof == "" {
 		t.Fatal("no eligible placement", p)
 	}
+	f.app.playbackGate.RLock()
+	blocked := f.app.executeReclaim(t.Context(), h, p, future)
+	f.app.playbackGate.RUnlock()
+	if blocked != store.ErrConflict {
+		t.Fatal("playback failed to fence cleanup", blocked)
+	}
 	if err := f.app.executeReclaim(t.Context(), h, p, future); err != nil {
 		t.Fatal(err)
 	}
@@ -555,8 +593,8 @@ func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShare
 		t.Fatal(u, err)
 	}
 	original := filepath.Join(f.root, filename)
-	if have, err := os.ReadFile(original); err != nil || !bytes.Equal(have, src) {
-		t.Fatal("source changed during publication", err)
+	if fixtureDigest(t, original) != src {
+		t.Fatal("source changed during publication")
 	}
 	// Move only this generated fixture out of the share, without enabling cleanup.
 	if err := os.Rename(original, filepath.Join(t.TempDir(), "retained.mp4")); err != nil {
@@ -577,4 +615,19 @@ func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShare
 			t.Fatal("placed recording range mismatch", status)
 		}
 	}
+}
+
+func fixtureDigest(t *testing.T, name string) (digest [sha256.Size]byte) {
+	t.Helper()
+	f, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sum := sha256.New()
+	if _, err = io.Copy(sum, f); err != nil {
+		t.Fatal(err)
+	}
+	copy(digest[:], sum.Sum(nil))
+	return
 }

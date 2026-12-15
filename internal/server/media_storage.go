@@ -139,6 +139,8 @@ func (s *Server) outputPlan(ctx context.Context, auth requestAuth, h store.Outpu
 		p.Reason = "partial"
 	case h.State == "verified" && h.Placed > 0 && h.Offset == h.SizeBytes && h.Version != "":
 		p.Reason = "placed"
+	case h.State == "ready" && h.Retired(now):
+		return p
 	case h.State == "verified" || h.State == "ready":
 		p.Reason = "review"
 		return p
@@ -259,6 +261,14 @@ func (s *Server) reclaimMediaStorage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) executeReclaim(ctx context.Context, h store.OutputHold, p outputPlan, now int64) error {
 	if p.Proof == "" {
 		return store.ErrConflict
+	}
+	if h.Placed > 0 {
+		// Synchronize with playback requests which have resolved a publication
+		// but have not opened their reader yet.
+		if !s.playbackGate.TryLock() {
+			return store.ErrConflict
+		}
+		defer s.playbackGate.Unlock()
 	}
 	name := holdName(h)
 	s.outputMu.Lock()

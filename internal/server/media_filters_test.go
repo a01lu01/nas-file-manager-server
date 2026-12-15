@@ -21,9 +21,13 @@ func TestMediaFilterSettingsBoundariesAndAuth(t *testing.T) {
 	get := func() (reply struct {
 		Revision string
 		Settings config.Settings
-	}) { code, b, _ := f.request("GET", uri, f.adminKey, "", nil); if code != 200 || json.Unmarshal(b, &reply) != nil {
-		t.Fatal(code)
-	}; return }
+	}) {
+		code, b, _ := f.request("GET", uri, f.adminKey, "", nil)
+		if code != 200 || json.Unmarshal(b, &reply) != nil {
+			t.Fatal(code)
+		}
+		return
+	}
 	before := get()
 	save := func(rev, values string, want int) {
 		t.Helper()
@@ -68,6 +72,17 @@ func TestMediaRuleStampAndFrozenLease(t *testing.T) {
 	check := store.MediaCheck{RootID: "a", Inputs: store.MediaCheckInputs{Source: store.VideoAsset{RootRevision: "mount"}, Profile: rule.Profile, Assessment: &store.MediaAssessmentInput{Policy: &rule, RuleRevision: rule.Revision(), SkipBitrateBPS: rule.SkipBitrateBPS}}}
 	if !scopeMatchesAssessment(scope, check) {
 		t.Fatal("new rule interrupted existing lease")
+	}
+	legacy := *check.Inputs.Assessment
+	legacy.Policy = nil
+	old := check
+	old.Inputs.Assessment = &legacy
+	if !scopeMatchesAssessment(scope, old) {
+		t.Fatal("legacy lease lost")
+	}
+	old.Inputs.Source.RootRevision = "other"
+	if scopeMatchesAssessment(scope, old) {
+		t.Fatal("legacy lease crossed a mount")
 	}
 	scope.Rule.Directory = "changed"
 	if scopeMatchesAssessment(scope, check) {

@@ -109,7 +109,8 @@ const nextMediaObservation = `SELECT c.record_json
  AND json_extract(c.record_json,'$.SizeBytes')>=?
  AND (?=0 OR json_extract(c.record_json,'$.SizeBytes')<=?)
  AND ((?=0 AND coalesce(json_extract(c.record_json,'$.FirstMediaMS'),c.updated_ms)>?) OR
- EXISTS(SELECT 1 FROM json_each(?) h WHERE h.key=c.id AND h.value=json_extract(c.record_json,'$.Version') AND (?='.' OR instr(c.path,?||'/')=1))) ` + availableObservation + ` ORDER BY c.updated_ms,c.id LIMIT 1`
+ ((c.id||':'||json_extract(c.record_json,'$.Version')) IN (SELECT key||':'||value FROM json_each(?))
+ AND (?='.' OR instr(c.path,?||'/')=1))) ` + availableObservation + ` ORDER BY c.updated_ms,c.id LIMIT 1`
 
 const availableObservation = ` AND NOT EXISTS(SELECT 1 FROM media_checks running WHERE running.root_id=c.root_id
  AND running.state IN ('queued','leased') AND json_extract(running.inputs_json,'$.assessment.candidate_id')=c.id

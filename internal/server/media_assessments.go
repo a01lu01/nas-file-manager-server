@@ -45,7 +45,9 @@ func scopeMatchesAssessment(scope store.MediaAssessmentScope, check store.MediaC
 		return false
 	}
 	if input.Policy == nil {
-		return scope.RuleRevision == input.RuleRevision && scope.Rule.Profile == check.Inputs.Profile
+		// Legacy checks already carry the accepted profile and bitrate, but no
+		// saved size filter. Revalidate the live subtree on every source open.
+		return validVideoToken(input.RuleRevision, 64) && input.SkipBitrateBPS > 0 && check.Inputs.Profile.Valid()
 	}
 	// A lease pins thresholds and profile, never authorization or directory access.
 	return input.Policy.Revision() == input.RuleRevision && input.Policy.Profile == check.Inputs.Profile &&
@@ -121,9 +123,12 @@ func (s *Server) openAssessmentSource(ctx context.Context, check store.MediaChec
 	rule := scope.Rule
 	if saved := check.Inputs.Assessment.Policy; saved != nil {
 		rule = *saved
+	} else {
+		rule.MinBytes = 1
+		rule.MaxBytes = 0
 	}
 	if !item.MediaReady || item.Identity != source.Identity || item.Version != source.Version ||
-		item.SizeBytes != source.SizeBytes || !rule.Includes(item.Path, item.SizeBytes) || !sharePathAllowed(item.Path) {
+		item.SizeBytes != source.SizeBytes || !rule.Includes(item.Path, item.SizeBytes) || !s.mediaPathsAllowed(check.RootID, item.Path) || !sharePathAllowed(item.Path) {
 		return nil, "source_changed"
 	}
 	file, err := s.monitor.OpenVersion(item)
@@ -177,7 +182,7 @@ func (s *Server) mediaHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, ok := s.mediaAssessmentScope(body.Root)
 	dir, err := files.Path(body.Directory, true)
-	if !ok || err != nil || (body.Action != "start" && body.Action != "preview" && body.Action != "stop") {
+	if !ok || !s.mediaRootConfigured(body.Root) || err != nil || (body.Action != "start" && body.Action != "preview" && body.Action != "stop") {
 		fail(w, r, "invalid_request")
 		return
 	}

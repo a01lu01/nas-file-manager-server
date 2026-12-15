@@ -107,10 +107,12 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 		discover := registration != nil && eligibleRecording(item)
 		item.Recording = nil
 		item.MediaReady = false
+		item.FirstMediaMS = 0
+		mediaPath := automatic != nil && automatic.IncludesPath(item.Path)
 		if item.State != "awaiting_verification" {
 			item.Inspection = nil
 		}
-		if discover || item.State == "awaiting_verification" {
+		if discover || item.State == "awaiting_verification" || mediaPath {
 			previous, err := scanMonitorCandidate(tx.QueryRowContext(ctx, `SELECT record_json FROM monitor_candidates WHERE id=?`, item.ID))
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return 0, err
@@ -123,7 +125,7 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			if discover {
 				item.Recording = recordVideoDiscovery(state, item, previous, sameObject, sameVersion)
 			}
-			if automatic != nil && item.State == "awaiting_verification" && automatic.IncludesPath(item.Path) {
+			if mediaPath {
 				// Completion is evidence about a version, independent of current size filters.
 				item.FirstMediaMS = item.ObservedMS
 				if sameVersion {
@@ -132,6 +134,8 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 						item.FirstMediaMS = previous.ObservedMS
 					}
 				}
+			}
+			if mediaPath && item.State == "awaiting_verification" {
 				item.MediaReady, err = completedMediaObservation(ctx, tx, item, sameVersion && previous.MediaReady)
 				if err != nil {
 					return 0, err

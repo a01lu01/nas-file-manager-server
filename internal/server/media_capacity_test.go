@@ -33,3 +33,32 @@ func TestMediaClaimFitsWorkerBudget(t *testing.T) {
 		t.Error("zero available space")
 	}
 }
+
+func TestMediaAssessmentSizeAndWorkspaceLimits(t *testing.T) {
+	const capBytes int64 = 128 << 20
+	rule := config.AutomaticMedia{Directory: "course", Dispatch: "manual", MinBytes: 1, MaxBytes: capBytes}
+	const path = "course/a/b/lesson.MOV"
+	if !rule.Includes(path, 1) || !rule.Includes(path, capBytes) ||
+		rule.Includes(path, 0) || rule.Includes(path, capBytes+1) ||
+		rule.Includes(path+".uploading", 1) || rule.Includes("course-other/lesson.MOV", 1) {
+		t.Fatal("wrong assessment file or inclusive size boundary")
+	}
+	const large int64 = 5 << 30
+	for _, tc := range []struct {
+		mode                   string
+		maximum, budget, limit int64
+	}{
+		{"manual", capBytes, large, capBytes},
+		{"manual", 0, large, large},
+		{"automatic", 0, large, large / 2},
+		{"automatic", 0, 2*large - 1, large - 1},
+		{"automatic", 0, 2 * large, large},
+	} {
+		rule.Dispatch, rule.MaxBytes = tc.mode, tc.maximum
+		revision := rule.Revision()
+		got := limitMediaScopes([]store.MediaAssessmentScope{{Rule: rule, RuleRevision: revision}}, tc.budget)
+		if len(got) != 1 || got[0].Rule.MaxBytes != tc.limit || got[0].RuleRevision != revision {
+			t.Errorf("wrong workspace limit or changed rule revision for %+v: %+v", tc, got)
+		}
+	}
+}

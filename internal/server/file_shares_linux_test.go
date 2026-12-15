@@ -150,7 +150,12 @@ func exerciseFilePageShare(t *testing.T, onDemand bool) {
 	explicitPublication := input
 	explicitPublication.VideoID, explicitPublication.Revision = first.VideoID, first.Revision
 	call("POST", endpoint, f.key, explicitPublication, 403, nil)
-	if again := link(input, 200); again != first {
+	if first.Reused {
+		t.Fatal("first video link reported reuse")
+	}
+	expectedRetry := first
+	expectedRetry.Reused = true
+	if again := link(input, 200); again != expectedRetry {
 		t.Fatal("initial retries must reuse link and revision", again, first)
 	}
 	if tracked.reads.Load() != beforeShare {
@@ -279,7 +284,7 @@ func exerciseFilePageShare(t *testing.T, onDemand bool) {
 	call("POST", endpoint, f.adminKey, input, 409, nil)
 	input.Revision--
 	next := link(input, 201)
-	if next.URL != first.URL || next.VideoID != first.VideoID || link(input, 200) != next {
+	if !next.Reused || next.URL != first.URL || next.VideoID != first.VideoID || link(input, 200) != next {
 		t.Fatal("replacement did not reuse the logical video and share")
 	}
 	requireVideoTitle(page, filepath.Base(newFile))
@@ -306,7 +311,9 @@ func exerciseFilePageShare(t *testing.T, onDemand bool) {
 
 	folderInput := fileShareInput{Root: "test", Kind: "folder", Path: dir}
 	folder := link(folderInput, 201)
-	if repeated := link(folderInput, 200); repeated != folder {
+	expectedFolderRetry := folder
+	expectedFolderRetry.Reused = true
+	if repeated := link(folderInput, 200); folder.Reused || repeated != expectedFolderRetry {
 		t.Fatal("folder link retry is not idempotent")
 	}
 	folderRoute := route(folder.URL)
@@ -330,11 +337,11 @@ func exerciseFilePageShare(t *testing.T, onDemand bool) {
 		}
 		return result
 	}
-	own := getShares("", f.adminKey)
-	if len(own.Items) != 4 || own.NextAfter != "" {
-		t.Fatal("combined video, folder and image shares", own)
+	all := getShares("", f.adminKey)
+	if len(all.Items) != 5 || all.NextAfter != "" {
+		t.Fatal("admin must see both owners' video, folder and image shares", all)
 	}
-	for _, share := range own.Items {
+	for _, share := range all.Items {
 		switch share.ID {
 		case first.ID:
 			if share.Name != filepath.Base(newFile) || share.URL != first.URL || share.Path != newFile {
@@ -348,12 +355,16 @@ func exerciseFilePageShare(t *testing.T, onDemand bool) {
 			if share.Kind != "folder" || share.URL != folder.URL || share.Name != dir {
 				t.Fatal("missing own folder link", share)
 			}
+		case otherFolder.ID:
+			if share.Kind != "folder" || share.URL != otherFolder.URL || share.Name != dir {
+				t.Fatal("missing application folder link", share)
+			}
 		case imageLink.ID:
 			if share.Kind != "image" || share.Status != "revoked" || share.URL != "" {
 				t.Fatal("revoked image share is not listed correctly", share)
 			}
 		default:
-			t.Fatal("unowned share", share)
+			t.Fatal("unexpected share", share)
 		}
 	}
 	if other := getShares("?status=active&kind=folder", f.key); len(other.Items) != 1 || other.Items[0].ID != otherFolder.ID {

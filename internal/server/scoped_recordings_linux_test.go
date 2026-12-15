@@ -71,6 +71,7 @@ func TestScopedWatcherKeepsExistingLinksAndFindsCrossDirectoryReplacement(t *tes
 	cfg := f.cfg.Snapshot()
 	cfg.Roots[0].ReadOnly = true
 	cfg.PublicURL = "https://share.example.test/"
+	cfg.Principals[0].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read", config.VideoShare}}}
 	cfg.Principals[1].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read", config.VideoShare, config.VideoManage}}}
 	cfg.VideoSharing = &config.VideoSharing{RootIDs: []string{"test"}}
 	cfg.FileMonitoring = &config.FileMonitoring{Roots: []config.MonitorRoot{{RootID: "test", OnDemand: true}}}
@@ -111,13 +112,13 @@ func TestScopedWatcherKeepsExistingLinksAndFindsCrossDirectoryReplacement(t *tes
 			t.Fatal(err)
 		}
 	}
-	share := func(name, videoID string, revision int64, want int) fileShareResult {
+	shareAs := func(key, name, videoID string, revision int64, want int) fileShareResult {
 		t.Helper()
 		body, err := json.Marshal(fileShareInput{Root: "test", Kind: "video", Path: name, Version: readVersion(name), VideoID: videoID, Revision: revision})
 		if err != nil {
 			t.Fatal(err)
 		}
-		status, data, _ := f.request("POST", endpoint, f.adminKey, string(body), nil)
+		status, data, _ := f.request("POST", endpoint, key, string(body), nil)
 		if status != want {
 			t.Fatalf("share %s got %d want %d: %s", name, status, want, data)
 		}
@@ -128,6 +129,10 @@ func TestScopedWatcherKeepsExistingLinksAndFindsCrossDirectoryReplacement(t *tes
 			}
 		}
 		return result
+	}
+	share := func(name, videoID string, revision int64, want int) fileShareResult {
+		t.Helper()
+		return shareAs(f.adminKey, name, videoID, revision, want)
 	}
 	play := func(link fileShareResult, title string, sample byte) {
 		t.Helper()
@@ -327,6 +332,11 @@ func TestScopedWatcherKeepsExistingLinksAndFindsCrossDirectoryReplacement(t *tes
 
 	put("original/same.mov", "qt  ", 's')
 	same := share("original/same.mov", "", 0, 201)
+	other := shareAs(f.key, "original/same.mov", "", 0, 201)
+	if other.VideoID != same.VideoID || other.URL == same.URL || other.ID == same.ID {
+		t.Fatal("same recording must keep distinct links for different owners")
+	}
+	play(other, "same.mov", 's')
 	put("encoded/same_压缩.mp4", "mp42", 'm')
 	put("original/same_压缩.mp4", "mp42", 'm')
 	await(func() bool { return observed("original/same_压缩.mp4") && observed("encoded/same_压缩.mp4") })
@@ -334,6 +344,7 @@ func TestScopedWatcherKeepsExistingLinksAndFindsCrossDirectoryReplacement(t *tes
 	remove("original/same.mov")
 	await(func() bool { return assetAt(same.VideoID, "original/same_压缩.mp4") })
 	play(same, "same_压缩.mp4", 'm')
+	play(other, "same_压缩.mp4", 'm')
 
 	put("original/cross.mov", "qt  ", 'c')
 	cross := share("original/cross.mov", "", 0, 201)

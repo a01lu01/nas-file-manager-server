@@ -252,7 +252,8 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	profile := config.MediaEncodingProfile{Name: "course-avc", Revision: hex.EncodeToString(digest[:])}
 	cfg := f.cfg.Snapshot()
 	cfg.PublicURL = "https://test.example/"
-	cfg.Principals[1].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read", config.VideoManage, config.VideoShare}}}
+	cfg.Principals[0].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read", config.VideoShare}}}
+	cfg.Principals[1].Grants = []config.Grant{{RootID: "test", Permissions: []string{"list", "read", "upload", "jobs", config.VideoManage, config.VideoShare}}}
 	cfg.Principals[2].Grants = nil
 	cfg.VideoSharing = &config.VideoSharing{RootIDs: []string{"test"}}
 	cfg.MediaVerification = &config.MediaVerification{Workers: []config.MediaVerificationWorker{{NodeProtocol: mode, PrincipalID: "worker", RootIDs: []string{"test"}}},
@@ -442,5 +443,82 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	}
 	if stored, err := os.ReadFile(filepath.Join(f.root, filename)); err != nil || sha256.Sum256(stored) != sha256.Sum256(source) {
 		t.Fatal("original changed", err)
+	}
+
+	t.Run("place_and_publish", func(t *testing.T) {
+		checkPlacedRecording(t, f, base, opened, string(fileInput), filename, source)
+	})
+}
+
+// Verify a real Worker output through the file jobs used by the media center.
+// A private preview alone cannot establish playback rights after source removal.
+func checkPlacedRecording(t *testing.T, f *fixture, base string, first fileShareResult, fileInput, filename string, src []byte) {
+	code, data, _ := f.request("POST", "/api/v1/files/share", f.key, fileInput, nil)
+	var other fileShareResult
+	if code != 201 || json.Unmarshal(data, &other) != nil || other.VideoID != first.VideoID || other.URL == "" || other.URL == first.URL {
+		t.Fatal("independent application share", code, string(data))
+	}
+	const placement = `{"root_id":"test","directory":"recordings","retain_hours":0}`
+	var job store.Job
+	for _, want := range []int{202, 200} {
+		code, data, _ = f.request("POST", base+"/place", f.adminKey, placement, nil)
+		var submitted store.Job
+		if code != want || json.Unmarshal(data, &submitted) != nil || submitted.ID == "" || job.ID != "" && submitted.ID != job.ID {
+			t.Fatal("placement retry", code, string(data))
+		}
+		job = submitted
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for job.State == "queued" || job.State == "running" {
+		if time.Now().After(deadline) {
+			t.Fatal("placement timeout")
+		}
+		time.Sleep(50 * time.Millisecond)
+		var err error
+		job, err = f.app.store.GetJob(t.Context(), job.ID, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, result, ok := mediaPlacementReceipt(job)
+	if !ok || result.TargetPath == filename || filepath.Dir(result.TargetPath) != "recordings" {
+		t.Fatal("invalid placement", job.State, string(job.Result))
+	}
+	placed, err := os.ReadFile(filepath.Join(f.root, result.TargetPath))
+	if err != nil || len(placed) < 64 || bytes.Equal(placed, src) {
+		t.Fatal("missing output", err)
+	}
+	request, _ := json.Marshal(map[string]string{"root_id": "test", "placement_id": job.ID})
+	code, data, _ = f.request("POST", base+"/publish-placement", f.adminKey, string(request), nil)
+	var published struct {
+		Published bool   `json:"published"`
+		ID        string `json:"video_id"`
+		Cleanup   string `json:"cleanup_job_id"`
+	}
+	if code != 200 || json.Unmarshal(data, &published) != nil || !published.Published || published.ID != first.VideoID || published.Cleanup != "" {
+		t.Fatal("placement publication", code, string(data))
+	}
+	original := filepath.Join(f.root, filename)
+	if have, err := os.ReadFile(original); err != nil || !bytes.Equal(have, src) {
+		t.Fatal("source changed during publication", err)
+	}
+	// Move only this generated fixture out of the share, without enabling cleanup.
+	if err := os.Rename(original, filepath.Join(t.TempDir(), "retained.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []fileShareResult{first, other} {
+		u, err := url.Parse(link.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, _, h := f.request("HEAD", u.RequestURI(), "", "", nil)
+		stream := h.Get("X-NFM-Playback")
+		if status != 200 || stream == "" {
+			t.Fatal("old share did not resolve to the placed recording", status)
+		}
+		status, buf, _ := f.request("GET", stream, "", "", map[string]string{"Range": "bytes=32-63"})
+		if status != 206 || !bytes.Equal(buf, placed[32:64]) {
+			t.Fatal("placed recording range mismatch", status)
+		}
 	}
 }

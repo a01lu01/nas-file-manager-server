@@ -1,7 +1,7 @@
 # Independent preview deployment for the per-user Synology SMB backend.
 services:
   nfm-server:
-    image: ${NFM_IMAGE:-nfm-server:0.2.1-build2-amd64}
+    image: ${NFM_IMAGE:-nfm-server:0.2.2-build1-amd64}
     pull_policy: never
     restart: unless-stopped
     user: "${NFM_UID:?Set NFM_UID}:${NFM_GID:?Set NFM_GID}"

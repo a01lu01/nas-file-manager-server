@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const sourceURL = new URL('../src/i18n.ts', import.meta.url);
 const source = await readFile(sourceURL, 'utf8');
-const compiled = await build({ entryPoints: [sourceURL.pathname], bundle: true, write: false, format: 'esm' });
+const compiled = await build({ entryPoints: [fileURLToPath(sourceURL)], bundle: true, write: false, format: 'esm' });
 const { translator } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 
 test('all monitoring states and reasons have three-language text', () => {

@@ -48,6 +48,8 @@ type Server struct {
 	configPath       string
 	baseConfig       config.Config
 	settingsRevision string
+	mediaFilters     *config.MediaFilters
+	mediaSince       map[string]int64
 	restartDir       string
 	webVolumeRoots   []string
 	storageWatches   []watchStatus
@@ -155,6 +157,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		}
 	}
 	s.config, s.settingsRevision = c, config.KeyHash(raw)
+	s.mediaFilters, s.mediaSince = settings.MediaFilters, settings.MediaSince
 	s.shareUnfurls, err = newShareUnfurls(c.ShareUnfurl)
 	if err != nil {
 		s.Close()
@@ -313,12 +316,14 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/media-worker/node/heartbeat", s.nodeHeartbeat)
 	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/yield", s.yieldMediaCheck)
 	s.mux.HandleFunc("GET /api/v1/admin/media-center", s.mediaCenter)
+	s.mux.HandleFunc("POST /api/v1/admin/media-center/history", s.mediaHistory)
 	s.mux.HandleFunc("GET /api/v1/admin/media-center/storage", s.mediaStorage)
 	s.mux.HandleFunc("POST /api/v1/admin/media-center/storage", s.reclaimMediaStorage)
 	s.mux.HandleFunc("POST /api/v1/admin/media-center", s.manageMedia)
 	s.mux.HandleFunc("POST /api/v1/media-checks/claim", s.claimMediaCheck)
 	s.mux.HandleFunc("GET /api/v1/media-tasks", s.listAutomaticMedia)
 	s.mux.HandleFunc("GET /api/v1/media-tasks/{id}/preview", s.previewAutomaticMedia)
+	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/retry-mail", s.retryReviewMail)
 	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/review", s.decideAutomaticMedia)
 	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/renew", s.renewMediaCheck)
 	s.mux.HandleFunc("POST /api/v1/media-checks/{id}/report", s.reportMediaCheck)

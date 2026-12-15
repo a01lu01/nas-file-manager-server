@@ -96,11 +96,14 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	hasRules := false
-	if m := s.baseConfig.FileMonitoring; m != nil {
+	rules := map[string]config.AutomaticMedia{}
+	assess := map[string]bool{}
+	if m := s.config.FileMonitoring; m != nil {
 		for _, entry := range m.Roots {
 			if entry.AutomaticMedia != nil {
 				hasRules = true
-				break
+				rules[entry.RootID] = *entry.AutomaticMedia
+				assess[entry.RootID] = s.mediaFilters.Assess(entry.RootID)
 			}
 		}
 	}
@@ -111,7 +114,12 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 			prefixes[root] = prefix
 		}
 	}
-	send(w, 200, map[string]any{"has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": roots, "watch_prefixes": prefixes, "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
+	raw, err := s.store.ReadSettings(r.Context())
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	send(w, 200, map[string]any{"rules": rules, "assess_manual": assess, "needs_restart": config.KeyHash(raw) != s.settingsRevision, "has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": roots, "watch_prefixes": prefixes, "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
 }
 
 type mediaChange struct {

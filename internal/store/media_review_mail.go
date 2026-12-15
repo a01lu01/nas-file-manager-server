@@ -27,6 +27,7 @@ func (s *Store) migrateMediaReviewMail() error {
 
 type MediaReviewMail struct {
 	TaskID, OutputVersion string
+	CreatedMS             int64
 }
 
 // Claim once. An interrupted SMTP transaction can have been accepted by the
@@ -40,7 +41,7 @@ func (s *Store) ClaimMediaReviewMail(ctx context.Context, now int64) (notice Med
 	    WHERE n.state='pending' AND n.created_ms>=? AND NOT EXISTS(
 	    SELECT 1 FROM metadata WHERE key=?||n.task_id)
 	    ORDER BY n.created_ms,n.task_id LIMIT 1)
-	    RETURNING task_id,output_version`, cutoff, autoReviewPrefix).Scan(&notice.TaskID, &notice.OutputVersion)
+	    RETURNING task_id,output_version,created_ms`, cutoff, autoReviewPrefix).Scan(&notice.TaskID, &notice.OutputVersion, &notice.CreatedMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -52,19 +53,52 @@ func (s *Store) RecordMediaReviewMail(ctx context.Context, notice MediaReviewMai
 	if sent {
 		state = "sent"
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE media_review_mail SET state=? WHERE task_id=? AND output_version=? AND state='sending'`,
-		state, notice.TaskID, notice.OutputVersion)
+	_, err := s.db.ExecContext(ctx, `UPDATE media_review_mail SET state=? WHERE task_id=? AND output_version=? AND state='sending' AND created_ms=?`,
+		state, notice.TaskID, notice.OutputVersion, notice.CreatedMS)
 	return err
 }
 
-func (s *Store) ReadMediaReviewMail(ctx context.Context, task string) (string, error) {
+// Called once before starting the single sender. Interrupted SMTP may
+// already have delivered the email, so it must never be replayed on startup.
+func (s *Store) MarkInterruptedReviewMail(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE media_review_mail SET state='needs_verification' WHERE state='sending'")
+	return err
+}
+
+func (s *Store) ReadMediaReviewMail(ctx context.Context, task string) (string, int64, error) {
 	var state string
-	err := s.db.QueryRowContext(ctx, `SELECT state FROM media_review_mail WHERE task_id=? ORDER BY created_ms DESC LIMIT 1`, task).Scan(&state)
+	var stamp int64
+	err := s.db.QueryRowContext(ctx, "SELECT state,created_ms FROM media_review_mail WHERE task_id=? ORDER BY created_ms DESC LIMIT 1", task).Scan(&state, &stamp)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", 0, nil
 	}
 	if state == "sending" {
-		state = "needs_verification"
+		state = "pending"
 	}
-	return state, err
+	if state != "needs_verification" {
+		stamp = 0
+	}
+	return state, stamp, err
+}
+func (s *Store) RetryReviewMail(ctx context.Context, notice MediaReviewMail, now int64) error {
+	if now <= notice.CreatedMS || notice.CreatedMS <= 0 {
+		return ErrConflict
+	}
+	row, err := s.db.ExecContext(ctx, `UPDATE media_review_mail SET state='pending',created_ms=?
+ WHERE task_id=? AND output_version=? AND state='needs_verification' AND created_ms=?
+ AND NOT EXISTS(SELECT 1 FROM metadata WHERE key=?||media_review_mail.task_id)
+ AND EXISTS(SELECT 1 FROM media_outputs o JOIN media_checks m ON m.id=o.task_id AND m.attempt_id=o.attempt_id
+ WHERE o.task_id=media_review_mail.task_id AND o.version=media_review_mail.output_version AND o.state='verified' AND m.state='reported')`,
+		now, notice.TaskID, notice.OutputVersion, notice.CreatedMS, autoReviewPrefix)
+	if err != nil {
+		return err
+	}
+	n, err := row.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
 }

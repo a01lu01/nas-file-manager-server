@@ -5801,6 +5801,43 @@
         }
       }
     },
+    "/api/v1/admin/media-center/storage": {
+      "get": {
+        "summary": "Preview private output accounting and reclamation as administrator",
+        "parameters": [{"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}}],
+        "responses": {"200": {"description": "Up to 25 items with retention reasons and proofs for eligible attempts"}, "403": {"description": "Administrator required"}}
+      },
+      "post": {
+        "summary": "Recheck and release one eligible private output only",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "required": ["task", "attempt", "proof", "confirm"],
+          "properties": {"task": {"type": "string"}, "attempt": {"type": "string"}, "proof": {"type": "string"}, "confirm": {"enum": [true]}}
+        }}}},
+        "responses": {"200": {"description": "Capacity released"}, "412": {"description": "Refresh the preview before retrying"}}
+      }
+    },
+    "/api/v1/admin/media-center/history": {
+      "post": {
+        "summary": "Estimate, start or stop a bounded registered recording batch",
+        "description": "Uses effective rules and an exact version snapshot. A start requires a fresh preview proof. Stopping prevents new batch leases and preserves active work.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "required": ["root", "directory", "action"],
+          "properties": {"root": {"type": "string"}, "directory": {"type": "string"}, "action": {"enum": ["preview", "start", "stop"]}, "proof": {"type": "string"}}
+        }}}},
+        "responses": {"200": {"description": "Preview or confirmed batch state"}, "412": {"description": "Stale preview or pending restart"}}
+      }
+    },
+    "/api/v1/media-tasks/{id}/retry-mail": {
+      "post": {
+        "summary": "Explicitly requeue one uncertain review email as administrator",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "required": ["root_id", "mail_stamp", "confirm"],
+          "properties": {"root_id": {"type": "string"}, "mail_stamp": {"type": "integer"}, "confirm": {"enum": [true]}}
+        }}}},
+        "responses": {"200": {"description": "Review email queued without re-encoding"}, "412": {"description": "Delivery state or review changed"}}
+      }
+    },
     "/api/v1/admin/media-center": {
       "get": {
         "summary": "View node samples, queue and preset revisions as administrator",

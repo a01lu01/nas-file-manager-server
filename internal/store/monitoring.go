@@ -52,8 +52,9 @@ type MonitorCandidate struct {
 	Inspection    *MonitorInspection  `json:",omitempty"`
 	Recording     *RecordingDiscovery `json:",omitempty"`
 	// ReadVersion is supplied by the caller after checking its NAS handle.
-	ReadVersion string `json:"-"`
-	MediaReady  bool   `json:",omitempty"`
+	ReadVersion  string `json:"-"`
+	FirstMediaMS int64  `json:",omitempty"`
+	MediaReady   bool   `json:",omitempty"`
 }
 
 func (s *Store) LoadMonitorState(ctx context.Context, root string) (MonitorState, error) {
@@ -122,7 +123,15 @@ func (s *Store) SaveMonitorBatch(ctx context.Context, state MonitorState, items 
 			if discover {
 				item.Recording = recordVideoDiscovery(state, item, previous, sameObject, sameVersion)
 			}
-			if automatic != nil && item.State == "awaiting_verification" && automatic.Includes(item.Path, item.SizeBytes) {
+			if automatic != nil && item.State == "awaiting_verification" && automatic.IncludesPath(item.Path) {
+				// Completion is evidence about a version, independent of current size filters.
+				item.FirstMediaMS = item.ObservedMS
+				if sameVersion {
+					item.FirstMediaMS = previous.FirstMediaMS
+					if item.FirstMediaMS == 0 {
+						item.FirstMediaMS = previous.ObservedMS
+					}
+				}
 				item.MediaReady, err = completedMediaObservation(ctx, tx, item, sameVersion && previous.MediaReady)
 				if err != nil {
 					return 0, err

@@ -355,5 +355,8 @@ func (s *Server) resolveStorage(saved config.Settings, catalog volumeCatalog, al
 		rule.AutomaticReplacements = slices.DeleteFunc(pairs, func(pair config.VideoOutputDirectory) bool { return !within(pair) })
 		// Manual matching rules never authorize automatic replacement.
 	}
+	if err := c.ApplyMediaFilters(saved.MediaFilters); err != nil {
+		return c, web, statuses, err
+	}
 	return c, web, statuses, c.Validate()
 }

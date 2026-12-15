@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -263,6 +264,22 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 			Directory: "recordings", MinBytes: 1, SkipBitrateBPS: 100_000_000, Dispatch: "automatic", Profile: profile,
 		}}}}
 	cfg.FileMonitoring.Defaults()
+	large := os.Getenv("NFM_TEST_LARGE_RECORDING") == "1"
+	const fixtureBytes = 129 << 20
+	if large {
+		cfg.FileMonitoring.Roots[0].AutomaticMedia.MaxBytes = 128 << 20
+		db, err := store.Open(cfg.DataDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := db.WriteSettings(t.Context(), "", `{"media_filters":{"default":{},"roots":{"test":{"max_bytes":135266304}}}}`)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	app, err := New(cfg, "")
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +304,18 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join(samples, "high-fps.mp4"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if large {
+		// Keep the same decodable frames. A valid ISO BMFF free box exercises
+		// real transfer, quotas and readback without simulating course duration.
+		if len(source)+8 >= fixtureBytes {
+			t.Fatal("fixture too large")
+		}
+		padded := make([]byte, fixtureBytes)
+		n := copy(padded, source)
+		binary.BigEndian.PutUint32(padded[n:], uint32(fixtureBytes-n))
+		copy(padded[n+4:], "free")
+		source = padded
 	}
 	const filename = "recordings/high-fps.mp4"
 	target := filepath.Join(f.root, filename)
@@ -371,6 +400,12 @@ func TestAutomaticMediaEncodingReviewsVerifiedOutput(t *testing.T) {
 		t.Fatal(code, string(body))
 	}
 	result := tasks.Items[0]
+	if large {
+		t.Logf("large fixture bytes=%d output=%d", result.SourceBytes, result.OutputBytes)
+		if result.SourceBytes != fixtureBytes {
+			t.Fatal("unexpected source size")
+		}
+	}
 	if result.Kind != store.MediaKindEncode || result.Path != filename || !result.CanApprove || result.OutputBytes == 0 || result.Decision != "" {
 		t.Fatal(result)
 	}

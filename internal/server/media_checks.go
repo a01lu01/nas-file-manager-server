@@ -356,7 +356,8 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 				return false
 			}
 			if candidate.Inputs.Assessment != nil {
-				return slices.ContainsFunc(scopes, func(scope store.MediaAssessmentScope) bool { return scopeMatchesAssessment(scope, candidate) })
+				return input.Assessments && slices.Contains(input.Profiles, candidate.Inputs.Profile) &&
+					(candidate.Kind != store.MediaKindEncode || input.AutomaticEncoding && s.mediaOutput != nil)
 			}
 			if candidate.Kind == store.MediaKindEncode && (s.mediaOutput == nil || !slices.Contains(input.Profiles, candidate.Inputs.Profile)) {
 				return false

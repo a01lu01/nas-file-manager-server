@@ -9,6 +9,9 @@ import (
 )
 
 func (s *Server) runMediaReviewMail() {
+	if err := s.store.MarkInterruptedReviewMail(s.jobContext); err != nil {
+		slog.Warn("media_review_mail_recovery_pending")
+	}
 	to := s.config.MediaVerification.ReviewMailTo
 	mail := *s.config.Administration.Accounts.WelcomeMail
 	timer := time.NewTicker(15 * time.Second)

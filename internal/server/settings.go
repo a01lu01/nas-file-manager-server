@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
@@ -129,6 +131,18 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"revision": config.KeyHash(raw), "needs_restart": config.KeyHash(raw) != s.settingsRevision,
 		"settings": saved, "volumes": configured, "roots": roots, "monitor_mounts": mounts, "media_defaults": media, "media_profiles": refs, "media_presets": s.fleet.registry.Load().Presets,
 	}
+	bases := map[string]config.AutomaticMedia{}
+	for id := range media {
+		if rule := s.mediaBaseRule(id); rule != nil {
+			bases[id] = *rule
+			refs[id] = rule.Profile
+			media[id] = rule.Dispatch
+		}
+	}
+	reply["media_bases"] = bases
+	if m := s.baseConfig.MediaVerification; m != nil {
+		reply["output_storage"] = m.OutputStorage
+	}
 	if auth.token != "" {
 		reply["volume_folders"] = s.volumeCatalog()
 		if auth.clientID == "" && s.settingsUser(auth.name) && s.restartAvailable() {
@@ -171,6 +185,17 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "precondition_failed")
 		return
 	}
+	if input.Settings.MediaFilters == nil {
+		input.Settings.MediaFilters = previous.MediaFilters
+	}
+	if f := input.Settings.MediaFilters; f != nil {
+		for id, v := range f.Roots {
+			if s.config.FileMonitoring.AutomaticMediaFor(id) == nil && (previous.MediaFilters == nil || !reflect.DeepEqual(previous.MediaFilters.Roots[id], v)) {
+				fail(w, r, "invalid_request")
+				return
+			}
+		}
+	}
 	if input.Settings.MediaProfiles == nil {
 		input.Settings.MediaProfiles = previous.MediaProfiles
 	}
@@ -178,7 +203,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		if ref == previous.MediaProfiles[id] {
 			continue
 		}
-		rule := s.baseConfig.FileMonitoring.AutomaticMediaFor(id)
+		rule := s.mediaBaseRule(id)
 		if rule == nil || (ref != rule.Profile && !slices.ContainsFunc(s.fleet.registry.Load().Presets, func(p nodePreset) bool { return p.MediaEncodingProfile == ref })) {
 			fail(w, r, "invalid_request")
 			return
@@ -198,7 +223,8 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	catalog := s.volumeCatalog()
 	// An offline share must not block changes to other settings.
 	unchangedVolumes := reflect.DeepEqual(input.Settings.Volumes, previous.Volumes)
-	if _, _, _, err := s.resolveStorage(input.Settings, catalog, unchangedVolumes && slices.Equal(input.Settings.StorageWatches, previous.StorageWatches), func(string) (bool, bool) { return true, true }); err != nil {
+	resolved, _, _, err := s.resolveStorage(input.Settings, catalog, unchangedVolumes && slices.Equal(input.Settings.StorageWatches, previous.StorageWatches), func(string) (bool, bool) { return true, true })
+	if err != nil {
 		code := "invalid_request"
 		if errors.Is(err, errWatch) {
 			code = "invalid_storage_watch"
@@ -219,6 +245,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, files.Code(err))
 		return
 	}
+	s.stampMediaRules(&input.Settings, previous, resolved, time.Now().UnixMilli())
 	encoded, err := json.Marshal(input.Settings)
 	if err != nil {
 		fail(w, r, "storage_failure")
@@ -290,4 +317,45 @@ func (s *Server) watchStatuses() []watchStatus {
 		}
 	}
 	return rows
+}
+
+func (s *Server) mediaBaseRule(id string) *config.AutomaticMedia {
+	if r := s.baseConfig.FileMonitoring.AutomaticMediaFor(id); r != nil {
+		return r
+	}
+	if s.config.FileMonitoring.AutomaticMediaFor(id) != nil && s.baseConfig.MediaVerification != nil {
+		return s.baseConfig.MediaVerification.WatchTemplate
+	}
+	return nil
+}
+
+// Only the server stamps the cutover. Comparing against the running rules
+// also handles an edit that is reverted before restarting.
+func (s *Server) stampMediaRules(next *config.Settings, old config.Settings, resolved config.Config, now int64) {
+	next.MediaSince = maps.Clone(old.MediaSince)
+	if resolved.FileMonitoring == nil {
+		return
+	}
+	for _, e := range resolved.FileMonitoring.Roots {
+		if e.AutomaticMedia == nil {
+			continue
+		}
+		id := e.RootID
+		active := s.config.FileMonitoring.AutomaticMediaFor(id)
+		if active != nil && *active == *e.AutomaticMedia && s.mediaFilters.Assess(id) == next.MediaFilters.Assess(id) {
+			if v := s.mediaSince[id]; v > 0 {
+				if next.MediaSince == nil {
+					next.MediaSince = map[string]int64{}
+				}
+				next.MediaSince[id] = v
+			} else {
+				delete(next.MediaSince, id)
+			}
+			continue
+		}
+		if next.MediaSince == nil {
+			next.MediaSince = map[string]int64{}
+		}
+		next.MediaSince[id] = now
+	}
 }

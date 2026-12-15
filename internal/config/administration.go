@@ -31,6 +31,8 @@ type MonitorSelection struct {
 // Settings contains administrator choices over roots and mounts already
 // provisioned in the deployment configuration.
 type Settings struct {
+	MediaFilters      *MediaFilters                   `json:"media_filters,omitempty"`
+	MediaSince        map[string]int64                `json:"media_since,omitempty"`
 	RecordingSuffixes *[]string                       `json:"recording_suffixes,omitempty"`
 	MediaProfiles     map[string]MediaEncodingProfile `json:"media_profiles,omitempty"`
 	ShareBaseURL      *string                         `json:"share_base_url,omitempty"`

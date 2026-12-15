@@ -62,7 +62,7 @@ func (s *Server) releaseEmptyHolds(ctx context.Context, now int64) error {
 		}
 		err = s.store.ReclaimOutput(ctx, h, now, func() error { return s.absentOutput(name) })
 		release()
-		if err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrMediaOutputChanged) {
+		if err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrMediaOutputChanged) && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 	}
@@ -169,7 +169,12 @@ func (s *Server) outputPlan(ctx context.Context, auth requestAuth, h store.Outpu
 	p.Proof = config.KeyHash(fmt.Sprintf("%#v/%#v", h, p))
 	return p
 }
-func (s *Server) outputRetention() time.Duration { return 24 * time.Hour }
+func (s *Server) outputRetention() time.Duration {
+	if s.mediaFilters != nil && s.mediaFilters.RetainHours != nil {
+		return time.Duration(*s.mediaFilters.RetainHours) * time.Hour
+	}
+	return 24 * time.Hour
+}
 func (s *Server) mediaStorage(w http.ResponseWriter, r *http.Request) {
 	auth, ok := s.settingsAuth(w, r)
 	if !ok {

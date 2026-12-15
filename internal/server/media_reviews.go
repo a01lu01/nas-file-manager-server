@@ -18,6 +18,7 @@ type automaticMediaView struct {
 	Decision    string     `json:"decision,omitempty"`
 	CanApprove  bool       `json:"can_approve,omitempty"`
 	Placement   *store.Job `json:"placement,omitempty"`
+	MailStamp   int64      `json:"mail_stamp,omitempty"`
 	ReviewMail  string     `json:"review_mail,omitempty"`
 }
 
@@ -100,7 +101,7 @@ func (s *Server) listAutomaticMedia(w http.ResponseWriter, r *http.Request) {
 			}
 			view.Decision = review.Decision
 			if s.config.MediaVerification.ReviewMailTo != "" && review.Decision == "" {
-				view.ReviewMail, _ = s.store.ReadMediaReviewMail(ctx, check.ID)
+				view.ReviewMail, view.MailStamp, _ = s.store.ReadMediaReviewMail(ctx, check.ID)
 			}
 			placement, err := s.store.LatestMediaPlacement(ctx, auth.principal.ID, rootID, check.ID)
 			if err == nil {
@@ -231,4 +232,34 @@ func (s *Server) decideAutomaticMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(w, http.StatusOK, map[string]string{"decision": review.Decision})
+}
+
+func (s *Server) retryReviewMail(w http.ResponseWriter, r *http.Request) {
+	if !s.settingsAccess(w, r) {
+		return
+	}
+	var body struct {
+		Root    string `json:"root_id"`
+		Stamp   int64  `json:"mail_stamp"`
+		Confirm bool   `json:"confirm"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if !body.Confirm || body.Stamp <= 0 || s.config.MediaVerification == nil || s.config.MediaVerification.ReviewMailTo == "" {
+		fail(w, r, "invalid_request")
+		return
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	_, check, out, ok := s.reviewedMediaAccess(w, r, ctx, body.Root)
+	if !ok {
+		return
+	}
+	err := s.store.RetryReviewMail(ctx, store.MediaReviewMail{TaskID: check.ID, OutputVersion: out.Version, CreatedMS: body.Stamp}, time.Now().UnixMilli())
+	if err != nil {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	send(w, 200, map[string]bool{"queued": true})
 }

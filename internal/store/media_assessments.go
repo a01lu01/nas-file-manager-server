@@ -12,12 +12,16 @@ import (
 const assessmentOwner = "@media-assessment"
 
 type MediaAssessmentInput struct {
-	CandidateID    string `json:"candidate_id"`
-	RuleRevision   string `json:"rule_revision"`
-	SkipBitrateBPS int64  `json:"skip_bitrate_bps"`
+	Policy         *config.AutomaticMedia `json:"policy,omitempty"`
+	CandidateID    string                 `json:"candidate_id"`
+	RuleRevision   string                 `json:"rule_revision"`
+	SkipBitrateBPS int64                  `json:"skip_bitrate_bps"`
 }
 
 type MediaAssessmentScope struct {
+	SinceMS                            int64
+	ManualOnly                         bool
+	Policy                             *config.AutomaticMedia
 	RootID, RootRevision, RuleRevision string
 	Rule                               config.AutomaticMedia
 }
@@ -104,6 +108,12 @@ const nextMediaObservation = `SELECT c.record_json
  AND (?='.' OR instr(c.path,?||'/')=1)
  AND json_extract(c.record_json,'$.SizeBytes')>=?
  AND (?=0 OR json_extract(c.record_json,'$.SizeBytes')<=?)
+ AND ((?=0 AND coalesce(json_extract(c.record_json,'$.FirstMediaMS'),c.updated_ms)>?) OR
+ EXISTS(SELECT 1 FROM json_each(?) h WHERE h.key=c.id AND h.value=json_extract(c.record_json,'$.Version') AND (?='.' OR instr(c.path,?||'/')=1))) ` + availableObservation + ` ORDER BY c.updated_ms,c.id LIMIT 1`
+
+const availableObservation = ` AND NOT EXISTS(SELECT 1 FROM media_checks running WHERE running.root_id=c.root_id
+ AND running.state IN ('queued','leased') AND json_extract(running.inputs_json,'$.assessment.candidate_id')=c.id
+ AND json_extract(running.inputs_json,'$.Source.Version')=json_extract(c.record_json,'$.Version'))
  AND NOT EXISTS(SELECT 1 FROM media_checks job WHERE job.owner=? AND
 	job.intent_key='assessment:'||c.id||':'||json_extract(c.record_json,'$.Version')||':'||?)
  AND NOT EXISTS(SELECT 1 FROM video_assets source
@@ -123,7 +133,7 @@ const nextMediaObservation = `SELECT c.record_json
 	JOIN video_publications previous ON previous.id=publication.previous_id AND previous.source_asset_id<>output.id
 	WHERE output.root_id=c.root_id AND output.root_revision=c.revision
 	AND output.identity=json_extract(c.record_json,'$.Identity') AND output.version=json_extract(c.record_json,'$.Version'))
- ORDER BY c.updated_ms,c.id LIMIT 1`
+`
 
 // ClaimNewMediaAssessment turns a durable completed observation into a lease.
 // This keeps observations waiting under the existing retention budget while
@@ -146,8 +156,17 @@ func (s *Store) ClaimNewMediaAssessment(ctx context.Context, worker string, maxL
 	var matched MediaAssessmentScope
 	for _, scope := range scopes {
 		rule := scope.Rule
+		batch, err := historyFor(ctx, tx, scope)
+		if err != nil {
+			return MediaCheck{}, err
+		}
+		if scope.ManualOnly && len(batch.Items) == 0 {
+			continue
+		}
+		allow, _ := json.Marshal(batch.Items)
 		next, err := scanMonitorCandidate(tx.QueryRowContext(ctx, nextMediaObservation,
 			scope.RootID, scope.RootRevision, rule.Directory, rule.Directory, rule.MinBytes, rule.MaxBytes, rule.MaxBytes,
+			scope.ManualOnly, scope.SinceMS, string(allow), batch.Directory, batch.Directory,
 			assessmentOwner, scope.RuleRevision, rule.Profile.Revision))
 		if errors.Is(err, ErrNotFound) {
 			continue
@@ -168,7 +187,7 @@ func (s *Store) ClaimNewMediaAssessment(ctx context.Context, worker string, maxL
 	}
 	source := VideoAsset{RootID: item.RootID, RootRevision: item.Revision, Identity: item.Identity, Version: item.Version,
 		ReadVersion: item.Version, SizeBytes: item.SizeBytes, MediaType: kind}
-	assessment := &MediaAssessmentInput{CandidateID: item.ID, RuleRevision: matched.RuleRevision, SkipBitrateBPS: matched.Rule.SkipBitrateBPS}
+	assessment := &MediaAssessmentInput{Policy: matched.Policy, CandidateID: item.ID, RuleRevision: matched.RuleRevision, SkipBitrateBPS: matched.Rule.SkipBitrateBPS}
 	inputs := MediaCheckInputs{Source: source, Profile: matched.Rule.Profile, Assessment: assessment}
 	payload, err := json.Marshal(inputs)
 	if err != nil {

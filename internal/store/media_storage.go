@@ -122,6 +122,9 @@ func (s *Store) ReclaimOutput(ctx context.Context, expected OutputHold, now int6
 	}
 	defer tx.Rollback()
 	h, err := scanHold(tx.QueryRowContext(ctx, oneHold, expected.Task, expected.Attempt))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}

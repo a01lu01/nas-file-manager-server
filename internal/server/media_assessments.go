@@ -23,14 +23,14 @@ func (s *Server) mediaAssessmentScope(root string) (store.MediaAssessmentScope, 
 	if rule == nil || !monitored {
 		return store.MediaAssessmentScope{}, false
 	}
-	return store.MediaAssessmentScope{RootID: root, RootRevision: state.Revision, RuleRevision: rule.Revision(), Rule: *rule}, true
+	return store.MediaAssessmentScope{SinceMS: s.mediaSince[root], ManualOnly: rule.Dispatch == "manual" && !s.mediaFilters.Assess(root), Policy: rule, RootID: root, RootRevision: state.Revision, RuleRevision: rule.Revision(), Rule: *rule}, true
 }
 
 func (s *Server) mediaAssessmentScopes(worker config.MediaVerificationWorker, profiles []store.MediaEncodingProfile, automaticEncoding bool) []store.MediaAssessmentScope {
 	var allowed []store.MediaAssessmentScope
 	for _, root := range worker.RootIDs {
 		scope, ok := s.mediaAssessmentScope(root)
-		if ok && scope.Rule.Dispatch != "manual" &&
+		if ok &&
 			(scope.Rule.Dispatch != "automatic" || automaticEncoding && s.mediaOutput != nil) &&
 			slices.Contains(profiles, scope.Rule.Profile) {
 			allowed = append(allowed, scope)
@@ -41,8 +41,15 @@ func (s *Server) mediaAssessmentScopes(worker config.MediaVerificationWorker, pr
 
 func scopeMatchesAssessment(scope store.MediaAssessmentScope, check store.MediaCheck) bool {
 	input := check.Inputs.Assessment
-	return input != nil && scope.RootID == check.RootID && scope.RootRevision == check.Inputs.Source.RootRevision &&
-		scope.RuleRevision == input.RuleRevision && scope.Rule.Profile == check.Inputs.Profile
+	if input == nil || scope.RootID != check.RootID || scope.RootRevision != check.Inputs.Source.RootRevision {
+		return false
+	}
+	if input.Policy == nil {
+		return scope.RuleRevision == input.RuleRevision && scope.Rule.Profile == check.Inputs.Profile
+	}
+	// A lease pins thresholds and profile, never authorization or directory access.
+	return input.Policy.Revision() == input.RuleRevision && input.Policy.Profile == check.Inputs.Profile &&
+		input.Policy.Directory == scope.Rule.Directory && input.Policy.SkipBitrateBPS == input.SkipBitrateBPS
 }
 
 // Root IDs alone are insufficient when only a subtree has been authorized.
@@ -111,8 +118,12 @@ func (s *Server) openAssessmentSource(ctx context.Context, check store.MediaChec
 	if err != nil {
 		return nil, "storage_failure"
 	}
+	rule := scope.Rule
+	if saved := check.Inputs.Assessment.Policy; saved != nil {
+		rule = *saved
+	}
 	if !item.MediaReady || item.Identity != source.Identity || item.Version != source.Version ||
-		item.SizeBytes != source.SizeBytes || !scope.Rule.Includes(item.Path, item.SizeBytes) || !sharePathAllowed(item.Path) {
+		item.SizeBytes != source.SizeBytes || !rule.Includes(item.Path, item.SizeBytes) || !sharePathAllowed(item.Path) {
 		return nil, "source_changed"
 	}
 	file, err := s.monitor.OpenVersion(item)
@@ -149,4 +160,46 @@ func (s *Server) reportMediaAssessment(w http.ResponseWriter, r *http.Request, c
 	}
 	s.rememberInput(saved)
 	send(w, http.StatusOK, mediaCheckResponse(saved))
+}
+
+func (s *Server) mediaHistory(w http.ResponseWriter, r *http.Request) {
+	if !s.settingsAccess(w, r) {
+		return
+	}
+	var body struct {
+		Root      string `json:"root"`
+		Directory string `json:"directory"`
+		Action    string `json:"action"`
+		Proof     string `json:"proof"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	scope, ok := s.mediaAssessmentScope(body.Root)
+	dir, err := files.Path(body.Directory, true)
+	if !ok || err != nil || (body.Action != "start" && body.Action != "preview" && body.Action != "stop") {
+		fail(w, r, "invalid_request")
+		return
+	}
+	if body.Action == "start" {
+		state, online := s.monitor.Status(body.Root)
+		raw, e := s.store.ReadSettings(r.Context())
+		if !online || state.State != "watching" || state.GapCode != "" || e != nil || config.KeyHash(raw) != s.settingsRevision {
+			fail(w, r, "precondition_failed")
+			return
+		}
+	}
+	ctx, cancel := files.Deadline(r.Context())
+	defer cancel()
+	result, err := s.store.MediaHistory(ctx, scope, dir, body.Action, body.Proof)
+	if errors.Is(err, store.ErrConflict) {
+		fail(w, r, "precondition_failed")
+		return
+	}
+	if err != nil {
+		fail(w, r, "storage_failure")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	send(w, 200, result)
 }

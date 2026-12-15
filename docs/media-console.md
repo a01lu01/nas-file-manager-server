@@ -1,6 +1,6 @@
 # NFM Media 控制台
 
-0.2.0 · 构建 7，2026-12-15。[Server 构建 7](server-build7.md) 与专用媒体机 Worker 构建 7 已上线，详见[现场切换记录](#构建-7-现场切换记录)。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
+0.2.0 · 构建 8，2026-12-15。使用浏览器直接打开媒体机的 HTTPS 地址，输入运行 Worker 的 Linux 账号和系统密码。详见[部署记录](#构建-8-直连与登录)。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
 
 ## 从哪里开始
 
@@ -48,9 +48,27 @@
 
 仅常驻命令 `run` 提供控制台。未指定入口时不监听。默认直连且未开启控制台时也不采集新的界面历史。启用节点协议时，后台仍会记录调度所需的任务状态。入口配置错误会停用控制台并输出稳定错误码，Worker 继续处理任务。两种方式任选一种。
 
-### 私有 SSH 入口
+### 直接访问媒体机
 
-本次媒体机使用这一方式，没有新增 LAN 或公网 TCP 监听。给 Worker 用户服务配置环境变量 `NFM_MEDIA_CONSOLE_SOCKET=%t/nfm-media-console.sock`。父目录须归服务账户所有、权限为 `0700`，在任务工作区之外。套接字权限为 `0600`。
+当前部署使用 `https://<媒体机地址>:4198/`。无需保持 SSH 会话。能路由到该地址的设备可打开登录页，浏览器需信任对应证书。未新增来源 IP 白名单、路由器公网映射或云端登录。
+
+| 环境变量 | 要求 |
+| --- | --- |
+| `NFM_MEDIA_CONSOLE_ADDR` | 指定私有 IP 和端口，禁止全接口监听 |
+| `NFM_MEDIA_CONSOLE_ORIGIN` | 浏览器使用的完整 HTTPS 源，含非默认端口，不带路径和末尾斜线 |
+| `NFM_MEDIA_CONSOLE_CERT`、`NFM_MEDIA_CONSOLE_TLS_KEY` | 对应的证书链和私钥文件路径 |
+| `NFM_MEDIA_CONSOLE_PAMTESTER` | Linux 账号模式。指定 `pamtester` 可执行文件的绝对路径，与管理密钥二选一 |
+| `NFM_MEDIA_CONSOLE_KEY_FILE` | 兼容密钥模式。独立的随机管理密钥文件，权限 `0600`，32 至 256 字节。不能复用 NAS 或云龙密钥 |
+
+Linux 账号模式采用非 root 服务账号。Worker 只允许该账号登录，通过标准输入将密码交给本机 `pamtester`，依次执行 `authenticate(PAM_DISALLOW_NULL_AUTHTOK)` 和 `acct_mgmt`。密码不会进入进程参数、环境、任务历史或浏览器会话存储。校验失败不回退到密钥登录。该模式适用于单次密码校验，暂不支持多步交互登录。
+
+服务名为 `nfm-media-worker`，由主机 PAM 策略决定验证方式。当前 Ubuntu 主机沿用 `other` 的 `common-auth` 和 `common-account`。部署时确认运行用户可执行辅助程序且能完成本机认证，保留原系统账号策略。控制台入口只在 `run` 命令下启动。
+
+浏览器只在登录时提交凭据。会话令牌保存在标签页会话存储，服务端仅保留摘要，有效期八小时，最多 32 个并发会话。重启服务后需重新进入。可用 `NFM_MEDIA_NODE` 指定节点短名，默认使用主机名。
+
+### 可选的私有 SSH 入口
+
+如需仅在 SSH 转发后访问，请停用 HTTPS 配置。给 Worker 用户服务配置环境变量 `NFM_MEDIA_CONSOLE_SOCKET=%t/nfm-media-console.sock`。父目录须归服务账户所有、权限为 `0700`，在任务工作区之外。套接字权限为 `0600`。
 
 从个人电脑通过已经核对主机密钥的 SSH 账号转发。示例中的 `1000` 需要与远端服务 UID 一致，`media-host` 是本机配置的 SSH 别名。
 
@@ -60,19 +78,6 @@ ssh -N -T -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
 ```
 
 打开 [本机控制台](http://127.0.0.1:4198/)，点击「进入控制台」。SSH 完成身份校验，控制台不会索取 NAS 口令。转发期间能访问该电脑本地端口的进程也能请求会话，请仅在可信的个人电脑使用，避免将端口绑定到所有网卡。关闭终端或按 Control+C 结束手动连接。退出登录会撤销浏览器会话，不会中断 Worker。
-
-### 可选局域网 HTTPS 入口
-
-如需在其他管理终端使用，先单独准备内网地址、浏览器信任的证书和独立管理密钥。当前部署未开启此方式。
-
-| 环境变量 | 要求 |
-| --- | --- |
-| `NFM_MEDIA_CONSOLE_ADDR` | 指定私有 IP 和端口，禁止全接口监听 |
-| `NFM_MEDIA_CONSOLE_ORIGIN` | 浏览器使用的完整 HTTPS 源，含非默认端口，不带路径和末尾斜线 |
-| `NFM_MEDIA_CONSOLE_CERT`、`NFM_MEDIA_CONSOLE_TLS_KEY` | 对应的证书链和私钥文件路径 |
-| `NFM_MEDIA_CONSOLE_KEY_FILE` | 独立的随机管理密钥文件，权限 `0600`，32 至 256 字节。不能复用 NAS 或云龙密钥 |
-
-浏览器仅在登录时提交管理密钥。会话令牌保存在标签页会话存储，服务端仅保留摘要，有效期八小时，最多 32 个并发会话。重启服务后需重新进入。可用 `NFM_MEDIA_NODE` 指定节点短名，默认使用主机名。
 
 ## 存储及构建
 
@@ -92,6 +97,15 @@ go vet ./...
 go test -race ./...
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o nfm-media-worker .
 ```
+
+## 构建 8 直连与登录
+
+2026-12-15，专用 Worker 已从构建 7 升至构建 8，程序提交 `cf207b3`，Linux amd64 SHA-256 为 `63251c901a96fb369c85cbacb5bf8856f9e9fc7f4f189c83faa6264497cbca2a`。从已提交源码重编、部署文件与运行中程序一致。
+
+- **部署**。媒体机直接监听指定地址的 4198 端口。独立证书由管理 Mac 已有的本地 CA 签发，仅覆盖媒体机 IP，2029-03-15 到期。其他设备需另行核对信任。主机原有网站、DNS、系统 PAM 配置和 NAS 服务均未改动。控制台登录使用运行 Worker 的 Linux 账号。旧管理密钥和 SSH 控制台套接字未启用。
+- **依赖**。专用部署目录内使用 Ubuntu Noble 的 `pamtester` 0.1.2-4（amd64），对照 APT 索引核验包摘要后解包。保留其 `pkg` 子目录及许可文件。未全局安装软件包。构建 6 目录仍承载配置和数据。保留 HTTPS 配置目录及相应的用户服务覆盖文件，更新程序时同时检查启动路径和认证方式。
+- **验证**。前端构建和 20 项测试、Go vet 通过。Mac 竞态测试 58 项通过、3 项跳过，Linux Worker 64 项、Server 节点兼容 3 项通过。登录测试使用替身校验输入、会话、失败及退出。现场通过 PAM 账号状态检查、Mac 直连证书验证、四份静态资源摘要与匿名访问拒绝检查。服务恢复原自动接单设置，未改节点身份和预设。真实密码登录和页面交互待用户确认。
+- **回退**。先暂停新接单并核对无在途任务和待恢复记录。停用 `90-nfm-linux-login.conf` 后，构建 7 将沿用此前的 HTTPS 独立密钥配置，切换前确认回退凭据可用。重新加载用户服务、重启并核对身份与预设，再恢复接单。回退到构建 6 前须先处理构建 8 的启动覆盖。
 
 ## 构建 7 验证记录
 

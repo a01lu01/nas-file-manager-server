@@ -102,6 +102,7 @@ export interface SettingsResponse {
   roots: { id: string; label: string; path?: string; volume_id?: string }[];
   volume_folders?: Record<string, { id: string; path: string; scoped?: boolean; watchable?: boolean }[]>;
   storage_policy?: {
+    can_authorize?:boolean;
     active: WatchStatus[] | null;
     quota?: { root_limit?:number; other?:number; registered:number; limit:number; system_limit:number; recommended:number; can_raise:boolean };
   };

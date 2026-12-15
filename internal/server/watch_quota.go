@@ -42,7 +42,7 @@ func (s *Server) watchPolicy() map[string]any {
 			seen[w.ResolvedID] = true
 		}
 	}
-	result := map[string]any{"active": active}
+	result := map[string]any{"active": active, "can_authorize": s.accessAvailable()}
 	if p := s.config.FileMonitoring; p != nil {
 		system := systemWatchLimit()
 		result["quota"] = map[string]any{

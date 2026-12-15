@@ -135,6 +135,26 @@ def others(raw):
     return [ace for _, ace in parse_acl(raw) if not ace.startswith(PREFIX)]
 
 
+def ordered_acl(raw, additions=()):
+    """DSM can reorder adjacent allows of the same inheritance level only."""
+    pending = collections.Counter(additions)
+    groups = []
+    for _, entry in parse_acl(raw):
+        name, _, depth = entry.partition(" (level:")
+        if pending[name] and depth.strip() == "0)":
+            pending[name] -= 1
+            continue
+        if ":allow:" not in name or not depth:
+            groups.append((entry, None))
+        elif groups and groups[-1][0] == depth and groups[-1][1] is not None:
+            groups[-1][1][entry] += 1
+        else:
+            groups.append((depth, collections.Counter([entry])))
+    check(not any(pending.values()), "未能核对新增权限的继承层级。")
+    header = [line.strip() for line in raw.splitlines() if line.strip().startswith(("Owner:", "Group:"))]
+    return header, groups
+
+
 def ours(raw):
     return [(n, ace.split(" (level:", 1)[0].strip())
             for n, ace in parse_acl(raw) if ace.startswith(PREFIX)]
@@ -180,7 +200,7 @@ class Target:
 
     def verify(self, raw):
         prior = [e for _, e in ours(self.original)]
-        check(others(raw) == others(self.original) and
+        check(ordered_acl(raw, self.added) == ordered_acl(self.original) and
               collections.Counter(e for _, e in ours(raw)) == collections.Counter(prior + self.added),
               "ACL 与预期不符，停止修改 " + str(self.path))
 
@@ -204,7 +224,7 @@ class Target:
             while self.added:
                 raw = acl(fd)
                 self.verify(raw)
-                index, = [i for i, e in ours(raw) if e == self.added[-1]]
+                index, = [i for i, e in parse_acl(raw) if e == self.added[-1] + " (level:0)"]
                 acl(fd, "-del", str(index))
                 self.added.pop()
                 self.verify(acl(fd))

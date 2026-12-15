@@ -267,7 +267,10 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_
     previous = compose(layers)
     updated = previous
     changed = old != desired
-    if adjustment is not None:
+    if adjustment is not None and hasattr(type(adjustment), "prepare"):
+        require(apply and guard and revision, "settings_changed")
+        adjustment.prepare(prior, desired, saved)
+    elif adjustment is not None:
         require(apply and guard and not changed and any(w.get("media") for w in saved.get("storage_watches", [])),
                 "settings_changed")
     if changed:
@@ -311,6 +314,8 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_
         else:
             run("start", name)
         wait_healthy(name, expected, prior["Image"])
+        if adjustment is not None and hasattr(type(adjustment), "verify"):
+            adjustment.verify(inspect(name))
     except Exception:
         rollback_error = False
         if adjustment is not None:

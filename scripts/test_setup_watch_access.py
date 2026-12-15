@@ -120,6 +120,25 @@ class TargetTest(unittest.TestCase):
         self.assertRaises(ValueError, t.apply)
         self.assertFalse(self.ops)
 
+    def test_allow_reorder_only_at_same_level(self):
+        a = "group:a:allow:r-x----------:----"
+        b = "group:b:allow:r-x----------:----"
+        d = "group:c:deny:r-x----------:----"
+        key = lambda *e: tool.ordered_acl(sample(e))
+        self.assertEqual(key(a, b), key(b, a))
+        self.assertNotEqual(key(a, d, b), key(b, d, a))
+        self.assertNotEqual(key(a, a, b), key(a, b))
+        self.assertNotEqual(key(a), tool.ordered_acl(sample([a]).replace("(level:0)", "(level:1)")))
+
+    def test_mask_never_grants_jobs_only_or_extra_scopes(self):
+        items = [{"media": False, "finalize": False}, {"media": True, "finalize": False},
+                 {"media": False, "finalize": True}]
+        settings = {"storage_watches": items}
+        src = {"r": ("a", False), "w": ("b", True)}
+        self.assertEqual(tool.restart.selected_access(2, src, settings)[0], {"r": src["r"]})
+        for mask in (0, 1, 9, 128):
+            self.assertRaises(ValueError, tool.restart.selected_access, mask, src, settings)
+
     def test_directory_replaced_after_prompt(self):
         t = self.target()
         moved = self.path.rename(self.path.parent / "old")

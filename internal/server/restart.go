@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -77,10 +78,19 @@ func (s *Server) restartSettings(w http.ResponseWriter, r *http.Request) {
 	s.submitRestart(w, r)
 }
 
+func (s *Server) accessAvailable() bool {
+	if !s.restartAvailable() {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(s.restartDir, "watch-access-v1"))
+	return err == nil && string(raw) == "available\n"
+}
+
 func (s *Server) submitRestart(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Revision        string `json:"revision"`
 		Receipt         string `json:"receipt"`
+		Authorize       []int  `json:"authorize_watches,omitempty"`
 		RaiseWatchLimit bool   `json:"raise_watch_limit,omitempty"`
 	}
 	if !decode(w, r, &input) {
@@ -105,6 +115,27 @@ func (s *Server) submitRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verb := "restart"
+	if input.Authorize != nil {
+		var saved config.Settings
+		if input.RaiseWatchLimit || len(input.Authorize) == 0 || len(input.Authorize) > 128 || !s.accessAvailable() || json.Unmarshal([]byte(raw), &saved) != nil {
+			fail(w, r, "precondition_failed")
+			return
+		}
+		var mask [16]byte
+		for _, i := range input.Authorize {
+			if i < 0 || i >= len(saved.StorageWatches) || i >= 128 || mask[15-i/8]&(1<<(i%8)) != 0 {
+				fail(w, r, "invalid_request")
+				return
+			}
+			row := saved.StorageWatches[i]
+			if !row.Finalize && !row.Media {
+				fail(w, r, "invalid_request")
+				return
+			}
+			mask[15-i/8] |= 1 << (i % 8)
+		}
+		verb = "access-" + hex.EncodeToString(mask[:])
+	}
 	if input.RaiseWatchLimit {
 		if !s.canRaiseWatchLimit(systemWatchLimit()) || s.settingsRevision != revision {
 			fail(w, r, "precondition_failed")
@@ -122,7 +153,7 @@ func (s *Server) submitRestart(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "restart_unavailable")
 		return
 	}
-	// Send only fixed-size hashes. The server cannot specify a host path,
+	// Send only fixed-size hashes and optional saved row bits. The server cannot specify a host path,
 	// a container, a command line or a mount through the control channel.
 	if _, err = io.WriteString(conn, verb+" "+config.KeyHash(input.Receipt)+" "+revision+"\n"); err != nil {
 		fail(w, r, "restart_unavailable")

@@ -135,8 +135,73 @@ class WatchAdjustment:
             require(kernel_limit() == self.before)
 
 
+def access_ready():
+    path = HOME / "setup_watch_access.py"
+    return (path.is_file() and path.resolve() == path and path.stat().st_uid == 0
+            and not path.stat().st_mode & 0o022 and (CONTROL / "watch-access-v1").is_file())
+
+
+def selected_access(mask, desired, saved):
+    bindings = iter(desired.items())
+    selected, watches = {}, []
+    for i, watch in enumerate(saved.get("storage_watches", [])):
+        if not (watch["media"] or watch["finalize"]):
+            continue
+        key, value = next(bindings)
+        if mask & (1 << i):
+            selected[key] = value
+            watches.append(watch)
+            mask ^= 1 << i
+    require(mask == 0 and watches and next(bindings, None) is None)
+    return selected, {"storage_watches": watches}
+
+
+class AccessAdjustment:
+    def __init__(self, mask, ticket):
+        self.mask, self.ticket, self.targets = mask, ticket, []
+
+    def prepare(self, prior, desired, saved):
+        require(access_ready())
+        import setup_watch_access as access
+        gid = access.dedicated_group()
+        require(gid and str(gid) in (prior["HostConfig"]["GroupAdd"] or []))
+        chosen, scope = selected_access(self.mask, desired, saved)
+        self.chosen = chosen
+        targets = [access.Target(p, r) for p, r in access.permissions(chosen, scope).items()]
+        require(targets and any(t.missing for t in targets))
+        # Never grant on a redirected path, a separate filesystem or a special NAS directory.
+        for t in targets:
+            require(t.path.is_absolute() and t.path.resolve(strict=True) == t.path
+                    and not any(a.startswith(("@", "#", ".")) for a in t.path.parts[2:]))
+            require(t.path.stat().st_dev == Path(*t.path.parts[:2]).stat().st_dev)
+        self.targets = targets
+        log = HOME / "access-backups"
+        log.mkdir(mode=0o700, exist_ok=True)
+        require(log.resolve() == log and log.stat().st_uid == 0 and not log.stat().st_mode & 0o077)
+        receipt = {"pin": digest(PIN), "bindings": self.chosen,
+                   "targets": [[str(t.path), t.inode, t.original, t.missing] for t in targets]}
+        access.private_file(log / (self.ticket + ".json"), json.dumps(receipt).encode())
+
+    def apply(self):
+        for t in self.targets:
+            t.apply()
+
+    def verify(self, container):
+        results = sync.probe_access(container, self.chosen)
+        require(not results["read_denied"] and not results["write_denied"])
+
+    def rollback(self):
+        failed = False
+        for t in reversed(self.targets):
+            try:
+                t.undo()
+            except Exception:
+                failed = True
+        require(not failed)
+
+
 def parse(line):
-    found = re.fullmatch(rb"(restart|watch-limit) ([a-f0-9]{64}) ([a-f0-9]{64})\n", line)
+    found = re.fullmatch(rb"(restart|watch-limit|access-[a-f0-9]{32}) ([a-f0-9]{64}) ([a-f0-9]{64})\n", line)
     require(found is not None)
     return tuple(value.decode("ascii") for value in found.groups())
 
@@ -301,6 +366,8 @@ class Agent:
             report("checking")
             time.sleep(0.8)  # Let the app flush the HTTP acceptance before a fast stop.
             adjustment = WatchAdjustment() if operation == "watch-limit" else None
+            if operation.startswith("access-"):
+                adjustment = AccessAdjustment(int(operation[7:], 16), ticket)
             sync.synchronize(self.name, True, revision=revision, guard=self.guard,
                              progress=report, adjustment=adjustment)
             report("ready")
@@ -317,7 +384,7 @@ class Agent:
         pid, uid, _ = struct.unpack("3i", credentials)
         require(uid == self.uid and pid > 1)
         with connection.makefile("rb") as stream:
-            line = stream.readline(144)
+            line = stream.readline(180)
         playback = re.fullmatch(rb"playback ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32})\n", line)
         if playback:
             # Docker mounts are immutable for the lifetime of a container.
@@ -335,6 +402,8 @@ class Agent:
         current = sync.inspect(self.name)
         require(current["State"]["Pid"] == pid)
         self.guard(current)
+        if operation.startswith("access-"):
+            require(access_ready())
         if operation == "watch-limit":
             require(watch_mode() is not None)
         if self.ticket == ticket:
@@ -382,7 +451,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pin", metavar="CONTAINER", help="bind a new installation once")
     parser.add_argument("--allow-watch-limit", action="store_true", help="enable the fixed watch-limit action when pinning")
+    parser.add_argument("--allow-watch-access", action="store_true", help="allow explicit service-group additions when pinning")
     args = parser.parse_args()
+    require(not args.allow_watch_access or args.pin)
     require(not args.allow_watch_limit or args.pin)
     require(os.geteuid() == 0 and CONTROL.resolve() == CONTROL)
     for path in (HOME, CONTROL, Path(__file__), HOME / "apply_storage_watches.py"):
@@ -393,6 +464,11 @@ def main():
         require(pinned["container"] == args.pin)
         with PIN.open("x", encoding="utf-8") as output:
             json.dump(pinned, output)
+        if args.allow_watch_access:
+            marker = CONTROL / "watch-access-v1"
+            with marker.open("x", encoding="ascii") as out:
+                out.write("available\n")
+            marker.chmod(0o644)
         if args.allow_watch_limit and watch_mode() is None:
             write_watch_mode("available")
         return

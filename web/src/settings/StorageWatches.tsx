@@ -148,6 +148,7 @@ export function StorageWatches({
             )}
           </div>
         )}
+        {config.storage_policy?.can_authorize?<RestartButton authorize config={config} busy={busy} dirty={dirty} pending={false} t={t}/>:list.some(item=>['read_denied','write_denied'].includes(item.actual?.media_reason??item.actual?.finalize_reason??''))&&<p>{t('watchManualGrant')}</p>}
         {quota && onBudget && <details className="settings-info-strip">
           <summary>{t('watchCapacity',{root:limits.root,total:limits.total,other:quota.other??0,free:Math.max(0,limits.total-quota.registered)})}</summary>
           <div className="bulk-options">

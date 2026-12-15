@@ -24,7 +24,8 @@ type mediaConsole struct {
 	encoders []string
 	samples  *sampler
 	// Local access uses a private Unix socket behind an authenticated SSH
-	// forward. A LAN listener always requires TLS and a separate admin key.
+	// forward. HTTPS uses either the service owner's PAM login or a dedicated key.
+	linux    *consoleLinuxLogin
 	origin   string
 	secret   [32]byte
 	mu       sync.Mutex
@@ -90,7 +91,7 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	route := r.Method + " " + r.URL.Path
 	if route == "GET /api/info" {
-		respond(w, 200, map[string]any{"version": version, "build": buildNumber, "ssh": c.origin == ""})
+		respond(w, 200, map[string]any{"version": version, "build": buildNumber, "ssh": c.origin == "", "linux": c.linux != nil})
 		return
 	}
 	auth, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -99,7 +100,11 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	token := sha256.Sum256([]byte(auth))
 	if route == "POST /api/session" {
-		if c.origin != "" && (len(auth) < 32 || subtle.ConstantTimeCompare(c.secret[:], token[:]) != 1) {
+		if c.linux != nil {
+			if !c.linux.authenticate(w, r) {
+				return
+			}
+		} else if c.origin != "" && (len(auth) < 32 || subtle.ConstantTimeCompare(c.secret[:], token[:]) != 1) {
 			deny(w, 401, "invalid_key")
 			return
 		}

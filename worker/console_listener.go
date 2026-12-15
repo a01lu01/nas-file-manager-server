@@ -69,7 +69,8 @@ func privateEndpoint(addr, origin string) bool {
 func (c *mediaConsole) listen(apiKey string) (net.Listener, error) {
 	socket := os.Getenv("NFM_MEDIA_CONSOLE_SOCKET")
 	addr := os.Getenv("NFM_MEDIA_CONSOLE_ADDR")
-	if socket != "" && addr == "" {
+	helper := os.Getenv("NFM_MEDIA_CONSOLE_PAMTESTER")
+	if socket != "" && addr == "" && helper == "" {
 		if strings.HasPrefix(socket, c.work.c.Directory+"/") {
 			return nil, fault("console_directory")
 		}
@@ -79,20 +80,31 @@ func (c *mediaConsole) listen(apiKey string) (net.Listener, error) {
 	if socket != "" || !privateEndpoint(addr, origin) {
 		return nil, fault("console_endpoint")
 	}
-	key, err := readWorkerKey(os.Getenv("NFM_MEDIA_CONSOLE_KEY_FILE"))
-	if err != nil || len(key) < 32 || len(key) > 256 || strings.ContainsAny(key, " \t\r\n") || key == apiKey {
-		return nil, fault("console_key_invalid")
-	}
-	if name := os.Getenv("NFM_RESOURCE_KEY_FILE"); name != "" {
-		if k, e := readWorkerKey(name); e != nil || key == k {
+	if helper != "" {
+		if os.Getenv("NFM_MEDIA_CONSOLE_KEY_FILE") != "" {
+			return nil, fault("console_auth_conflict")
+		}
+		login, err := newConsoleLinuxLogin(helper)
+		if err != nil {
+			return nil, err
+		}
+		c.linux = login
+	} else {
+		key, err := readWorkerKey(os.Getenv("NFM_MEDIA_CONSOLE_KEY_FILE"))
+		if err != nil || len(key) < 32 || len(key) > 256 || strings.ContainsAny(key, " \t\r\n") || key == apiKey {
 			return nil, fault("console_key_invalid")
 		}
+		if name := os.Getenv("NFM_RESOURCE_KEY_FILE"); name != "" {
+			if k, e := readWorkerKey(name); e != nil || key == k {
+				return nil, fault("console_key_invalid")
+			}
+		}
+		c.secret = sha256.Sum256([]byte(key))
 	}
 	pair, err := tls.LoadX509KeyPair(os.Getenv("NFM_MEDIA_CONSOLE_CERT"), os.Getenv("NFM_MEDIA_CONSOLE_TLS_KEY"))
 	if err != nil {
 		return nil, fault("console_certificate")
 	}
-	c.secret = sha256.Sum256([]byte(key))
 	c.origin = origin
 	ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12})
 	if err != nil {

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Empty, ErrorMessage } from '../../../web/src/components'
 import { applyTheme, initialTheme, type Theme } from '../../../web/src/theme'
 import { Login, Shell, Refresh } from './shell'
-import { call, type Info, type Page, type View, type Library } from './model'
+import { call, createSession, type Info, type Page, type View, type Library } from './model'
 import { languageOf, translator } from './text'
 import { TaskPage } from './tasks'
 import { Profiles } from './profiles'
@@ -141,18 +141,20 @@ function Console() {
     e.preventDefault()
     if (pending || !info) return
     const form = e.currentTarget
-    const key = String(new FormData(form).get('key') || '').trim()
+    const fields = new FormData(form)
     sending(true)
     message('')
     try {
-      const res = await call<{ token: string }>('session', key, 'POST')
+      const res = await createSession(info, fields)
       sessionStorage.setItem(session, res.token)
       setToken(res.token)
     } catch (err) {
       const why = (err as Error).message
-      message(['invalid_key', 'sessions_full'].includes(why) ? why : 'offline')
+      const loginErrors = ['invalid_key', 'invalid_credentials', 'login_busy', 'login_unavailable', 'sessions_full']
+      message(loginErrors.includes(why) ? why : 'offline')
     } finally {
-      form.reset()
+      const secret = form.elements.namedItem(info.linux ? 'password' : 'key')
+      if (secret instanceof HTMLInputElement) secret.value = ''
       sending(false)
     }
   }

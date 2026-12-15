@@ -16,8 +16,8 @@ const bundle = await build({
  export {matchesGroup} from './src/tasks'
  export {translator as serverTranslator} from '../../web/src/i18n'
  import {Shell,Login} from './src/shell'
- export function layout(page,view,lib,lang,theme,ssh=true,online=true) {
-  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh},online}
+ export function layout(page,view,lib,lang,theme,ssh=true,online=true,linux=false) {
+  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh,linux},online}
   if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
   const body=page==='profiles'?<Profiles {...props} lib={lib}/>:page==='node'?<Node {...props}/>:<TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
   return renderToStaticMarkup(<Shell {...props} node={view.node} page={page}>{body}</Shell>)
@@ -234,7 +234,7 @@ test('the console uses the Server styles in cascade order and the same icon', ()
   ])
     assert.ok(css.includes("[data-theme='dark'] ." + name), name)
 })
-test('Server language, version, theme toggle and both login paths work in three locales', () => {
+test('Server language, version, theme toggle and all login paths work in three locales', () => {
   for (const lang of m.locales) {
     const t = m.translator(lang),
       server = m.serverTranslator(lang)
@@ -263,6 +263,12 @@ test('Server language, version, theme toggle and both login paths work in three 
       assert.ok(html.includes(t('ssh')))
       assert.ok(!html.includes('type="password"'))
       assert.ok(m.layout('login', view, lib, lang, theme, false).includes('type="password"'))
+      const system = m.layout('login', view, lib, lang, theme, false, true, true)
+      for (const label of ['linuxHint', 'username', 'password', 'login']) assert.ok(system.includes(t(label)))
+      assert.match(system, /name="username"/)
+      assert.match(system, /name="password"/)
+      assert.doesNotMatch(system, /name="key"/)
+      assert.ok(!system.includes(t('signHint')))
     }
   }
 })
@@ -459,4 +465,24 @@ test('message placeholders match across locales',()=>{
   const params = (text)=>text.match(/\{\w+\}/g)?.sort()??[]
   for(const value of labels) assert.deepEqual(params(value),params(labels[0]),key)
  }
+})
+
+test('Linux login keeps password spaces and sends credentials only in the session body', async (t) => {
+  const fields = new FormData()
+  fields.set('username', ' example ')
+  fields.set('password', '  example password  ')
+  fields.set('key', 'old key')
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ token: 'session' }))
+  await m.createSession({ linux: true, ssh: false }, fields)
+  const [url, init] = request.mock.calls[0].arguments
+  assert.equal(url, '/api/session')
+  assert.equal(init.method, 'POST')
+  assert.equal(init.headers.Authorization, undefined)
+  assert.deepEqual(JSON.parse(init.body), { username: 'example', password: '  example password  ' })
+  assert.equal(init.redirect, 'error')
+  await m.createSession({ ssh: true }, fields)
+  await m.createSession({ ssh: false }, fields)
+  for (const call of request.mock.calls.slice(1)) assert.equal(call.arguments[1].body, undefined)
+  assert.equal(request.mock.calls[1].arguments[1].headers.Authorization, undefined)
+  assert.equal(request.mock.calls[2].arguments[1].headers.Authorization, 'Bearer old key')
 })

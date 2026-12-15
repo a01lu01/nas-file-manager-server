@@ -3,6 +3,7 @@ export interface Info {
   version: string
   build: string
   ssh: boolean
+  linux?: boolean
 }
 export interface Ref {
   name: string
@@ -119,6 +120,17 @@ export interface View extends Resources {
   lastNAS: number
   home: string
   nodes?: NodeSnapshot[]
+}
+
+export function createSession(info: Info, fields: FormData) {
+  if (info.linux) {
+    return call<{ token: string }>('session', '', 'POST', {
+      username: String(fields.get('username') || '').trim(),
+      password: String(fields.get('password') || ''),
+    })
+  }
+  const key = info.ssh ? '' : String(fields.get('key') || '').trim()
+  return call<{ token: string }>('session', key, 'POST')
 }
 
 export async function call<T>(

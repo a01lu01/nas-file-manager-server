@@ -125,17 +125,31 @@ export function Login(
       <section className="login-panel">
         <Brand {...props} />
         <h1>{t('signIn')}</h1>
-        {info && <p>{t(info.ssh ? 'ssh' : 'signHint')}</p>}
+        {info && <p>{t(info.linux ? 'linuxHint' : info.ssh ? 'ssh' : 'signHint')}</p>}
         <form onSubmit={onSubmit}>
+          {info?.linux && (
+            <label className="field">
+              {t('username')}
+              <input
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                maxLength={256}
+                disabled={pending}
+              />
+            </label>
+          )}
           {info && !info.ssh && (
             <label className="field">
-              {t('admin')}
+              {t(info.linux ? 'password' : 'admin')}
               <input
-                name="key"
+                name={info.linux ? 'password' : 'key'}
                 type="password"
                 autoComplete="current-password"
                 required
-                maxLength={256}
+                maxLength={info.linux ? 512 : 256}
                 disabled={pending}
               />
             </label>
@@ -144,7 +158,7 @@ export function Login(
           {info ? (
             <button className="primary sign-in" disabled={pending}>
               {pending ? <LoaderCircle className="spin" size={18} /> : <LockKeyhole size={17} />}
-              {t(pending ? 'signing' : 'enter')}
+              {t(pending ? 'signing' : info?.linux ? 'login' : 'enter')}
               <ChevronRight size={17} />
             </button>
           ) : (

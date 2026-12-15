@@ -110,6 +110,14 @@ export const words: Record<string, [string, string, string]> = {
   themeSwitchToDark: ['切换到深色模式', '切換至深色模式', 'Switch to dark mode'],
   themeSwitchToLight: ['切换到浅色模式', '切換至淺色模式', 'Switch to light mode'],
   signIn: ['登录媒体机', '登入媒體機', 'Sign in to NFM Media'],
+  linuxHint: [
+    '使用媒体机的 Linux 账号和密码登录。',
+    '使用媒體機的 Linux 帳戶及密碼登入。',
+    'Sign in with the Linux account that runs this worker.',
+  ],
+  username: ['用户名', '用戶名稱', 'Username'],
+  password: ['密码', '密碼', 'Password'],
+  login: ['登录', '登入', 'Sign in'],
   signHint: [
     '使用媒体机管理密钥登录。',
     '使用媒體機管理密鑰登入。',
@@ -321,6 +329,17 @@ export const words: Record<string, [string, string, string]> = {
   enabled: ['已配置', '已設定', 'Configured'],
   disabled: ['未配置', '未設定', 'Not configured'],
   session_expired: ['登录已过期，请重新进入', '登入已過期，請重新進入', 'Session expired. Sign in again.'],
+  invalid_credentials: [
+    '登录失败，请检查媒体机账号和密码。',
+    '登入失敗，請檢查媒體機帳戶及密碼。',
+    'Sign-in failed. Check your media host username and password.',
+  ],
+  login_busy: ['请稍后再试。', '請稍後再試。', 'Please try again in a moment.'],
+  login_unavailable: [
+    '媒体机暂时无法验证账号，请稍后再试。',
+    '媒體機暫時無法驗證帳戶，請稍後再試。',
+    'The media host cannot verify your account right now. Try again later.',
+  ],
   invalid_key: ['请检查管理密钥', '請檢查管理密鑰', 'Check the admin key'],
   sessions_full: ['会话数已达上限', '工作階段已達上限', 'Too many sessions'],
   profile_invalid: ['请检查名称及参数范围', '請檢查名稱及參數範圍', 'Check the name and settings'],

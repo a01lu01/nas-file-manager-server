@@ -302,7 +302,7 @@ func (s *Server) writeMediaOutput(w http.ResponseWriter, r *http.Request) {
 	defer ctl.SetReadDeadline(time.Time{})
 	authorized := s.mediaStreamAuthorization(ctx, access.auth, access.worker, access.check)
 	body := http.MaxBytesReader(w, r.Body, mediaRangeLimit)
-	n, err := io.CopyBuffer(file, mediaBodyReader{body, authorized}, make([]byte, 64<<10))
+	n, err := io.CopyBuffer(file, s.pacedInput(ctx, mediaBodyReader{body, authorized}), make([]byte, 64<<10))
 	if err != nil || n != r.ContentLength {
 		if code := files.Code(err); err != nil && code != "storage_failure" {
 			fail(w, r, code)
@@ -412,6 +412,6 @@ func (s *Server) readMediaOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	serveMediaFile(w, r, file, first, last, out.SizeBytes, etag,
+	serveMediaFile(s.pacedOutput(r.Context(), w), r, file, first, last, out.SizeBytes, etag,
 		s.mediaStreamAuthorization(ctx, access.auth, access.worker, access.check))
 }

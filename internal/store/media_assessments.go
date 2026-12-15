@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
+	"strings"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 )
@@ -12,13 +14,27 @@ import (
 const assessmentOwner = "@media-assessment"
 
 type MediaAssessmentInput struct {
+	Early          bool                   `json:"early,omitempty"`
+	Target         TargetMetrics          `json:"target,omitzero"`
+	Folder         string                 `json:"folder,omitempty"`
 	Policy         *config.AutomaticMedia `json:"policy,omitempty"`
 	CandidateID    string                 `json:"candidate_id"`
 	RuleRevision   string                 `json:"rule_revision"`
 	SkipBitrateBPS int64                  `json:"skip_bitrate_bps"`
 }
 
+type TargetMetrics struct {
+	Encoder    string `json:"encoder"`
+	Short, FPS int
+}
 type MediaAssessmentScope struct {
+	ScopeRevision    string
+	ScopeSince       int64
+	Target           TargetMetrics
+	Children         []string
+	Variants         []MediaAssessmentScope
+	Early, NoHistory bool
+
 	SinceMS                            int64
 	ManualOnly                         bool
 	Policy                             *config.AutomaticMedia
@@ -27,15 +43,19 @@ type MediaAssessmentScope struct {
 }
 
 type MediaAssessment struct {
-	RuleRevision string             `json:"rule_revision"`
-	Source       MediaInputEvidence `json:"source"`
-	Outcome      string             `json:"outcome"`
-	Reason       string             `json:"reason"`
-	Codec        string             `json:"codec,omitempty"`
-	Width        int                `json:"width,omitempty"`
-	Height       int                `json:"height,omitempty"`
-	FPSMilli     int                `json:"fps_milli,omitempty"`
-	BitrateBPS   int64              `json:"bitrate_bps,omitempty"`
+	Partial       bool               `json:"partial,omitempty"`
+	RangeRequests int                `json:"range_requests,omitempty"`
+	RangeBytes    int64              `json:"range_bytes,omitempty"`
+	ProbeFallback string             `json:"probe_fallback,omitempty"`
+	RuleRevision  string             `json:"rule_revision"`
+	Source        MediaInputEvidence `json:"source"`
+	Outcome       string             `json:"outcome"`
+	Reason        string             `json:"reason"`
+	Codec         string             `json:"codec,omitempty"`
+	Width         int                `json:"width,omitempty"`
+	Height        int                `json:"height,omitempty"`
+	FPSMilli      int                `json:"fps_milli,omitempty"`
+	BitrateBPS    int64              `json:"bitrate_bps,omitempty"`
 }
 
 func (s *Store) migrateMediaAssessments() error {
@@ -106,6 +126,9 @@ const nextMediaObservation = `SELECT c.record_json
  FROM monitor_candidates c INDEXED BY monitor_media_ready
  WHERE c.root_id=? AND c.revision=? AND json_extract(c.record_json,'$.MediaReady')=1
  AND (?='.' OR instr(c.path,?||'/')=1)
+ AND NOT EXISTS (SELECT 1 FROM json_each(?) sub WHERE instr(c.path,sub.value||'/')=1)
+ AND (?='' OR lower(substr(c.path,-4))='.'||?)
+ AND NOT EXISTS (SELECT 1 FROM json_each(?) suffix WHERE length(suffix.value)>0 AND lower(substr(substr(c.path,1,length(c.path)-4),-length(suffix.value)))=lower(suffix.value))
  AND json_extract(c.record_json,'$.SizeBytes')>=?
  AND (?=0 OR json_extract(c.record_json,'$.SizeBytes')<=?)
  AND ((?=0 AND coalesce(json_extract(c.record_json,'$.FirstMediaMS'),c.updated_ms)>?) OR
@@ -164,9 +187,14 @@ func (s *Store) ClaimNewMediaAssessment(ctx context.Context, worker string, maxL
 		if scope.ManualOnly && len(batch.Items) == 0 {
 			continue
 		}
+		if batch.Paused || scope.NoHistory {
+			batch.Items = nil
+		}
+		children, _ := json.Marshal(scope.Children)
+		suffixes, _ := json.Marshal(strings.Split(rule.Exclude, ","))
 		allow, _ := json.Marshal(batch.Items)
 		next, err := scanMonitorCandidate(tx.QueryRowContext(ctx, nextMediaObservation,
-			scope.RootID, scope.RootRevision, rule.Directory, rule.Directory, rule.MinBytes, rule.MaxBytes, rule.MaxBytes,
+			scope.RootID, scope.RootRevision, rule.Directory, rule.Directory, string(children), rule.Extension, rule.Extension, string(suffixes), rule.MinBytes, rule.MaxBytes, rule.MaxBytes,
 			scope.ManualOnly, scope.SinceMS, string(allow), batch.Directory, batch.Directory,
 			assessmentOwner, scope.RuleRevision, rule.Profile.Revision))
 		if errors.Is(err, ErrNotFound) {
@@ -188,7 +216,7 @@ func (s *Store) ClaimNewMediaAssessment(ctx context.Context, worker string, maxL
 	}
 	source := VideoAsset{RootID: item.RootID, RootRevision: item.Revision, Identity: item.Identity, Version: item.Version,
 		ReadVersion: item.Version, SizeBytes: item.SizeBytes, MediaType: kind}
-	assessment := &MediaAssessmentInput{Policy: matched.Policy, CandidateID: item.ID, RuleRevision: matched.RuleRevision, SkipBitrateBPS: matched.Rule.SkipBitrateBPS}
+	assessment := &MediaAssessmentInput{Folder: matched.Rule.Directory, Early: matched.Early, Target: matched.Target, Policy: matched.Policy, CandidateID: item.ID, RuleRevision: matched.RuleRevision, SkipBitrateBPS: matched.Rule.SkipBitrateBPS}
 	inputs := MediaCheckInputs{Source: source, Profile: matched.Rule.Profile, Assessment: assessment}
 	payload, err := json.Marshal(inputs)
 	if err != nil {
@@ -218,7 +246,7 @@ func (s *Store) ClaimNewMediaAssessment(ctx context.Context, worker string, maxL
 
 func (r MediaAssessment) valid(check MediaCheck) bool {
 	if check.Inputs.Assessment == nil || (check.Kind == MediaKindEncode && r.Outcome == "encode_recommended") || r.RuleRevision != check.Inputs.Assessment.RuleRevision ||
-		!r.Source.valid(check.Inputs.Source) || r.Source.DecodedMS != 0 || r.Source.VideoFrames != 0 ||
+		!r.validSource(check) || r.Source.DecodedMS != 0 || r.Source.VideoFrames != 0 ||
 		r.Width < 0 || r.Width > 32768 || r.Height < 0 || r.Height > 32768 || r.FPSMilli < 0 || r.FPSMilli > 1000000 || r.BitrateBPS < 0 {
 		return false
 	}
@@ -236,6 +264,19 @@ func (r MediaAssessment) valid(check MediaCheck) bool {
 	}
 	if r.Source.DurationMS < 1 || r.Source.VideoTracks != 1 || r.Width < 1 || r.Height < 1 || r.FPSMilli < 1 || r.BitrateBPS < 1 || r.Codec == "" {
 		return false
+	}
+	a := check.Inputs.Assessment
+	if policy := a.Policy; policy != nil && policy.Criteria != (config.VideoCriteria{}) {
+		t := a.Target
+		if t.Encoder == "" || r.BitrateBPS != int64(math.Round(float64(r.Source.SizeBytes)*8000/float64(r.Source.DurationMS))) {
+			return false
+		}
+		codec := "h264"
+		if t.Encoder == "libx265" {
+			codec = "hevc"
+		}
+		out, reason := policy.Criteria.Decision(r.Source.DurationMS, r.BitrateBPS, a.SkipBitrateBPS, r.Codec, t.Short > 0 && min(r.Width, r.Height) > t.Short, t.FPS > 0 && r.FPSMilli > t.FPS*1000, codec != r.Codec)
+		return out == r.Outcome && reason == r.Reason
 	}
 	switch r.Outcome {
 	case "skip":
@@ -281,4 +322,22 @@ func (s *Store) SaveMediaAssessment(ctx context.Context, id, worker, attempt str
 	}
 	check.State, check.Report, check.LeaseExpiresMS, check.UpdatedMS = "reported", &record, 0, now
 	return check, tx.Commit()
+}
+
+func (r MediaAssessment) validSource(check MediaCheck) bool {
+	if r.RangeBytes < 0 || r.RangeBytes > 4<<20 || r.RangeRequests < 0 || r.RangeRequests > 8 {
+		return false
+	}
+	switch r.ProbeFallback {
+	case "", "range", "metadata", "full", "timeout":
+	default:
+		return false
+	}
+	v := check.Inputs.Source
+	if !r.Partial {
+		return r.Source.valid(v)
+	}
+	return check.Inputs.Assessment.Early && r.ProbeFallback == "" && r.RangeBytes > 0 && r.RangeBytes < v.SizeBytes && r.RangeRequests > 0 &&
+		r.Outcome == "skip" && r.Source.Version == v.Version && r.Source.SizeBytes == v.SizeBytes && r.Source.TransferSHA == "" && r.Source.DiskSHA == "" &&
+		r.Source.DurationMS > 0 && r.BitrateBPS == int64(math.Round(float64(v.SizeBytes)*8000/float64(r.Source.DurationMS)))
 }

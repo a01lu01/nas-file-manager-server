@@ -295,7 +295,7 @@ func (c *apiClient) claim(ctx context.Context, budget int64, profiles ...profile
 			return lease{}, time.Time{}, 0, err
 		}
 	}
-	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(budget, 10)})
+	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body, [2]string{"X-NFM-Video-Policy", "1"}, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(budget, 10)})
 	if err != nil {
 		return lease{}, time.Time{}, 0, err
 	}

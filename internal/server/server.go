@@ -86,6 +86,7 @@ type Server struct {
 	videoStreams     chan struct{}
 	playbackGate     sync.RWMutex
 	shareEgress      shareEgressLimiter
+	background       mediaPacing
 	autoVideoWake    map[string]chan struct{}
 	autoVideoSlot    chan struct{}
 	imageTaskNotice  imageTaskNotice
@@ -458,7 +459,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, "internal_error")
 		}
 	}()
-	if r.Header.Get("Range") != "" || r.ContentLength > 65536 || r.ContentLength < 0 || strings.HasSuffix(r.URL.Path, "/content") {
+	if !strings.Contains(r.URL.Path, "/api/v1/media-checks/") && (r.Header.Get("Range") != "" || r.ContentLength > 65536 || r.ContentLength < 0 || strings.HasSuffix(r.URL.Path, "/content") || strings.Contains(r.URL.Path, "/uploads/") || strings.Contains(r.URL.Path, "/stream")) {
+		defer s.background.foreground(s.mediaFilters.Options())()
 		defer s.monitor.Foreground()()
 	}
 	s.handler.ServeHTTP(w, r)

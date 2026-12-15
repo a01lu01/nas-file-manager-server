@@ -148,7 +148,7 @@ func (s *Server) readMediaCheckInput(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
-	serveMediaFile(w, r, file, first, last, asset.SizeBytes, etag, s.mediaStreamAuthorization(ctx, auth, worker, lease))
+	serveMediaFile(s.pacedOutput(r.Context(), w), r, file, first, last, asset.SizeBytes, etag, s.mediaStreamAuthorization(ctx, auth, worker, lease))
 }
 
 func (s *Server) openLeasedMediaInput(ctx context.Context, check store.MediaCheck, asset store.VideoAsset) (files.File, func(), string) {

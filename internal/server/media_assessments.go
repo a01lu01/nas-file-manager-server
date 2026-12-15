@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
@@ -13,8 +15,10 @@ import (
 )
 
 type mediaAssessmentContract struct {
-	RuleRevision   string `json:"rule_revision"`
-	SkipBitrateBPS int64  `json:"skip_bitrate_bps"`
+	Criteria       config.VideoCriteria `json:"criteria,omitzero"`
+	Early          bool                 `json:"early,omitempty"`
+	RuleRevision   string               `json:"rule_revision"`
+	SkipBitrateBPS int64                `json:"skip_bitrate_bps"`
 }
 
 func (s *Server) mediaAssessmentScope(root string) (store.MediaAssessmentScope, bool) {
@@ -23,17 +27,83 @@ func (s *Server) mediaAssessmentScope(root string) (store.MediaAssessmentScope, 
 	if rule == nil || !monitored {
 		return store.MediaAssessmentScope{}, false
 	}
-	return store.MediaAssessmentScope{SinceMS: s.mediaSince[root], ManualOnly: rule.Dispatch == "manual" && !s.mediaFilters.Assess(root), Policy: rule, RootID: root, RootRevision: state.Revision, RuleRevision: rule.Revision(), Rule: *rule}, true
+	plan := s.mediaFilters.Options()
+	rootScope := store.MediaAssessmentScope{SinceMS: s.mediaSince[root], RootID: root, RootRevision: state.Revision}
+	dirs := []string{rule.Directory}
+	if plan != nil {
+		for _, f := range plan.Folders {
+			if f.Root == root && f.Directory != rule.Directory && config.InsideMedia(rule.Directory, f.Directory) {
+				dirs = append(dirs, f.Directory)
+			}
+		}
+	}
+	// Removed overrides keep a cutoff until the next historical batch. Otherwise
+	// returning to an automatic parent could retroactively process old recordings.
+	for key := range s.mediaSince {
+		if dir, ok := strings.CutPrefix(key, root+"/"); ok && dir != rule.Directory && config.InsideMedia(rule.Directory, dir) && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs[1:])
+	var parts []store.MediaAssessmentScope
+	var signature string
+	for _, dir := range dirs {
+		scope := rootScope
+		policy := *rule
+		policy.Directory = dir
+		opt := plan.Resolve(root, dir)
+		opt.Apply(&policy)
+		scope.Policy = &policy
+		scope.Rule = policy
+		scope.RuleRevision = policy.Revision()
+		scope.ManualOnly = policy.Dispatch == "manual" && !s.mediaFilters.Assess(root)
+		if opt.Mode != nil {
+			scope.ManualOnly = *opt.Mode == "manual"
+		}
+		scope.NoHistory = opt.History != nil && !*opt.History
+		scope.Early = config.Flag(opt.Early)
+		if registry := s.fleet.registry.Load(); registry != nil {
+			for _, p := range registry.Presets {
+				if p.MediaEncodingProfile == policy.Profile {
+					scope.Target = store.TargetMetrics{Encoder: p.Settings.Encoder, FPS: p.Settings.MaxFPS, Short: p.Settings.MaxShortEdge}
+				}
+			}
+		}
+		for _, child := range dirs {
+			if dir != child && config.InsideMedia(dir, child) {
+				scope.Children = append(scope.Children, child)
+			}
+		}
+		if dir != rule.Directory {
+			scope.SinceMS = max(scope.SinceMS, s.mediaSince[root+"/"+dir])
+		}
+		signature += scope.RuleRevision + strconv.FormatInt(scope.SinceMS, 10) + strconv.FormatBool(scope.ManualOnly)
+		parts = append(parts, scope)
+	}
+	if len(parts) > 1 {
+		for i := range parts {
+			parts[i].ScopeRevision = config.KeyHash(signature)
+			parts[i].ScopeSince = rootScope.SinceMS
+		}
+	}
+	out := parts[0]
+	out.Variants = parts[1:]
+	return out, true
 }
 
 func (s *Server) mediaAssessmentScopes(worker config.MediaVerificationWorker, profiles []store.MediaEncodingProfile, automaticEncoding bool) []store.MediaAssessmentScope {
 	var allowed []store.MediaAssessmentScope
 	for _, root := range worker.RootIDs {
 		scope, ok := s.mediaAssessmentScope(root)
-		if ok &&
-			(scope.Rule.Dispatch != "automatic" || automaticEncoding && s.mediaOutput != nil) &&
-			slices.Contains(profiles, scope.Rule.Profile) {
-			allowed = append(allowed, scope)
+		if !ok {
+			continue
+		}
+		for _, part := range append([]store.MediaAssessmentScope{scope}, scope.Variants...) {
+			scope := part
+			if (scope.Rule.Dispatch != "automatic" || automaticEncoding && s.mediaOutput != nil) &&
+				slices.Contains(profiles, scope.Rule.Profile) {
+				allowed = append(allowed, scope)
+			}
 		}
 	}
 	return allowed
@@ -51,7 +121,7 @@ func scopeMatchesAssessment(scope store.MediaAssessmentScope, check store.MediaC
 	}
 	// A lease pins thresholds and profile, never authorization or directory access.
 	return input.Policy.Revision() == input.RuleRevision && input.Policy.Profile == check.Inputs.Profile &&
-		input.Policy.Directory == scope.Rule.Directory && input.Policy.SkipBitrateBPS == input.SkipBitrateBPS
+		config.InsideMedia(scope.Rule.Directory, input.Policy.Directory) && input.Policy.SkipBitrateBPS == input.SkipBitrateBPS
 }
 
 // Root IDs alone are insufficient when only a subtree has been authorized.
@@ -127,7 +197,7 @@ func (s *Server) openAssessmentSource(ctx context.Context, check store.MediaChec
 		rule.MinBytes = 1
 		rule.MaxBytes = 0
 	}
-	if !item.MediaReady || item.Identity != source.Identity || item.Version != source.Version ||
+	if !scope.Rule.IncludesPath(item.Path) || !item.MediaReady || item.Identity != source.Identity || item.Version != source.Version ||
 		item.SizeBytes != source.SizeBytes || !rule.Includes(item.Path, item.SizeBytes) || !s.mediaPathsAllowed(check.RootID, item.Path) || !sharePathAllowed(item.Path) {
 		return nil, "source_changed"
 	}
@@ -182,11 +252,11 @@ func (s *Server) mediaHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, ok := s.mediaAssessmentScope(body.Root)
 	dir, err := files.Path(body.Directory, true)
-	if !ok || !s.mediaRootConfigured(body.Root) || err != nil || (body.Action != "start" && body.Action != "preview" && body.Action != "stop") {
+	if !ok || !s.mediaRootConfigured(body.Root) || err != nil || !slices.Contains([]string{"start", "preview", "stop", "pause", "resume"}, body.Action) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	if body.Action == "start" {
+	if body.Action == "start" || body.Action == "resume" {
 		state, online := s.monitor.Status(body.Root)
 		raw, e := s.store.ReadSettings(r.Context())
 		if !online || state.State != "watching" || state.GapCode != "" || e != nil || config.KeyHash(raw) != s.settingsRevision {

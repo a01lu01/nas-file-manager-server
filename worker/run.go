@@ -164,7 +164,12 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 
 	task := active.Task
 	buffer := make([]byte, min(w.c.RangeBytes, task.RangeLimit))
-	source, err := w.sourceInput(ctx, api, dir, active, buffer)
+	var stats probeStats
+	early, err := w.earlyAssessment(ctx, api, active, dir, &stats)
+	var source evidence
+	if err == nil && early == nil {
+		source, err = w.sourceInput(ctx, api, dir, active, buffer)
+	}
 	if err != nil {
 		return checkReport{}, err
 	}
@@ -177,6 +182,8 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 	}
 	var report checkReport
 	switch {
+	case early != nil:
+		report = checkReport{Status: "assessed_locally", Assessment: early}
 	case task.assessing():
 		report, err = w.assessRecording(ctx, dir, task, source)
 	case task.encoding():
@@ -206,6 +213,11 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 	}
 	if err := context.Cause(ctx); err != nil {
 		return checkReport{}, err
+	}
+	if a := report.Assessment; a != nil {
+		a.RangeRequests = stats.requests
+		a.RangeBytes = stats.bytes
+		a.ProbeFallback = stats.fallback
 	}
 	report.SchemaVersion, report.Instance, report.CheckID = 1, active.Instance, task.Check.ID
 	report.AttemptID, report.Revision = task.AttemptID, task.Check.MappingRevision

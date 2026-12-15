@@ -10,6 +10,7 @@ type MediaFilter struct {
 	AssessManual   *bool  `json:"assess_manual,omitempty"`
 }
 type MediaFilters struct {
+	Plan          *MediaPlan             `json:"plan,omitempty"`
 	Default       MediaFilter            `json:"default"`
 	Roots         map[string]MediaFilter `json:"roots,omitempty"`
 	CapacityBytes *int64                 `json:"capacity_bytes,omitempty"`
@@ -49,7 +50,7 @@ func (c *Config) ApplyMediaFilters(f *MediaFilters) error {
 		return nil
 	}
 	invalid := errors.New("invalid_media_filters")
-	if !f.Default.valid() || len(f.Roots) > 1024 || f.RetainHours != nil && (*f.RetainHours < 1 || *f.RetainHours > 8760) {
+	if !f.Plan.valid() || !f.Default.valid() || len(f.Roots) > 1024 || f.RetainHours != nil && (*f.RetainHours < 1 || *f.RetainHours > 8760) {
 		return invalid
 	}
 	for k, v := range f.Roots {
@@ -68,6 +69,21 @@ func (c *Config) ApplyMediaFilters(f *MediaFilters) error {
 			if r := entry.AutomaticMedia; r != nil {
 				f.Default.apply(r)
 				f.Roots[entry.RootID].apply(r)
+				if f.Plan != nil {
+					opt := f.Plan.Resolve(entry.RootID, r.Directory)
+					opt.Apply(r)
+					for _, v := range f.Plan.Folders {
+						if v.Root != entry.RootID || !InsideMedia(r.Directory, v.Directory) {
+							continue
+						}
+						child := *r
+						child.Directory = v.Directory
+						f.Plan.Resolve(v.Root, v.Directory).Apply(&child)
+						if !child.valid() {
+							return invalid
+						}
+					}
+				}
 				if !r.valid() {
 					return invalid
 				}

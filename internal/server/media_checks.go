@@ -43,7 +43,10 @@ func mediaCheckResponse(check store.MediaCheck) mediaCheckView {
 		State: check.State, Attempts: check.Attempts, UpdatedMS: check.UpdatedMS, Kind: check.Kind, Profile: check.Inputs.Profile}
 	if assessment := check.Inputs.Assessment; assessment != nil {
 		view.ReplacementID = ""
-		view.Assessment = &mediaAssessmentContract{assessment.RuleRevision, assessment.SkipBitrateBPS}
+		view.Assessment = &mediaAssessmentContract{RuleRevision: assessment.RuleRevision, SkipBitrateBPS: assessment.SkipBitrateBPS, Early: assessment.Early}
+		if assessment.Policy != nil {
+			view.Assessment.Criteria = assessment.Policy.Criteria
+		}
 	}
 	if report := check.Report; report != nil {
 		view.Report = &mediaReportSummary{report.Outcome, report.Observations, report.Evidence.FailedInput, report.Evidence.FailureCode, report.ReceivedMS}
@@ -334,6 +337,13 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 	var scopes []store.MediaAssessmentScope
 	if input.Assessments {
 		scopes = limitMediaScopes(s.mediaAssessmentScopes(worker, input.Profiles, input.AutomaticEncoding), budget)
+		modern := r.Header.Get("X-NFM-Video-Policy") == "1"
+		scopes = slices.DeleteFunc(scopes, func(v store.MediaAssessmentScope) bool {
+			return v.Rule.Criteria != (config.VideoCriteria{}) && (!modern || v.Target.Encoder == "")
+		})
+		for i := range scopes {
+			scopes[i].Early = scopes[i].Early && modern
+		}
 	}
 	now := time.Now()
 	limit := max(1, s.config.MediaVerification.MaxNodeLeases)
@@ -356,6 +366,9 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 				return false
 			}
 			if candidate.Inputs.Assessment != nil {
+				if a := candidate.Inputs.Assessment; r.Header.Get("X-NFM-Video-Policy") != "1" && (a.Early || a.Policy != nil && a.Policy.Criteria != (config.VideoCriteria{})) {
+					return false
+				}
 				return input.Assessments && slices.Contains(input.Profiles, candidate.Inputs.Profile) &&
 					(candidate.Kind != store.MediaKindEncode || input.AutomaticEncoding && s.mediaOutput != nil)
 			}

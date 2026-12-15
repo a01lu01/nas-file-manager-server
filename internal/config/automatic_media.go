@@ -27,6 +27,9 @@ func (p MediaEncodingProfile) Valid() bool {
 // AutomaticMedia authorizes media assessment using the exact versions found
 // on a monitored mount. The prefix is relative to that configured mount.
 type AutomaticMedia struct {
+	Criteria       VideoCriteria        `json:"criteria,omitzero"`
+	Extension      string               `json:"extension,omitempty"`
+	Exclude        string               `json:"exclude,omitempty"`
 	Dispatch       string               `json:"dispatch,omitempty"`
 	Directory      string               `json:"directory"`
 	MinBytes       int64                `json:"min_bytes"`
@@ -36,7 +39,7 @@ type AutomaticMedia struct {
 }
 
 func (r AutomaticMedia) valid() bool {
-	return (r.Dispatch == "" || r.Dispatch == "manual" || r.Dispatch == "automatic") && r.Directory != "" && !path.IsAbs(r.Directory) && path.Clean(r.Directory) == r.Directory &&
+	return r.Criteria.Valid() && (r.Dispatch == "" || r.Dispatch == "manual" || r.Dispatch == "automatic") && r.Directory != "" && !path.IsAbs(r.Directory) && path.Clean(r.Directory) == r.Directory &&
 		r.Directory != ".." && !strings.HasPrefix(r.Directory, "../") && !strings.ContainsAny(r.Directory, "\\\x00") &&
 		r.MinBytes > 0 && (r.MaxBytes == 0 || r.MaxBytes >= r.MinBytes) &&
 		r.SkipBitrateBPS > 0 && r.Profile.Valid()
@@ -47,7 +50,7 @@ func (r AutomaticMedia) IncludesPath(name string) bool {
 }
 
 func (r AutomaticMedia) Includes(name string, bytes int64) bool {
-	return r.IncludesPath(name) && bytes >= r.MinBytes && (r.MaxBytes == 0 || bytes <= r.MaxBytes)
+	return r.IncludesPath(name) && r.AcceptName(name) && bytes >= r.MinBytes && (r.MaxBytes == 0 || bytes <= r.MaxBytes)
 }
 
 func (r AutomaticMedia) Revision() string {
@@ -66,4 +69,18 @@ func (p *FileMonitoring) AutomaticMediaFor(root string) *AutomaticMedia {
 		}
 	}
 	return nil
+}
+
+func (r AutomaticMedia) AcceptName(name string) bool {
+	ext := RecordingExtension(name)
+	if ext == "" || r.Extension != "" && ext != "."+r.Extension {
+		return false
+	}
+	stem := strings.ToLower(strings.TrimSuffix(path.Base(name), path.Ext(name)))
+	for _, v := range strings.Split(r.Exclude, ",") {
+		if v != "" && strings.HasSuffix(stem, strings.ToLower(v)) {
+			return false
+		}
+	}
+	return true
 }

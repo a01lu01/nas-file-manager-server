@@ -104,6 +104,9 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 				hasRules = true
 				rules[entry.RootID] = *entry.AutomaticMedia
 				assess[entry.RootID] = s.mediaFilters.Assess(entry.RootID)
+				if opt := s.mediaFilters.Options().Resolve(entry.RootID, entry.AutomaticMedia.Directory); opt.Mode != nil {
+					assess[entry.RootID] = *opt.Mode == "assess"
+				}
 			}
 		}
 	}

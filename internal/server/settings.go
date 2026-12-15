@@ -258,6 +258,12 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, files.Code(err))
 		return
 	}
+	if plan := input.Settings.MediaFilters.Options(); plan != nil {
+		if !s.planAllowed(plan, previous.MediaFilters.Options(), resolved) {
+			fail(w, r, "invalid_request")
+			return
+		}
+	}
 	s.stampMediaRules(&input.Settings, previous, resolved, time.Now().UnixMilli())
 	encoded, err := json.Marshal(input.Settings)
 	if err != nil {
@@ -355,6 +361,10 @@ func (s *Server) mediaBaseRule(id string) *config.AutomaticMedia {
 // also handles an edit that is reverted before restarting.
 func (s *Server) stampMediaRules(next *config.Settings, old config.Settings, resolved config.Config, now int64) {
 	next.MediaSince = maps.Clone(old.MediaSince)
+	if next.MediaSince == nil {
+		next.MediaSince = map[string]int64{}
+	}
+	s.stampFolders(next, resolved, now)
 	if resolved.FileMonitoring == nil {
 		return
 	}
@@ -364,7 +374,7 @@ func (s *Server) stampMediaRules(next *config.Settings, old config.Settings, res
 		}
 		id := e.RootID
 		active := s.config.FileMonitoring.AutomaticMediaFor(id)
-		if active != nil && *active == *e.AutomaticMedia && s.mediaFilters.Assess(id) == next.MediaFilters.Assess(id) {
+		if active != nil && *active == *e.AutomaticMedia && s.mediaFilters.Assess(id) == next.MediaFilters.Assess(id) && reflect.DeepEqual(s.mediaFilters.Options().Resolve(id, active.Directory).Mode, next.MediaFilters.Options().Resolve(id, active.Directory).Mode) {
 			if v := s.mediaSince[id]; v > 0 {
 				if next.MediaSince == nil {
 					next.MediaSince = map[string]int64{}

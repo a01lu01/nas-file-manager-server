@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Cpu, ChevronRight, Files, HardDrive, ListTodo, LogOut, LockKeyhole, LoaderCircle, Activity, Share2, Settings as SettingsIcon, KeyRound } from 'lucide-react';
 import { initialLanguage, translator, type Language, type Translate } from './i18n';
 import { post, reason, request, type FileLocations } from './api';
-import { formatServerVersion } from './brand';
+import { formatServerVersion, observeServerVersion } from './brand';
 import { applyTheme, initialTheme, type Theme } from './theme';
 import { activeVolumes, initialSelectedVolume } from './volume-paths';
 import { countVolumeFolders } from './files/file-model';
@@ -19,7 +19,10 @@ const ApiCenter = lazy(() => import('./ApiCenter').then(module => ({ default: mo
 type Session = { username: string; settings?: boolean };
 
 function Brand({ t }: { t: Translate }) {
-  const rawVersion = document.querySelector<HTMLMetaElement>('meta[name="nfm-server-version"]')?.content;
+  const [rawVersion, setRawVersion] = useState(() =>
+    document.querySelector<HTMLMetaElement>('meta[name="nfm-server-version"]')?.content,
+  );
+  useEffect(() => observeServerVersion(setRawVersion), []);
   const formatted = formatServerVersion(rawVersion, t);
   return <div className="brand">
     <img className="brand-symbol" src={brandIcon} alt="" aria-hidden="true" width={38} height={38} />

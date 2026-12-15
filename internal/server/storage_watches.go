@@ -342,10 +342,10 @@ func (s *Server) resolveStorage(saved config.Settings, catalog volumeCatalog, al
 			*rule = override
 			rule.ManagedPrefix = prefix
 		}
-		if rule.InheritSuffixes || !explicit && len(rule.OutputSuffixes) == 0 {
-			rule.InheritSuffixes = true
-			rule.OutputSuffixes = slices.Clone(defaults)
-		}
+		// Managed watches share a single filename policy. Legacy per-root
+		// suffixes stay readable but cannot mask changes to the global list.
+		rule.InheritSuffixes = true
+		rule.OutputSuffixes = slices.Clone(defaults)
 		// A narrower watch suspends out-of-scope pairs. Never broaden it to
 		// keep an old rule alive, and never mutate administrator settings.
 		within := func(pair config.VideoOutputDirectory) bool {

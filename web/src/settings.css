@@ -606,6 +606,18 @@
   font-size: 12px;
 }
 
+.settings-recording :is(.settings-rule-block, .settings-accordion, .settings-accordion-panel) {
+  min-width: 0;
+}
+
+.settings-recording .settings-card-desc {
+  overflow-wrap: anywhere;
+}
+
+.settings-recording .settings-suffix-grid {
+  align-items: center;
+}
+
 .settings-suffix-grid {
   display: flex;
   flex-wrap: wrap;

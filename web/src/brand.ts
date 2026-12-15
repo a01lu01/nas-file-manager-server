@@ -50,3 +50,48 @@ export function formatServerVersion(raw: string | undefined, t: Translate): { la
   const label = `v${parsed.raw}`;
   return { label, title: parsed.raw };
 }
+
+/** The shell can outlive the container that supplied its initial meta tag. */
+export function serverRelease(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { status, version, build, revision } = value as Record<string, unknown>;
+  if (status !== 'ok' || typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) return;
+  if ((typeof build !== 'string' && typeof build !== 'number') || !/^\d+$/.test(String(build))) return;
+  const short = typeof revision === 'string' ? revision.replace(/^snapshot-/, '').slice(0, 12) : '';
+  return `${version}+build.${build}${/^[\w-]+$/.test(short) ? '.' + short : ''}`;
+}
+
+export function observeServerVersion(update: (version: string) => void) {
+  let pending: AbortController | undefined;
+  async function refresh() {
+    if (document.visibilityState === 'hidden' || pending) return;
+    const request = new AbortController();
+    pending = request;
+    const timer = setTimeout(() => request.abort(), 8000);
+    try {
+      const response = await fetch('./healthz', {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: request.signal,
+      });
+      const version = response.ok && serverRelease(await response.json());
+      if (version && !request.signal.aborted) update(version);
+    } catch {
+      // Keep the last verified value during a restart or offline period.
+    } finally {
+      clearTimeout(timer);
+      pending = undefined;
+    }
+  }
+  function restored(event: PageTransitionEvent) {
+    if (event.persisted) void refresh();
+  }
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pageshow', restored);
+  window.addEventListener('online', refresh);
+  void refresh();
+  return () => {
+    document.removeEventListener('visibilitychange', refresh);
+    window.removeEventListener('pageshow', restored);
+    window.removeEventListener('online', refresh);
+    pending?.abort();
+  };
+}

@@ -50,8 +50,21 @@ func TestWatchRecursiveRulesAndNodeScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	same, other = c.FileMonitoring.VideoRegistrationFor("teaching").AutomaticOutputStems("dept/lesson/a.mov")
-	if len(same) != 2 || !slices.Equal(other, []string{"dept/out/a", "dept/out/a_ok"}) {
+	if !slices.Equal(same, []string{"dept/lesson/a", "dept/lesson/a_done"}) || !slices.Equal(other, []string{"dept/out/a", "dept/out/a_done"}) {
 		t.Fatal(same, other)
+	}
+	empty := []string{}
+	saved.RecordingSuffixes = &empty
+	c, _, _, err = s.resolveStorage(saved, cat, false, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules = c.FileMonitoring.VideoRegistrationFor("teaching")
+	same, other = rules.AutomaticOutputStems("dept/lesson/a.mov")
+	if !slices.Equal(same, []string{"dept/lesson/a"}) || !slices.Equal(other, []string{"dept/out/a"}) ||
+		!slices.Equal(rules.AutomaticSourceStems("dept/lesson/a_ok.mp4"), []string{"dept/lesson/a_ok"}) ||
+		!slices.Equal(saved.Registration["teaching"].OutputSuffixes, []string{"_ok"}) {
+		t.Fatal("cleared suffixes must allow exact stems only and preserve stored input", same, other)
 	}
 	saved.StorageWatches[0].MediaDirectory = "dept/out"
 	c, _, _, err = s.resolveStorage(saved, cat, false, probe)

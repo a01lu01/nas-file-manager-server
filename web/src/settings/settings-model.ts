@@ -181,8 +181,8 @@ export function effectiveSettings(config: SettingsResponse, edited: SettingsValu
     const rule = edited.registration?.[root]
       ?? config.settings.registration?.[root]
       ?? defaults;
-    registration[root] = rule.inherit_suffixes && config.managed_recordings?.[root]
-      ? { ...rule, output_suffixes: recordingSuffixes } : rule;
+    registration[root] = config.managed_recordings?.[root]
+      ? { ...rule, inherit_suffixes: true, output_suffixes: recordingSuffixes } : rule;
   }
 
   const dispatch: Record<string, string> = {};
@@ -214,10 +214,11 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function normalizeRegistration(rule: Registration | undefined): Registration {
+function normalizeRegistration(rule: Registration | undefined, managed: boolean): Registration {
+  const inherit = managed || !!rule?.inherit_suffixes;
   return {
-    inherit_suffixes: !!rule?.inherit_suffixes,
-    output_suffixes: rule?.inherit_suffixes ? [] : rule?.output_suffixes ?? [],
+    inherit_suffixes: inherit,
+    output_suffixes: inherit ? [] : rule?.output_suffixes ?? [],
     output_directories: rule?.output_directories ?? [],
     automatic_replacements: rule?.automatic_replacements ?? [],
   };
@@ -276,7 +277,8 @@ export function dirtySummary(config: SettingsResponse, edited: SettingsValues): 
     for (const [root, defaults] of Object.entries(config.registration_defaults)) {
       if (edited.registration[root] === undefined) continue;
       const baseline = config.settings.registration?.[root] ?? defaults;
-      if (stableJson(normalizeRegistration(edited.registration[root])) !== stableJson(normalizeRegistration(baseline))) {
+      const managed = !!config.managed_recordings?.[root];
+      if (stableJson(normalizeRegistration(edited.registration[root], managed)) !== stableJson(normalizeRegistration(baseline, managed))) {
         registrationChanged = true;
         break;
       }
@@ -354,8 +356,10 @@ export function buildSavePayload(config: SettingsResponse, edited: SettingsValue
   if (Object.keys(mergedRegistration).length > 0) {
     payload.registration = {};
     for (const [root, rule] of Object.entries(mergedRegistration)) {
+      // Preserve dormant/legacy values until the administrator actually edits that rule.
+      const inherit = rule.inherit_suffixes || (config.managed_recordings?.[root] && edited.registration?.[root]);
       payload.registration[root] = {
-        ...(rule.inherit_suffixes ? { inherit_suffixes: true } : { output_suffixes: [...(rule.output_suffixes ?? [])] }),
+        ...(inherit ? { inherit_suffixes: true } : { output_suffixes: [...(rule.output_suffixes ?? [])] }),
         output_directories: (rule.output_directories ?? []).map(entry => ({
           source_directory: entry.source_directory,
           output_directory: entry.output_directory,
@@ -468,13 +472,16 @@ export function validateSettings(config: SettingsResponse, edited: SettingsValue
     const rules: Record<string, Registration> = { ...edited.registration };
     if (edited.recording_suffixes) rules['@global'] = { output_suffixes: edited.recording_suffixes };
     for (const [root, rule] of Object.entries(rules)) {
-      const suffixes = rule.inherit_suffixes ? [] : rule.output_suffixes ?? [];
+      const suffixes = rule.inherit_suffixes || config.managed_recordings?.[root] ? [] : rule.output_suffixes ?? [];
       for (let i = 0; i < suffixes.length; i++) {
-        if (suffixes[i].trim() && (i >= 16 || /[\\/\u0000-\u001f]/.test(suffixes[i]) || suffixes.indexOf(suffixes[i]) !== i)) {
-          return { section: 'monitoring', fieldId: `reg-${root}-suffix-${i}`, messageKey: 'settingsSuffixInvalid' };
+        const suffix = suffixes[i];
+        const fieldId = `reg-${root}-suffix-${i}`;
+        if (!suffix.trim()) {
+          return { section: 'monitoring', fieldId, messageKey: 'settingsFieldRequired' };
         }
-        if (!suffixes[i].trim()) {
-          return { section: 'monitoring', fieldId: `reg-${root}-suffix-${i}`, messageKey: 'settingsFieldRequired' };
+        if (i >= 16 || new TextEncoder().encode(suffix).length > 128 ||
+            /[\\/\u0000-\u001f\u007f-\u009f]/.test(suffix) || suffixes.indexOf(suffix) !== i) {
+          return { section: 'monitoring', fieldId, messageKey: 'settingsSuffixInvalid' };
         }
       }
       for (const key of ['output_directories', 'automatic_replacements'] as const) {

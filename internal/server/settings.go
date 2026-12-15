@@ -100,12 +100,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 				media[entry.RootID] = "manual"
 				refs[entry.RootID] = entry.AutomaticMedia.Profile
 			}
-			if _, ok := registration[entry.RootID]; !ok {
-				registration[entry.RootID] = config.VideoRegistration{InheritSuffixes: true}
-			} else if r := registration[entry.RootID]; len(r.OutputSuffixes) == 0 {
-				r.InheritSuffixes = true
-				registration[entry.RootID] = r
-			}
+			r := registration[entry.RootID]
+			r.InheritSuffixes = true
+			r.OutputSuffixes = nil
+			registration[entry.RootID] = r
 			if _, base := configuredRoot(s.baseConfig, entry.RootID); !base {
 				if root, ok := configuredRoot(s.config, entry.RootID); ok {
 					roots = append(roots, configuredLocation(s.config, root))

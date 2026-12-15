@@ -156,6 +156,14 @@ test('all new settings and nas account keys are localized in three languages', (
     'settingsMediaManualDesc',
     'settingsRuleLimit',
     'settingsSummarySuffixes',
+    'settingsSuffixGlobal',
+    'settingsSuffixExample',
+    'settingsSuffixExact',
+    'settingsCrossRules',
+    'settingsRecordingScope',
+    'settingsRelativeFolders',
+    'settingsManualMatchHint',
+    'settingsAutomaticMatchHint',
     'settingsSummaryManual',
     'settingsSummaryAuto',
     'settingsAccountsHint',
@@ -707,7 +715,7 @@ test('watch usage and quota adjustment follow host support and do not confuse de
   }
 });
 
-test('managed video suffixes inherit until overridden and do not copy defaults to unrelated roots', () => {
+test('all active media watches use a single suffix policy, even with a legacy override', () => {
   const cfg = sampleConfig({
     managed_recordings: { 'root-a': 'class', 'root-b': '.' },
     recording_defaults: ['_压缩', '-压缩', '-1', '_1'],
@@ -716,9 +724,13 @@ test('managed video suffixes inherit until overridden and do not copy defaults t
   const edits = { recording_suffixes: ['_smaller'], registration: { 'root-b': { output_suffixes: [] } } };
   const values = effectiveSettings(cfg, edits);
   assert.deepEqual(values.registration['root-a'].output_suffixes, ['_smaller']);
-  assert.deepEqual(values.registration['root-b'].output_suffixes, []);
+  assert.deepEqual(values.registration['root-b'].output_suffixes, ['_smaller']);
   const saved = buildSavePayload(cfg, edits);
   assert.deepEqual(saved.recording_suffixes, ['_smaller']);
+  assert.equal(saved.registration['root-b'].inherit_suffixes, true);
+  assert.equal(saved.registration['root-b'].output_suffixes, undefined);
+  assert.equal(validateSettings(cfg, { recording_suffixes: ['图'.repeat(43)] }).messageKey, 'settingsSuffixInvalid');
+  assert.deepEqual(buildSavePayload(cfg, { recording_suffixes: [] }).recording_suffixes, []);
   assert.equal(saved.registration['root-a'], undefined);
   assert.ok(dirtySummary(cfg, edits).count);
   assert.equal(validateSettings(cfg, { recording_suffixes: ['_1','_1'] }).messageKey, 'settingsSuffixInvalid');
@@ -729,5 +741,45 @@ test('managed video suffixes inherit until overridden and do not copy defaults t
     const html = renderMonitoring(language, { config: cfg, ...values, busy: false, onChangeSuffixes() {} });
     assert.match(html, /_smaller/);
     assert.doesNotMatch(html, /settingsAutoTree|settingsInheritSuffixes|settingsSuffixGlobal|\{path\}/);
+  }
+});
+
+test('eleven watched roots render one global editor and reveal only the invalid cross-folder rule', () => {
+  const roots = Array.from({length: 11}, (_, i) => ({id: 'level-' + i, label: 'Folder ' + i}));
+  const config = sampleConfig({
+    roots, monitor_mounts: [], watches: [], storage_policy: {active: []},
+    managed_recordings: Object.fromEntries(roots.map(r => [r.id, '.'])),
+    recording_defaults: ['_压缩', '-压缩', '-1', '_1'],
+    registration_defaults: { ...Object.fromEntries(roots.map(r => [r.id, {inherit_suffixes:true}])), dormant: {} },
+    settings: { registration: {
+      'level-0': {output_suffixes: ['_old'], output_directories: [{source_directory:'a', output_directory:'b'}]},
+      dormant: {output_suffixes: ['_local']},
+    }},
+  });
+  const edits = {registration: {'level-10': {automatic_replacements: [{source_directory:'class/raw', output_directory:''}]}}};
+  const values = effectiveSettings(config, edits);
+  const invalidFieldId = validateSettings(config, edits).fieldId;
+  assert.equal(invalidFieldId, 'reg-level-10-automatic_replacements-0-out');
+  assert.equal(dirtySummary(config, {registration:{'level-0':values.registration['level-0']}}).count, 0);
+  const onlyGlobal = buildSavePayload(config, {recording_suffixes: []});
+  assert.deepEqual(onlyGlobal.registration['level-0'].output_directories, config.settings.registration['level-0'].output_directories);
+  assert.deepEqual(onlyGlobal.registration.dormant.output_suffixes, ['_local']);
+  assert.deepEqual(effectiveSettings(config, onlyGlobal).registration['level-0'].output_suffixes, []);
+  for (const language of languages) {
+    const t = translator(language);
+    const props = { config, ...values, busy:false, onChangeSuffixes() {} };
+    const html = renderMonitoring(language, props);
+    assert.equal(html.match(/settings-suffix-chip/g)?.length, 4);
+    assert.equal(html.match(/settings-accordion-trigger/g)?.length, 1);
+    assert.ok(html.includes(t('settingsCrossRules')) && html.includes('aria-expanded="false"'));
+    assert.ok(!html.includes('_old') && !html.includes('class/raw') && !html.includes('{suffix}'));
+    assert.ok(html.includes(t('settingsSummaryManual',{count:1})) && html.includes(t('settingsSummaryAuto',{count:1})));
+    const open = renderMonitoring(language, {...props, invalidFieldId});
+    assert.ok(open.includes('aria-expanded="true"') && open.includes('aria-invalid="true"'));
+    assert.ok(!open.includes('dormant') && open.includes(t('settingsRelativeFolders')));
+    assert.ok(open.includes(invalidFieldId) && open.includes('class/raw') && !open.includes('{path}'));
+    assert.ok(open.includes(t('settingsRule_automatic_replacements')) && open.includes(t('settingsRule_output_directories')));
+    const empty = renderMonitoring(language, {...props, recordingSuffixes: []});
+    assert.ok(empty.includes(t('settingsSuffixExact')) && !empty.includes('settings-suffix-chip'));
   }
 });

@@ -108,3 +108,37 @@ func TestPressureYieldsRegistration(t *testing.T) {
 	}
 	end()
 }
+
+func TestLongOpenWritersDoNotThrottleIdleRegistration(t *testing.T) {
+	m, dir := testRoot(t)
+	m.startWalk(&m.registration, ".")
+	idle := m.interval()
+	for _, name := range []string{"one.db-wal", "two.db-shm", "three", "four"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("open"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		m.enqueue(name, writeEvent, false)
+		if m.interval() <= idle || m.state.YieldReason != "events" {
+			t.Fatal("pending probe lost priority")
+		}
+		m.probe(name, m.pending[name], time.Now())
+		if !m.pending[name].waiting {
+			t.Fatal("write should stay open")
+		}
+	}
+	if m.interval() <= idle {
+		t.Fatal("unflushed changes lost priority")
+	}
+	clear(m.changes)
+	if m.interval() != idle || len(m.pending) != 4 {
+		t.Fatal("waiting for close throttled registration")
+	}
+	m.enqueue("one.db-wal", writeEvent, false)
+	if m.interval() <= idle || m.pending["one.db-wal"].waiting {
+		t.Fatal("later write did not resume probing")
+	}
+	m.enqueue("two.db-shm", closeEvent, false)
+	if m.pending["two.db-shm"].waiting || !m.pending["two.db-shm"].writeClosed {
+		t.Fatal("lost close event")
+	}
+}

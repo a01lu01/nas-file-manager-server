@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -338,8 +340,17 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	b.NodeID = p.ID
 	now := time.Now().UnixMilli()
 	interval := nodeInterval(b, now < f.viewUntil)
+	_, seen := f.last[id]
 	f.last[id] = nodeSnapshot{Report: b, At: now, TTL: 3 * interval}
 	f.mu.Unlock()
+	if !seen {
+		// Only the first accepted heartbeat. Never log client-supplied strings.
+		build, err := strconv.ParseUint(b.Build, 10, 16)
+		if err != nil {
+			build = 0
+		}
+		slog.Info("media_node_connected", "managed", worker.NodeProtocol == "managed", "build", build)
+	}
 	profiles := []nodePreset{}
 	if p.Mode == "managed" && (slices.Contains(p.Allow, "encoding") || slices.Contains(p.Allow, "assessment") || slices.Contains(p.Allow, "automatic_encoding")) {
 		profiles = c.Presets

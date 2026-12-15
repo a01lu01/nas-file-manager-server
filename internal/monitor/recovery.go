@@ -33,12 +33,24 @@ func (c *Controller) Foreground() func() {
 	c.pressure.Add(1)
 	return func() { c.pressure.Add(-1) }
 }
+
+// A writer that has been probed and left open will wake on its next event.
+// Keep tracking it without stalling directory registration in the meantime.
+func (m *rootMonitor) probesPending() bool {
+	for _, entry := range m.pending {
+		if !entry.waiting {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *rootMonitor) interval() time.Duration {
 	m.state.YieldReason = ""
 	switch {
 	case !m.registration.active():
 		return 100 * time.Millisecond
-	case m.source.Metrics().Depth > 0 || len(m.pending) > 0 || len(m.changes) > 0:
+	case m.source.Metrics().Depth > 0 || len(m.changes) > 0 || m.probesPending():
 		m.state.YieldReason = "events"
 	case m.pressure != nil && m.pressure.Load() > 0:
 		m.state.YieldReason = "foreground"

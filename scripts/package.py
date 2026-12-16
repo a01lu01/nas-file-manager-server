@@ -231,6 +231,7 @@ def main():
                     "config/nas-watch.example.json": (ROOT / "configs/nas-watch.example.json").read_bytes(),
                     "nfm_restart_agent.py": (ROOT / "scripts/nfm_restart_agent.py").read_bytes(),
                     "nfm-server-restart.service": (ROOT / "deploy/nfm-server-restart.service").read_bytes(),
+                    "0.2.4-api-center.md": (ROOT / "docs/0.2.4-api-center.md").read_bytes(),
                     "0.2.3-watch-plan.md": (ROOT / "docs/0.2.3-watch-plan.md").read_bytes(),
                     "0.2.2-media.md": (ROOT / "docs/0.2.2-media.md").read_bytes(),
                     "0.2.1-recording-association.md": (ROOT / "docs/0.2.1-recording-association.md").read_bytes(),

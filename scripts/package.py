@@ -220,6 +220,7 @@ def main():
     bundle_files = {image_name: image_bytes, "artifact.json": json.dumps(record, ensure_ascii=False, indent=2).encode() + b"\n",
                     "compose.yaml": (ROOT / "compose.yaml").read_bytes(),
                     "compose.nas-web.yaml": (ROOT / "compose.nas-web.yaml").read_bytes(),
+                    "compose.api-root.example.yaml": (ROOT / "compose.api-root.example.yaml").read_bytes(),
                     "compose.upload-delegation.example.yaml": (ROOT / "compose.upload-delegation.example.yaml").read_bytes(),
                     ".env.example": (ROOT / ".env.example").read_bytes(),
                     "config/config.example.json": (ROOT / "configs/config.example.json").read_bytes(),

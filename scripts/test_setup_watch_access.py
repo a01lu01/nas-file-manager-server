@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -76,6 +77,124 @@ class Permissions(unittest.TestCase):
             self.assertRaises(ValueError, tool.same_service, original, modified, expected, ["73500"])
 
 
+class ApplicationAccess(unittest.TestCase):
+    def setUp(self):
+        self.root = {"id": "oa", "backend": "delegated_local", "path": "/srv/oa"}
+        self.config = {"roots": [self.root, dict(self.root, id="other", path="/srv/second")]}
+        self.mounts = {"/srv/oa": ("/volume1/Docs/Intake", True), "/srv/second": ("/volume2/Archive", False)}
+        self.base = Path("/volume1/docker/nfm")
+        self.grants = {"oa": {"list", "read", "upload", "copy", "delete"}, "other": {"read"}}
+
+    def plan(self, *selected):
+        return tool.api_permissions(self.config, self.grants, self.mounts, self.base, selected)
+
+    def test_static_and_managed_only_enabled_application_grants(self):
+        def principal(rid, op, **attrs):
+            return {**{"kind": "application", "enabled": True,
+                       "grants": [{"root_id": rid, "permissions": [op]}]}, **attrs}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp).resolve()
+            self.config["principals"] = [principal("oa", "read"), principal("worker", "upload", kind="worker"),
+                                         principal("other", "jobs"), principal("disabled", "upload", enabled=False)]
+            entries = [principal("oa", "upload"), principal("later", "upload", enabled=False)]
+            with contextlib.closing(sqlite3.connect(state / "nfm.db")) as db:
+                db.execute("create table metadata(key text, value text)")
+                db.execute("insert into metadata values('managed_applications', ?)",
+                           (json.dumps([{"principal": p} for p in entries]),))
+                db.commit()
+            self.assertEqual(tool.application_grants(self.config, state), {"oa": {"read", "upload"}})
+
+    def test_named_scope_and_least_privilege(self):
+        self.assertEqual(set(self.plan()), {"oa", "other"})
+        self.assertEqual(self.plan("oa", "oa"), {
+            "oa": ("/srv/oa", Path("/volume1/Docs/Intake"), (tool.SUBMIT, tool.API_FILES))})
+        self.assertEqual(self.plan("other")["other"][2], (tool.READ, tool.FILES))
+        self.assertEqual(tool.API_FILES, "rw-p--a-R-c--:f-i-")
+        for op, rights in [("list", (tool.READ,)), ("read", (tool.READ, tool.FILES)),
+                           ("delete", (tool.SUBMIT,)), ("copy", (tool.SUBMIT, tool.FILES))]:
+            self.grants["oa"] = {op}
+            self.assertEqual(self.plan("oa")["oa"][2], rights)
+        self.assertRaises(ValueError, self.plan, "unknown")
+        self.grants["oa"] = {"unsupported"}
+        self.assertRaises(ValueError, self.plan, "oa")
+
+    def test_never_enable_web_root_or_upgrade_read_only_binding(self):
+        self.grants["other"] = {"upload"}
+        self.assertRaises(ValueError, self.plan, "other")
+        self.root["read_only"] = True
+        self.assertRaises(ValueError, self.plan, "oa")
+        self.root.update(backend="nas_smb", read_only=False)
+        self.assertRaises(ValueError, self.plan, "oa")
+
+    def test_system_deployment_redirect_and_overlapping_bind_rejected(self):
+        for source in ["/", "/volume1", "/volume1/docker", "/volume1/docker/nfm/state",
+                       "/volume1/homes/users", "/volume1/@appstore", "/volume1/Share/../Other",
+                       "/volume1/docker/project/files", "/etc", "/volume1/Docs/.nfm-internal",
+                       "/volume1/Docs/#recycle", "/volume2/Archive"]:
+            with self.subTest(source=source):
+                self.mounts["/srv/oa"] = (source, True)
+                self.assertRaises(ValueError, self.plan, "oa")
+        self.mounts["/srv/oa"] = ("/volume1/docker/testing/files/intake", True)
+        self.assertEqual(len(self.plan("oa")), 1)
+        self.mounts["/srv/oa/config"] = ("/etc", False)
+        self.assertRaises(ValueError, self.plan, "oa")
+        self.root["path"] = "/srv/oa/indirect"
+        self.assertRaises(ValueError, self.plan, "oa")
+
+    def test_same_directory_checked_in_container_namespace(self):
+        with patch.object(tool, "open_dir", return_value=20), patch.object(tool.os, "close"), \
+                patch.object(tool.os, "fstat", return_value=SimpleNamespace(st_ino=100, st_dev=1)), \
+                patch.object(Path, "stat", return_value=SimpleNamespace(st_ino=101, st_dev=1)):
+            self.assertRaises(ValueError, tool.verify_api_mounts, {"State": {"Pid": 80}}, self.plan("oa"))
+
+    def test_native_inherited_only_acl_and_invalid_flags(self):
+        raw = sample().replace("has_ACL", "is_inherit,is_support_ACL ").replace("level:0", "level:3")
+        self.assertEqual(len(tool.parse_acl(raw)), 2)
+        for invalid in (raw.replace("level:3", "level:0"), raw.replace("is_inherit,", ""),
+                        raw.replace("is_support_ACL", "not_has_ACL"), raw + "\nArchive: has_ACL",
+                        raw.replace("[1]", "bad"), "Archive: is_inherit,is_support_ACL"):
+            self.assertRaises(ValueError, tool.parse_acl, invalid)
+
+    def test_standalone_compose_needs_no_nas_identity_or_watch_policy(self):
+        cfg = tool.Setup.__new__(tool.Setup)
+        cfg.config = Mock()
+        cfg.config.read_bytes.return_value = json.dumps(self.config).encode()
+        cfg.current, cfg.watch, cfg.old, cfg.base, cfg.state = {}, {}, self.mounts, self.base, Path("/tmp")
+        with patch.object(tool.sync, "read_settings", return_value={}), \
+                patch.object(tool, "verify_api_mounts"), \
+                patch.object(tool, "application_grants", return_value=self.grants):
+            cfg.api_ids, cfg.audit = (), True
+            self.assertEqual(set(cfg.load(False)[3]), {"oa", "other"})
+            cfg.audit = False
+            self.assertEqual(cfg.load(False)[3], {})
+            cfg.api_ids = ("oa",)
+            cfg.watch = {tool.sync.PREFIX + "test": ("/volume1/Video", False)}
+            snapshot = cfg.load(True)
+            self.assertEqual(snapshot[1], cfg.watch)
+            self.assertEqual(set(snapshot[3]), {"oa"})
+            cfg.audit = True
+            self.assertRaises(ValueError, cfg.apply)
+
+    def test_api_acl_only_checks_access_and_rolls_back_without_restart(self):
+        cfg = tool.Setup.__new__(tool.Setup)
+        cfg.current, cfg.api_ids, cfg.changed, cfg.pin = {}, ("oa",), False, True
+        cfg.verify, cfg.verify_access = Mock(), Mock()
+        t = Mock()
+        t.open.return_value = contextlib.nullcontext(31)
+        cfg.targets = [t]
+        with patch.object(tool, "acl"), patch.object(tool, "command") as cmd, \
+                patch.object(tool.sync, "run") as docker:
+            cfg.switch([], None)
+            t.apply.assert_called_once()
+            t.undo.assert_not_called()
+            cfg.verify_access.assert_called_once_with(cfg.current)
+            cfg.verify_access.side_effect = ValueError("denied")
+            self.assertRaises(ValueError, cfg.switch, [], None)
+            t.undo.assert_called_once()
+            cmd.assert_not_called()
+            docker.assert_not_called()
+
+
 class TargetTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -110,6 +229,16 @@ class TargetTest(unittest.TestCase):
         self.assertEqual(tool.others(sample(self.entries)), tool.others(sample()))
         t.undo()
         self.assertEqual(self.entries, [])
+
+    def test_read_rule_does_not_grant_writes_and_api_writes_cover_reads(self):
+        self.entries.extend([tool.ace(tool.SUBMIT), tool.ace(tool.FILES)])
+        target = tool.Target(self.path, (tool.SUBMIT, tool.API_FILES))
+        self.assertEqual(target.missing, [tool.ace(tool.API_FILES)])
+        target.apply()
+        self.assertFalse(tool.Target(self.path, (tool.SUBMIT, tool.API_FILES)).missing)
+        self.assertFalse(self.target(tool.READ).missing)
+        target.undo()
+        self.assertEqual(self.entries, [tool.ace(tool.SUBMIT), tool.ace(tool.FILES)])
 
     def test_never_override_deny_or_concurrent_edits(self):
         self.entries.append("group:nfm-service:deny:r------------:fd--")

@@ -1,0 +1,11 @@
+# Optional overlay for compose.nas-web.yaml. The directory must already exist.
+# Use a dedicated business directory, separate from NFM config, state and backups.
+services:
+  nfm-server:
+    volumes:
+      - type: bind
+        source: "${NFM_FILES_DIR:?Set NFM_FILES_DIR}"
+        target: /srv/nfm-files
+        read_only: false
+        bind:
+          create_host_path: false

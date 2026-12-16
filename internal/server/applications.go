@@ -16,16 +16,19 @@ import (
 const applicationRegistry = "managed_applications"
 
 type managedApp struct {
-	Label     string           `json:"label"`
-	Principal config.Principal `json:"principal"`
+	ShowMounts  bool             `json:"show_mounts,omitempty"`
+	MountGrants []config.Grant   `json:"mount_grants,omitempty"`
+	Label       string           `json:"label"`
+	Principal   config.Principal `json:"principal"`
 }
 
 type appView struct {
-	ID      string         `json:"id"`
-	Label   string         `json:"label"`
-	Enabled bool           `json:"enabled"`
-	Managed bool           `json:"managed"`
-	Grants  []config.Grant `json:"grants"`
+	ShowMounts bool           `json:"show_mounts"`
+	ID         string         `json:"id"`
+	Label      string         `json:"label"`
+	Enabled    bool           `json:"enabled"`
+	Managed    bool           `json:"managed"`
+	Grants     []config.Grant `json:"grants"`
 }
 
 func (s *Server) readApplicationRegistry(ctx context.Context) ([]managedApp, string, error) {
@@ -49,6 +52,11 @@ func (s *Server) mergedApplicationPrincipals(base []config.Principal, apps []man
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	for i, app := range apps {
+		principal := &cfg.Principals[len(base)+i]
+		principal.ShowMounts = app.ShowMounts
+		principal.Grants = slices.Concat(principal.Grants, s.activeMountGrants(app))
+	}
 	return cfg.Principals, nil
 }
 
@@ -66,24 +74,27 @@ func (s *Server) listApplications(w http.ResponseWriter, r *http.Request) {
 	items := make([]appView, 0, len(apps))
 	for _, app := range apps {
 		p := app.Principal
-		items = append(items, appView{p.ID, app.Label, p.Enabled, true, p.Grants})
+		items = append(items, appView{app.ShowMounts, p.ID, app.Label, p.Enabled, true, app.grants()})
 	}
 	for _, p := range s.credentialBase {
 		if p.Kind == "application" {
-			items = append(items, appView{p.ID, p.ID, p.Enabled, false, p.Grants})
+			items = append(items, appView{false, p.ID, p.ID, p.Enabled, false, p.Grants})
 		}
 	}
 	roots, mounts := []map[string]any{}, []map[string]any{}
 	for _, root := range s.config.Roots {
 		locations := s.applicationLocations(root.ID)
 		if root.Backend != "delegated_local" {
-			if len(locations) > 0 {
+			if len(locations) > 0 && root.Backend != "nas_smb" {
 				mounts = append(mounts, map[string]any{"id": root.ID, "label": root.Label, "locations": locations, "read_only": root.ReadOnly})
 			}
 			continue
 		}
 		roots = append(roots, map[string]any{"id": root.ID, "label": root.Label, "locations": locations, "read_only": root.ReadOnly,
 			"available": s.roots[root.ID] != nil, "sharing_enabled": s.videoSharingEnabled(root.ID)})
+	}
+	for _, mount := range s.applicationMounts {
+		roots = append(roots, mount.description())
 	}
 	rights := map[string][]string{}
 	if cfg := s.managementSettings(); cfg != nil {
@@ -102,19 +113,20 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Revision string         `json:"revision"`
-		ID       string         `json:"id"`
-		Label    string         `json:"label"`
-		Enabled  bool           `json:"enabled"`
-		Existing bool           `json:"existing"`
-		Rotate   bool           `json:"rotate,omitempty"`
-		Grants   []config.Grant `json:"grants"`
+		ShowMounts *bool          `json:"show_mounts,omitempty"`
+		Revision   string         `json:"revision"`
+		ID         string         `json:"id"`
+		Label      string         `json:"label"`
+		Enabled    bool           `json:"enabled"`
+		Existing   bool           `json:"existing"`
+		Rotate     bool           `json:"rotate,omitempty"`
+		Grants     []config.Grant `json:"grants"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
 	if !config.ValidID(input.ID) || strings.HasPrefix(input.ID, "nas-") || strings.TrimSpace(input.Label) == "" || len(input.Label) > 256 ||
-		strings.ContainsAny(input.Label, "\x00\r\n") || len(input.Grants) == 0 {
+		strings.ContainsAny(input.Label, "\x00\r\n") {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -134,19 +146,47 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "conflict")
 		return
 	}
+	showMounts := index >= 0 && apps[index].ShowMounts
+	if input.ShowMounts != nil {
+		showMounts = *input.ShowMounts
+	}
+	if !showMounts && len(input.Grants) == 0 && (index < 0 || input.Enabled || input.Rotate) {
+		fail(w, r, "invalid_request")
+		return
+	}
 	// Invalid legacy grants must never prevent emergency disablement. They
 	// must be corrected before re-enabling or issuing a new credential.
-	if input.Enabled || index < 0 || input.Rotate || !sameApplicationGrants(apps[index].Principal.Grants, input.Grants) {
+	if input.Enabled || index < 0 || input.Rotate || !sameApplicationGrants(apps[index].grants(), input.Grants) {
+		seen := map[string]bool{}
 		for _, grant := range input.Grants {
+			if seen[grant.RootID] || len(grant.Permissions) == 0 {
+				fail(w, r, "invalid_request")
+				return
+			}
+			seen[grant.RootID] = true
 			if reason := s.invalidApplicationGrant(grant); reason != "" {
 				failField(w, r, "invalid_request", "grants", reason)
 				return
 			}
 		}
 	}
-	entry := managedApp{Label: input.Label, Principal: config.Principal{
-		ID: input.ID, Kind: "application", Enabled: input.Enabled, Grants: input.Grants,
+	entry := managedApp{Label: input.Label, ShowMounts: showMounts, Principal: config.Principal{
+		ID: input.ID, Kind: "application", Enabled: input.Enabled, Grants: []config.Grant{},
 	}}
+	// Preserve a disconnected mount on emergency disable, without converting
+	// the dormant grant to a static one or binding it to a replacement root.
+	var prior []config.Grant
+	if index >= 0 {
+		prior = apps[index].MountGrants
+	}
+	for _, grant := range input.Grants {
+		wasMount := slices.ContainsFunc(prior, func(g config.Grant) bool { return g.RootID == grant.RootID })
+		if s.isApplicationMount(grant.RootID) || wasMount {
+			entry.MountGrants = append(entry.MountGrants, grant)
+		} else {
+			entry.Principal.Grants = append(entry.Principal.Grants, grant)
+		}
+	}
 	secret := ""
 	if index >= 0 {
 		entry.Principal.KeySHA256 = apps[index].Principal.KeySHA256
@@ -222,7 +262,11 @@ func (s *Server) invalidApplicationGrant(g config.Grant) string {
 		return "unavailable"
 	}
 	has := func(p string) bool { return slices.Contains(g.Permissions, p) }
-	for _, p := range g.Permissions {
+	isMount := s.isApplicationMount(g.RootID)
+	for i, p := range g.Permissions {
+		if slices.Contains(g.Permissions[:i], p) || (isMount && !mountPermission(p)) {
+			return "unsupported_permission"
+		}
 		switch p {
 		case "list", "read", "jobs":
 		case "upload", "copy", "delete":

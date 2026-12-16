@@ -152,11 +152,12 @@ type Grant struct {
 }
 
 type Principal struct {
-	ID        string  `json:"id"`
-	Kind      string  `json:"kind"`
-	KeySHA256 string  `json:"key_sha256"`
-	Enabled   bool    `json:"enabled"`
-	Grants    []Grant `json:"grants"`
+	ShowMounts bool    `json:"-"` // Runtime-only visibility for managed application keys.
+	ID         string  `json:"id"`
+	Kind       string  `json:"kind"`
+	KeySHA256  string  `json:"key_sha256"`
+	Enabled    bool    `json:"enabled"`
+	Grants     []Grant `json:"grants"`
 }
 
 func (c Config) Snapshot() Config {

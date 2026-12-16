@@ -20,7 +20,7 @@ func (s *Server) createDirectory(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	if _, err := files.Path(input.Path, false); err != nil || strings.ContainsAny(path.Base(input.Path), "\r\n") {
+	if _, err := files.Path(input.Path, false); err != nil || s.invalidMountPath(input.RootID, input.Path) || strings.ContainsAny(path.Base(input.Path), "\r\n") {
 		fail(w, r, "invalid_path")
 		return
 	}

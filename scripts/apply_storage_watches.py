@@ -75,7 +75,7 @@ def relative(value):
     return parts
 
 
-def plan(config, saved, shares, host=Path("/")):
+def plan(config, saved, shares, host=Path("/"), *, api_mounts=None):
     policy = config.get("administration", {}).get("storage_watches")
     require(isinstance(policy, dict), "storage_policy_not_enabled")
     watches = saved.get("storage_watches", [])
@@ -122,6 +122,15 @@ def plan(config, saved, shares, host=Path("/")):
         dest = PREFIX + key(volume, share, "/".join(parts))
         require(dest not in bindings, "duplicate_mount")
         bindings[dest] = (str(source), watch["finalize"])
+        # Match the API catalogue identity using the verified source. A child
+        # bind or a media-only subfolder never grants its wider parent.
+        if api_mounts is not None and not watch["directory"] and (watch["finalize"] or not watch.get("media_directory")):
+            resolved = rid
+            if directory and not any(r["id"] == rid for r in config["roots"]):
+                resolved = "dsm-folder-" + key(rid, directory)
+            mid = "api-mount-" + key(vol, resolved, share, directory)
+            require(mid not in api_mounts, "duplicate_api_mount")
+            api_mounts[mid] = dest
     return bindings
 
 

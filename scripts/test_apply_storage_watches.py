@@ -44,6 +44,19 @@ path=/volume1/homes
     def bindings(self):
         return sync.plan(self.config, self.saved, self.shares, self.base)
 
+    def test_api_mounts_are_exact_and_independent_of_labels(self):
+        matches = {}
+        sync.plan(self.config, self.saved, self.shares, self.base, api_mounts=matches)
+        self.assertEqual(matches, {})
+        self.w.update(directory="", media_directory="冬季 A")
+        sync.plan(self.config, self.saved, self.shares, self.base, api_mounts=matches)
+        self.assertEqual(matches, {})
+        self.w.update(finalize=True)
+        self.loc["path"] = "New label"
+        sync.plan(self.config, self.saved, self.shares, self.base, api_mounts=matches)
+        self.assertEqual(matches, {"api-mount-" + sync.key("volume1", "teaching", "教学部", "培训课"):
+                                  sync.PREFIX + sync.key("volume1", "教学部", "培训课")})
+
     def test_real_source_not_label_or_job_only(self):
         self.assertEqual(self.shares, [("volume1", "教学部"), ("volume2", "资料")])
         dest = "/srv/nfm-watches/888c15d30a5e50609cc15dfa5cd4b283"

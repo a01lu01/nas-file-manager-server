@@ -1749,6 +1749,10 @@
                     "items": {
                       "$ref": "#/components/schemas/Grant"
                     }
+                  },
+                  "show_mounts": {
+                    "type": "boolean",
+                    "description": "Include logical names and paths of all current and future NAS mounts in /roots. Does not grant access to files. Defaults to false on creation, preserved when omitted on edit."
                   }
                 },
                 "required": [
@@ -2429,7 +2433,7 @@
     },
     "/api/v1/roots": {
       "get": {
-        "summary": "Authorized delegated roots",
+        "summary": "List granted roots and optional NAS mount catalogue",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -2490,6 +2494,18 @@
                             "items": {
                               "$ref": "#/components/schemas/RootLocation"
                             }
+                          },
+                          "mounted": {
+                            "type": "boolean",
+                            "description": "NAS volume location. Grants on a mount are limited to list, read and upload."
+                          },
+                          "available": {
+                            "type": "boolean",
+                            "description": "An exact local binding is active. Does not imply any permission."
+                          },
+                          "catalog_only": {
+                            "type": "boolean",
+                            "description": "Information only. Both permissions and capabilities are empty."
                           }
                         },
                         "required": [
@@ -2530,7 +2546,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Display locations using volume and path. Use id as the request root and paths relative to it. A catalog_only entry has no file access. Enable operations only from capabilities. Volumes include only listable locations."
       }
     },
     "/api/v1/files": {
@@ -9995,6 +10012,10 @@
           },
           "sharing_enabled": {
             "type": "boolean"
+          },
+          "mounted": {
+            "type": "boolean",
+            "description": "NAS volume location. Grants on a mount are limited to list, read and upload."
           }
         },
         "required": [
@@ -10026,6 +10047,10 @@
             "items": {
               "$ref": "#/components/schemas/Grant"
             }
+          },
+          "show_mounts": {
+            "type": "boolean",
+            "description": "Include logical names and paths of all current and future NAS mounts in /roots. Does not grant access to files. Defaults to false on creation, preserved when omitted on edit."
           }
         },
         "required": [

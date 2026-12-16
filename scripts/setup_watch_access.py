@@ -107,7 +107,14 @@ def application_grants(config, state):
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=4)) as db:
         row = db.execute("SELECT value FROM metadata WHERE key='managed_applications'").fetchone()
         registry = json.loads(row[0]) if row and row[0] else []
-    principals = list(config.get("principals") or []) + [app["principal"] for app in (registry or [])]
+    principals = list(config.get("principals") or [])
+    for app in (registry or []):
+        p = app["principal"]
+        dynamic = app.get("mount_grants") or []
+        for grant in dynamic:
+            check(re.fullmatch(r"api-mount-[0-9a-f]{32}", grant["root_id"])
+                  and set(grant["permissions"]) <= {"list", "read", "upload"}, "应用挂载授权不完整。")
+        principals.append(dict(p, grants=(p.get("grants") or []) + dynamic))
     used = {}
     for p in principals:
         if p.get("kind") != "application" or p.get("enabled") is not True:
@@ -119,18 +126,33 @@ def application_grants(config, state):
     return used
 
 
-def api_permissions(config, grants, mounts, base, selected):
-    """Only exact, dedicated Docker bind mounts. Never infer a root from a UI label."""
+def api_access_plan(config, state, mounts, base, selected, saved):
+    grants = application_grants(config, state)
+    resolved = {}
+    if any(rid.startswith("api-mount-") for rid in (selected or grants)):
+        expected = sync.plan(config, saved, sync.share_index(SHARES), api_mounts=resolved)
+        check({k: v for k, v in mounts.items() if k.startswith(sync.PREFIX)} == expected,
+              "请先同步已保存的监听绑定，重新核对 API 目录。")
+    return api_permissions(config, grants, mounts, base, selected, resolved)
+
+
+def api_permissions(config, grants, mounts, base, selected, resolved=None):
+    """Accept exact dedicated binds or a verified whole-location watch."""
     roots = {r["id"]: r for r in config["roots"] if r.get("backend") == "delegated_local"}
+    for rid, dest in (resolved or {}).items():
+        check(rid not in roots and dest in mounts and dest.startswith(sync.PREFIX), "挂载标识或绑定异常。")
+        roots[rid] = {"path": dest}
     result = {}
     for rid in sorted(set(selected) or grants.keys()):
         check(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", rid) and rid in grants and rid in roots,
               "请选择已启用应用实际授权的本地文件根 ID。")
         root, needs = roots[rid], grants[rid]
         dest = root["path"]
-        check(dest in mounts and dest.startswith("/srv/") and not dest.startswith(sync.PREFIX)
+        mapped = rid in (resolved or {})
+        check(dest in mounts and dest.startswith("/srv/") and dest.startswith(sync.PREFIX) == mapped
               and not any(Path(dest) in Path(d).parents for d in mounts),
-              rid + " 需要单独绑定到 /srv 下的目录，不能复用监听或嵌套挂载。")
+              rid + " 需要与授权位置范围相同的独立绑定。")
+        check(not mapped or needs <= {"list", "read", "upload"}, "挂载仅支持列目录、读取、上传。")
         source, rw = mounts[dest]
         path = Path(source)
         check(path.is_absolute() and len(path.parts) >= 3 and re.fullmatch(r"volume[1-9]\d*", path.parts[1])
@@ -399,7 +421,7 @@ class Setup:
                 mode += "和文件读取"
             target.mode = "API " + rid + " · " + mode
             self.targets.append(target)
-            self.probes[dest] = (str(path), rights[0] == SUBMIT)
+            self.probes[dest] = (str(path), rights[0] == SUBMIT or self.probes.get(dest, (None, False))[1])
         self.present = self.gid is not None and str(self.gid) in self.groups
         if self.gid is None:
             check(not any(ours(t.original) for t in self.targets),
@@ -426,7 +448,7 @@ class Setup:
                 check(not self.watch and not saved.get("storage_watches"), "请先核对监听目录策略。")
         api = {}
         if self.api_ids or self.audit:
-            api = api_permissions(cfg, application_grants(cfg, self.state), self.old, self.base, self.api_ids)
+            api = api_access_plan(cfg, self.state, self.old, self.base, self.api_ids, saved)
             verify_api_mounts(self.current, api)
         return saved, desired, raw, api
 
@@ -552,7 +574,7 @@ class Setup:
                   self.config.read_bytes() == self.snapshot[2], "停机前监听配置发生变化。")
             if getattr(self, "api_ids", ()):
                 cfg = json.loads(self.snapshot[2])
-                check(api_permissions(cfg, application_grants(cfg, backup), self.old, self.base, self.api_ids)
+                check(api_access_plan(cfg, backup, self.old, self.base, self.api_ids, self.saved)
                       == self.api, "停机前应用授权已变更。")
             same_service(self.old_model, self.model(layers), self.expected, self.final_groups())
             c = self.start(layers, self.expected, self.final_groups())
@@ -637,7 +659,7 @@ def run(setup, check_only, confirm):
         print("按已保存的监听范围同步本地绑定。")
         for source, _ in sorted(set(setup.watch.values()) - set(setup.desired.values())):
             print("  将移除旧绑定或切换读写模式", source, "· 原 ACL 保留")
-    live = {k: v for k, v in probes.items() if not k.startswith(sync.PREFIX) or setup.watch.get(k) == v}
+    live = {k: v for k, v in probes.items() if not k.startswith(sync.PREFIX) or setup.watch.get(k, (None,))[0] == v[0]}
     if live:
         access = sync.probe_access(setup.current, live)
         print("现有根目录访问检查，共", access["locations"], "处，读取被拒", access["read_denied"],

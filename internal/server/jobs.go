@@ -208,6 +208,12 @@ func (s *Server) startJobs() {
 		s.rootSlots[root.ID] = make(chan struct{}, 1)
 		s.publicationSlots[root.ID] = make(chan struct{}, 1)
 	}
+	for _, m := range s.applicationMounts {
+		if m.available {
+			s.rootSlots[m.id] = s.rootSlots[m.source]
+			s.publicationSlots[m.id] = s.publicationSlots[m.source]
+		}
+	}
 	for range s.config.ConcurrentJobs {
 		s.jobWorkers.Go(s.jobLoop)
 	}

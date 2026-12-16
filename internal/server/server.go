@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.4"
 
-var BuildNumber = "1"
+var BuildNumber = "2"
 
 var BuildRevision = "development"
 
@@ -44,56 +44,57 @@ type requestAuth struct {
 }
 
 type Server struct {
-	config           config.Config
-	configPath       string
-	baseConfig       config.Config
-	settingsRevision string
-	mediaFilters     *config.MediaFilters
-	mediaSince       map[string]int64
-	restartDir       string
-	webVolumeRoots   []string
-	storageWatches   []watchStatus
-	applicationMu    sync.Mutex
-	credentialBase   []config.Principal
-	roots            map[string]*files.Root
-	delegates        map[string]*files.Root
-	store            *store.Store
-	nas              *nas.Manager
-	accountAdmin     *nas.DSMAdministration
-	accountLocks     lockSet
-	sendWelcome      func(context.Context, config.WelcomeMail, string, string, string, []string) error
-	monitor          *monitor.Controller
-	auth             atomic.Pointer[credentials]
-	mux              *http.ServeMux
-	handler          http.Handler
-	jobContext       context.Context
-	stopJobs         context.CancelFunc
-	jobWorkers       sync.WaitGroup
-	jobWake          chan struct{}
-	activeMutex      sync.Mutex
-	activeJobs       map[string]context.CancelFunc
-	rootSlots        map[string]chan struct{}
-	publicationSlots map[string]chan struct{}
-	uploadLocks      lockSet
-	inspectionSlot   chan struct{}
-	mediaReaders     chan struct{}
-	fleet            nodeFleet
-	mediaOutput      *files.Root
-	outputMu         sync.Mutex
-	outputReaders    map[string]int
-	videoShareKey    []byte
-	deferredKey      []byte
-	videoStreams     chan struct{}
-	playbackGate     sync.RWMutex
-	shareEgress      shareEgressLimiter
-	background       mediaPacing
-	autoVideoWake    map[string]chan struct{}
-	autoVideoSlot    chan struct{}
-	imageTaskNotice  imageTaskNotice
-	galleryQueue     galleryQueue
-	coverCache       galleryCoverCache
-	watchPruned      atomic.Int64
-	shareUnfurls     *shareUnfurls
+	applicationMounts []applicationMount
+	config            config.Config
+	configPath        string
+	baseConfig        config.Config
+	settingsRevision  string
+	mediaFilters      *config.MediaFilters
+	mediaSince        map[string]int64
+	restartDir        string
+	webVolumeRoots    []string
+	storageWatches    []watchStatus
+	applicationMu     sync.Mutex
+	credentialBase    []config.Principal
+	roots             map[string]*files.Root
+	delegates         map[string]*files.Root
+	store             *store.Store
+	nas               *nas.Manager
+	accountAdmin      *nas.DSMAdministration
+	accountLocks      lockSet
+	sendWelcome       func(context.Context, config.WelcomeMail, string, string, string, []string) error
+	monitor           *monitor.Controller
+	auth              atomic.Pointer[credentials]
+	mux               *http.ServeMux
+	handler           http.Handler
+	jobContext        context.Context
+	stopJobs          context.CancelFunc
+	jobWorkers        sync.WaitGroup
+	jobWake           chan struct{}
+	activeMutex       sync.Mutex
+	activeJobs        map[string]context.CancelFunc
+	rootSlots         map[string]chan struct{}
+	publicationSlots  map[string]chan struct{}
+	uploadLocks       lockSet
+	inspectionSlot    chan struct{}
+	mediaReaders      chan struct{}
+	fleet             nodeFleet
+	mediaOutput       *files.Root
+	outputMu          sync.Mutex
+	outputReaders     map[string]int
+	videoShareKey     []byte
+	deferredKey       []byte
+	videoStreams      chan struct{}
+	playbackGate      sync.RWMutex
+	shareEgress       shareEgressLimiter
+	background        mediaPacing
+	autoVideoWake     map[string]chan struct{}
+	autoVideoSlot     chan struct{}
+	imageTaskNotice   imageTaskNotice
+	galleryQueue      galleryQueue
+	coverCache        galleryCoverCache
+	watchPruned       atomic.Int64
+	shareUnfurls      *shareUnfurls
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -183,6 +184,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 			return nil, errors.New("media_output_storage_unavailable")
 		}
 	}
+	s.initApplicationMounts()
 	s.credentialBase = slices.Clone(c.Principals)
 	registered, _, err := s.readApplicationRegistry(context.Background())
 	if err == nil {
@@ -629,6 +631,10 @@ func (s *Server) authorizedRoot(w http.ResponseWriter, r *http.Request, permissi
 		fail(w, r, "permission_denied")
 		return nil, requestAuth{}, nil, false
 	}
+	if s.invalidMountPath(id, r.URL.Query().Get("path")) {
+		fail(w, r, "invalid_path")
+		return nil, requestAuth{}, nil, false
+	}
 	root, release, err := s.openRoot(r.Context(), auth.principal, id)
 	if err != nil {
 		fail(w, r, files.Code(err))
@@ -730,7 +736,7 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	reply := map[string]any{"roots": roots}
+	reply := map[string]any{"roots": s.applicationCatalogue(auth, roots)}
 	if len(s.config.Volumes) != 0 {
 		volumes := make([]config.Volume, 0, len(s.config.Volumes))
 		for _, definition := range s.config.Volumes {
@@ -738,6 +744,13 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 			for _, location := range definition.Locations {
 				if permitted(auth.principal, location.RootID, "list") {
 					volume.Locations = append(volume.Locations, location)
+				}
+			}
+			if auth.usesApplicationKey() {
+				for _, m := range s.applicationMounts {
+					if m.volumeID == definition.ID && permitted(auth.principal, m.id, "list") {
+						volume.Locations = append(volume.Locations, config.VolumeLocation{RootID: m.id, Path: m.label})
+					}
 				}
 			}
 			if len(volume.Locations) != 0 {
@@ -771,7 +784,11 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	items, more, err := root.List(ctx, name, r.URL.Query().Get("after"), limit)
+	var include func(string, bool) bool
+	if s.isApplicationMount(root.Config.ID) {
+		include = func(child string, _ bool) bool { return safeWatchDirectory(child) }
+	}
+	items, more, err := root.ListMatching(ctx, name, r.URL.Query().Get("after"), limit, include, strings.Compare)
 	if err != nil {
 		fail(w, r, files.Code(err))
 		return

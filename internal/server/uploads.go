@@ -184,7 +184,7 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "permission_denied")
 		return
 	}
-	if _, err := files.Path(request.Path, false); err != nil {
+	if _, err := files.Path(request.Path, false); err != nil || s.invalidMountPath(request.RootID, request.Path) {
 		failField(w, r, "invalid_path", "path", "relative_file")
 		return
 	}

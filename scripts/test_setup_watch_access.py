@@ -104,6 +104,29 @@ class ApplicationAccess(unittest.TestCase):
                 db.commit()
             self.assertEqual(tool.application_grants(self.config, state), {"oa": {"read", "upload"}})
 
+    def test_mount_visibility_does_not_create_acl_needs(self):
+        mid = "api-mount-" + "a"*32
+        dest = tool.sync.PREFIX + "d"*32
+        mount = {dest: ("/volume1/Docs", True)}
+        app = {"principal": {"kind": "application", "enabled": True, "grants": []}, "show_mounts": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp).resolve()
+            with contextlib.closing(sqlite3.connect(state / "nfm.db")) as db:
+                db.execute("create table metadata(key text, value text)")
+                db.execute("insert into metadata values('managed_applications', ?)", (json.dumps([app]),))
+                db.commit()
+                self.assertEqual(tool.application_grants(self.config, state), {})
+                app["mount_grants"] = [{"root_id": mid, "permissions": ["upload"]}]
+                db.execute("update metadata set value=?", (json.dumps([app]),))
+                db.commit()
+            needs = tool.application_grants(self.config, state)
+            self.assertEqual(needs, {mid: {"upload"}})
+            self.assertRaises(ValueError, tool.api_permissions, self.config, needs, mount, self.base, [mid])
+            plan = tool.api_permissions(self.config, needs, mount, self.base, [mid], {mid: dest})
+            self.assertEqual(plan[mid][2], (tool.SUBMIT, tool.API_FILES))
+            self.assertRaises(ValueError, tool.api_permissions, self.config, {mid: {"delete"}},
+                              mount, self.base, [mid], {mid: dest})
+
     def test_named_scope_and_least_privilege(self):
         self.assertEqual(set(self.plan()), {"oa", "other"})
         self.assertEqual(self.plan("oa", "oa"), {

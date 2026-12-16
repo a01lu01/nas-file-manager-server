@@ -228,3 +228,89 @@ dialog:has(.api-editor) { width: 640px; }
   .api-endpoint-content { padding: 12px; }
   .api-probe-grid, .api-control-row { gap: 10px; }
 }
+
+/* Keep the admin shell's gutters, typography, surfaces and theme tokens. */
+.api-center, .api-reference, .api-endpoint-group { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.api-center :is(.api-scope-row, .api-applications-header, .api-actions) > * { min-width: 0; }
+.api-center .api-scope-row, .api-editor .api-scope-row {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 11px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.api-center .api-scope-row:last-child { border-bottom: 0; }
+.api-scope-row > :first-child { flex: 1 1 15rem; text-align: start; }
+.api-scope-row + .api-actions { margin-top: 12px; }
+.api-center :is(.api-scope-row, .api-param-table, .api-workflow) small {
+  display: block;
+  margin-top: 4px;
+  color: var(--api-text-muted);
+  line-height: 1.6;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.api-center :is(.api-scope-row, .api-crumbs, .api-workflow) button, .api-editor .api-result button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  max-width: 100%;
+}
+.api-scope-row svg { flex-shrink: 0; }
+.api-crumbs, .api-code-grid, .api-result .api-actions, .api-result details { margin-top: 12px; }
+.api-center .api-crumbs button:not(.primary, .button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  color: var(--brand);
+}
+.api-center .api-mount-list {
+  border-top: 1px solid var(--api-border);
+  padding-top: 12px;
+  margin-top: 14px;
+}
+.api-center :is(.api-mount-list, .api-result) > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.65;
+  padding-block: 3px;
+}
+.api-center .api-workflow {
+  margin: 10px 0 0;
+  padding-inline-start: 24px;
+  display: grid;
+  gap: 12px 30px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
+.api-workflow li::marker { color: var(--brand); font-weight: 600; }
+.api-center .api-workflow button { padding-inline: 0; }
+.api-center .api-endpoint { scroll-margin-top: 16px; }
+.api-center .api-control-row input[type='datetime-local'] { max-width: 100%; }
+.api-editor .api-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.api-center .api-control-row:empty { display: none; }
+@media (max-width: 660px) {
+  .api-center :is(.api-control-row, .api-probe-grid) > label { flex-basis: 100%; }
+  .api-center .api-scope-row > :first-child { flex-basis: 100%; }
+  .api-center .api-code-grid, .api-center .api-start-grid { grid-template-columns: minmax(0, 1fr); }
+  .api-center .api-actions .api-copy { max-width: 100%; }
+}
+
+.api-editor .api-application-search { width: 100%; margin: 8px 0; }
+.api-editor .api-application-search select {
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+}
+.api-editor .api-copy { display: inline-flex; gap: 8px; align-items: center; margin-inline-end: 10px; }
+.api-editor .api-help { font-size: 13px; }
+.api-center form .api-actions { margin-top: 12px; }

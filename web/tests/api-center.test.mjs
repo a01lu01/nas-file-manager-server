@@ -2,16 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { parameters } from '../scripts/api-contract.mjs';
 import { build } from 'esbuild';
 
 const entry = [
   "import React from 'react';",
   "import { renderToStaticMarkup } from 'react-dom/server';",
+  "import { ApiBuilder } from './src/ApiBuilder';",
+  "export function builder(language, props) { return renderToStaticMarkup(React.createElement(ApiBuilder, {...props, t: text(language)})); }",
   "import { ApiGettingStarted, ApiReference } from './src/ApiGuide';",
   "import { apiCenterMessages } from './src/api-center-messages';",
   "import { translator } from './src/i18n';",
   "export { apiCenterMessages };",
   "export * from './src/api-center-model';",
+  "export * from './src/api-scope';",
+  "export * from './src/api-flow';",
   "export { defaultVolume } from './src/volume-paths';",
   "export const text = language => translator(language, apiCenterMessages[language]);",
   "export function guide(language, props) {",
@@ -72,8 +77,9 @@ test('examples use the deployment path and documented HTTP operations', async ()
   for (const endpoint of apiEndpoints) {
     assert.ok(spec.paths['/api/v1/' + endpoint.path]?.[endpoint.method.toLowerCase()], endpoint.key);
     const snippet = curlExample(base, endpoint, 'oa-pilot');
+    if (endpoint.key === 'moveJob') { assert.equal(snippet, ''); continue; }
     assert.ok(snippet.includes(base) && snippet.includes('Bearer $NFM_API_KEY'), endpoint.key);
-    if (endpoint.idempotency) assert.ok(snippet.includes('Idempotency-Key: $NFM_REQUEST_ID'), endpoint.key);
+    if (endpoint.idempotency) assert.ok(snippet.includes('NFM_IDEMPOTENCY_KEY') && !snippet.includes('NFM_REQUEST_ID'), endpoint.key);
   }
   const listing = apiEndpoints.find(item => item.key === 'files');
   assert.match(curlExample(base, listing, 'oa-pilot'), /\/nfm-dev\/api\/v1\/files\?root=oa-pilot&path=\./);
@@ -91,15 +97,16 @@ test('the reference can search localized titles, methods and paths', () => {
 
 test('share reference includes the complete application link workflow', () => {
   const group = matchingEndpoints('shares', '', text('en'));
-  assert.deepEqual(group.map(item => item.key), [
-    'shareFile', 'listShares', 'shareAccess', 'revokeVideoShare', 'revokeFolderShare', 'revokeImageShare',
-  ]);
+  for (const key of ['shareFile', 'shareOptions', 'listShares', 'shareAccess', 'revokeShare', 'shareStats', 'revokeVideoShare', 'revokeFolderShare', 'revokeImageShare']) {
+    assert.ok(group.some(item => item.key === key), key);
+  }
   for (const item of group) assert.deepEqual(item.permissions, ['list', 'read', 'video_share'], item.key);
   const create = group[0];
   assert.deepEqual(create.body('oa-pilot'), {
-    root_id: 'oa-pilot', path: 'example.mp4', kind: 'video', version: '89ab'.repeat(16),
+    root_id: 'oa-pilot', path: '行事历与会议/行事历/行事历 12月+#%&.xlsx', kind: 'office', version: '89ab'.repeat(16),
+    new_link: true, rules: { expires_ms: 2051222400000, access_mode: 'registered', allow_download: false },
   });
-  assert.match(curlExample(base, group[2], 'oa-pilot'), /shares\/a41d8cd98f004204e9800998ecf8427b\/access/);
+  assert.match(curlExample(base, group.find(e => e.key === 'shareAccess'), 'oa-pilot'), /shares\/a41d8cd98f004204e9800998ecf8427b\/access/);
   assert.deepEqual(matchingEndpoints('shares', '创建分享链接', text('zh-CN')).map(item => item.key), ['shareFile']);
 });
 
@@ -125,4 +132,169 @@ test('the online probe sends a bounded GET with only the application credential'
   assert.deepEqual(response, { status: 401, requestId: 'test-request', body: { error: { code: 'unauthorized' } } });
   await assert.rejects(probeAPI(base, 'file-deletions', 'qa+files', key, signal), /invalid_request/);
   assert.equal(fetcher.mock.callCount(), 1);
+});
+
+const endpoint = key => apiEndpoints.find(e => e.key === key);
+const ctx = {
+  root: { id: 'oa', label: 'Calendar', permissions: ['list', 'read', 'copy', 'jobs', 'upload', 'video_share'],
+    capabilities: ['uploads.http', 'jobs.copy', 'files.stat', 'files.list', 'files.range', 'shares.create'] },
+  path: "行事历与会议/行事历/行事历 12月+#%&'.xlsx", entry: { size: 6, version: 'a'.repeat(64), directory: false },
+};
+const opts = loaded.initialOptions(ctx);
+
+test('same labels, read-only roots, upload-only access and disappearing grants', () => {
+  const other = { ...ctx.root, id: 'finance', read_only: true, capabilities: ['files.list'] };
+  assert.notEqual(loaded.rootTitle(ctx.root), loaded.rootTitle(other));
+  assert.deepEqual(loaded.rootForOperation([other, ctx.root], 'upload'), [ctx.root]);
+  assert.equal(loaded.grantIssue(other, ['upload']), 'apiReadOnly');
+  assert.equal(loaded.grantIssue(ctx.root, ['copy']), 'apiJobsDependency');
+  assert.equal(loaded.grantIssue({ sharing_enabled: true }, ['video_share']), 'apiShareGrantHint');
+  assert.equal(loaded.grantIssue({ sharing_enabled: true }, ['video_share', 'list', 'read']), '');
+  const before = { id: 'demo', managed: true, enabled: true, label: 'A', grants: [{ root_id: 'oa', permissions: ['list','upload'] }] };
+  const local = { ...before, label: 'B' };
+  const remote = { ...before, enabled: false, grants: [{ root_id: 'oa', permissions: ['list'] }] };
+  const review = loaded.reviewDraft(before, local, remote);
+  assert.deepEqual(review.merged, { ...remote, label: 'B' });
+  assert.equal(review.changes.length, 2);
+  assert.equal(loaded.reviewDraft(before, local, undefined), undefined);
+  assert.equal(loaded.reviewDraft(before, local, { ...remote, managed: false }), undefined);
+});
+
+test('credential changes invalidate late reads and probes never send write or external requests', async t => {
+  const gate = new loaded.RequestGate();
+  const old = gate.start();
+  const current = gate.start();
+  assert.ok(old.signal.aborted && !gate.current(old) && gate.current(current));
+  gate.cancel();
+  assert.ok(!gate.current(current));
+  const mock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.mode, 'same-origin');
+    assert.equal(init.method, 'GET');
+    assert.equal(url.searchParams.get('path'), ctx.path);
+    return new Response('{}');
+  });
+  const call = (op, options) => probeAPI(base, op, 'oa', 'fixture', new AbortController().signal, options);
+  await call('files/stat', { params: { path: ctx.path, root: 'oa' } });
+  for (const op of ['files/../admin', 'admin/applications', 'https://example.test', 'uploads/{id}/complete']) await assert.rejects(call(op));
+  await assert.rejects(call('nas/accounts/{name}', { segment: '..' }));
+  assert.equal(mock.mock.callCount(), 1);
+  assert.deepEqual(loaded.safeDiagnostic('files', { status: 403, requestId: 'req-id', body: {
+    url: 'no', password: 'no', key: 'no', filename: 'no', error: { code: 'permission_denied', field: 'root_id', detail: 'no' } } }),
+    { operation: 'files', status: 403, request_id: 'req-id', code: 'permission_denied', field: 'root_id' });
+});
+
+test('encoded locations and JSON stay distinct, missing sizes never become zero', () => {
+  const { filledRequest, buildRequest, chunkPlan } = loaded;
+  const stat = endpoint('stat');
+  const request = buildRequest(base, stat, 'oa', filledRequest(stat, ctx, opts));
+  assert.equal(new URL(request.url).searchParams.get('path'), ctx.path);
+  assert.ok(!request.url.includes('%252B'));
+  const target = { ...opts, target: ctx.path };
+  const start = endpoint('registerUpload');
+  const only = { root: { id: 'oa', permissions: ['upload'], capabilities: ['uploads.http'] } };
+  assert.equal(typeof filledRequest(start, only, target), 'string');
+  const args = filledRequest(start, only, { ...target, size: '0' });
+  assert.deepEqual(args.body, { root_id: 'oa', path: ctx.path, size_bytes: 0 });
+  assert.ok(curlExample(base, start, 'oa', args).includes('+#%&'));
+  for (const v of ['/host','../x','a/../b','a//b','x\\y','.nfm-internal/file']) assert.ok(!loaded.validPath(v));
+  assert.deepEqual(chunkPlan(9000000, 1), {size: 9000000, received: 1, remaining: 8999999, length: 8388608});
+  assert.equal(chunkPlan(10, 11), undefined);
+  const upload = { id:'item', state:'receiving', received_bytes:5, expected_size:10, root_id: 'oa' };
+  assert.equal(filledRequest(endpoint('uploadChunk'), { ...ctx, upload }, opts).query.offset, '5');
+  assert.equal(typeof filledRequest(endpoint('completeUpload'), { ...ctx, upload }, opts), 'string');
+  assert.equal(typeof filledRequest(endpoint('uploadChunk'), { ...ctx, upload: { ...upload, root_id:'wrong' } }, opts), 'string');
+  assert.ok(curlExample(base, endpoint('content'), 'oa').includes('if curl'));
+  assert.ok(loaded.javaScriptExample(base, endpoint('content')).includes("flags: 'wx'"));
+});
+
+test('share mode, shared-folder revision and recursive ACL must match the selected object', () => {
+  const { filledRequest, buildRequest } = loaded;
+  const params = { ...opts, expires: '2099-02-01T12:30' };
+  const share = filledRequest(endpoint('shareFile'), ctx, params);
+  assert.equal(share.body.kind, 'office');
+  assert.equal(share.body.new_link, true);
+  assert.equal(share.body.version, ctx.entry.version);
+  assert.ok(buildRequest(base, endpoint('shareFile'), 'oa', share).idempotent);
+  assert.equal(filledRequest(endpoint('shareFile'), ctx, { ...params, reuse: true }).body.rules, undefined);
+  const change = filledRequest(endpoint('shareAccess'), { ...ctx, share: { id:'id', kind:'office', root_id:'oa', status:'active' } }, params);
+  assert.deepEqual(change.body, { kind: 'office', mode: 'registered' });
+  const name = '共享 +#%&';
+  const policy = { operations:['permissions'], shares:[name], groups:['group'], acl_roots:[ctx.root] };
+  const permissions = { share:name, revision:'correct', entries:[{ type:'group',name:'group',permission:'ro' }] };
+  const ref = { ...ctx, policy, permissions };
+  const edit = { ...opts, entry: '0', permission: 'rw' };
+  const set = endpoint('nasSetPermission');
+  assert.equal(typeof filledRequest(set, { ...ref, permissions:{...permissions,share:'wrong'} }, edit), 'string');
+  const values = filledRequest(set, ref, edit);
+  assert.equal(values.body.revision, 'correct');
+  assert.ok(buildRequest(base,set,'oa',values).url.includes(encodeURIComponent(name)));
+  assert.equal(values.body.entry.permission,'rw');
+  const acl = { change_permission:true, revision:'acl-rev', version:'object-v' };
+  const aclArgs = { ...opts, entry:'group', permission:'read', recursive:true };
+  assert.equal(typeof filledRequest(endpoint('nasSetAcl'), {...ref,acl},aclArgs),'string');
+  const body = filledRequest(endpoint('nasSetAcl'), {...ref,acl},{...aclArgs,confirmed:true}).body;
+  assert.equal(body.acl.acl_revision,'acl-rev');
+  assert.equal(body.source_version,'object-v');
+});
+
+test('OpenAPI, reference tables and complete examples agree under both deployment prefixes', async () => {
+  const spec = JSON.parse(await readFile(new URL('../../internal/server/openapi.json', import.meta.url), 'utf8'));
+  const catalog = JSON.parse(await readFile(new URL('../src/api-fields.json', import.meta.url), 'utf8'));
+  assert.deepEqual(catalog, parameters(spec));
+  for (const prefix of ['https://test.invalid/', 'https://test.invalid/nfm-dev/']) {
+    const server = new URL(spec.servers[0].url, prefix + 'api/v1/openapi.json');
+    assert.equal(new URL('api/v1/roots', server).href, prefix + 'api/v1/roots');
+  }
+  const check = (schema, value, label) => {
+    if (!schema) return;
+    if (schema.$ref) return check(schema.$ref.slice(2).split('/').reduce((o, k) => o[k], spec), value, label);
+    if (schema.enum) assert.ok(schema.enum.includes(value), label + ' ' + value);
+    if (schema.pattern) assert.match(value, new RegExp(schema.pattern), label);
+    if (schema.type === 'object') assert.ok(value && typeof value === 'object' && !Array.isArray(value), label);
+    for (const name of schema.required ?? []) assert.ok(Object.hasOwn(value, name), label + '.' + name);
+    if (schema.type === 'array') for (const item of value) check(schema.items, item, label);
+    if (schema.properties) for (const [key, v] of Object.entries(value)) {
+      if (schema.additionalProperties === false) assert.ok(schema.properties[key], label + '.' + key);
+      check(schema.properties[key], v, label + '.' + key);
+    }
+  };
+  for (const e of apiEndpoints) {
+    const method = spec.paths['/api/v1/' + e.path][e.method.toLowerCase()];
+    if (e.body) check(method.requestBody.content['application/json'].schema, e.body('oa'), e.key);
+    for (const code of e.status.split(' / ')) {
+      const reply = method.responses[code];
+      assert.ok(reply, e.key + ' ' + code);
+      if (!e.binary || e.binary === 'upload') check(reply.content['application/json'].schema, e.response, e.key);
+    }
+    assert.deepEqual(e.fields.map(([name, at, required]) => [name,at,required]), catalog[e.method+' '+e.path].map(row=>row.slice(0,3)));
+  }
+});
+
+test('reference examples stay localized, separate credential scopes and do not issue NAS commands', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+  for (const endpoint of apiEndpoints) {
+    const script = loaded.javaScriptExample(base, endpoint);
+    const shell = curlExample(base, endpoint, 'example-root');
+    assert.doesNotThrow(() => new AsyncFunction(script), endpoint.key);
+    if (endpoint.key === 'moveJob') assert.equal(script + shell, '');
+    else {
+      assert.equal(spawnSync('/bin/sh',['-n'],{input:shell}).status, 0, endpoint.key);
+      assert.ok(!script.includes('NFM_REQUEST_ID'));
+      assert.ok(script.includes('X-Request-ID'));
+    }
+    for (const language of languages) {
+      const html = loaded.builder(language, { endpoint, root:'oa', choice:ctx, base });
+      assert.ok(!html.includes(text(language)('storage_failure')), endpoint.key);
+    }
+  }
+  assert.ok(matchingEndpoints('shares','expires_ms',text('en')).some(e => e.key === 'shareFile'));
+  assert.ok(matchingEndpoints('upload','offset_mismatch',text('zh-HK')).some(e => e.key === 'uploadChunk'));
+  assert.equal(loaded.filledRequest(endpoint('copyJob'),ctx,{...opts,target:'test/demo.xlsx'}).body.target_parent,'test');
+  assert.equal(loaded.filledRequest(endpoint('copyJob'),ctx,{...opts,target:'test/demo.xlsx'}).body.source_version,ctx.entry.version);
+  const different = { ...ctx.root, id: 'wrong' };
+  const html = reference('zh-CN', { base, roots:[different], selection:ctx });
+  assert.ok(!html.includes('wrong') && html.includes(ctx.entry.version) && !html.includes('API Sandbox'));
 });

@@ -8,9 +8,8 @@ import { Empty, ErrorMessage, Modal } from './components';
 import { translator, type Language, type Translate } from './i18n';
 import './api-center.css';
 
-interface Grant { root_id: string; permissions: string[] }
-interface Application { id: string; label: string; enabled: boolean; managed: boolean; grants: Grant[] | null }
-interface Registry { applications: Application[]; roots: ApiRoot[]; revision: string }
+import type { Choice } from './api-flow';
+import { grantIssue, reviewDraft, rights, rootTitle, type Registry, type Application, type Change } from './api-scope';
 interface Draft extends Application { existing: boolean }
 type Section = 'start' | 'reference' | 'apps';
 
@@ -33,18 +32,29 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
   const [search, setSearch] = useState('');
   const phrase = search.trim().toLowerCase();
   const apps = (registry?.applications ?? []).filter(app => (app.label + ' ' + app.id).toLowerCase().includes(phrase));
-  const labels = new Map(registry?.roots.map(root => [root.id, root.label || root.id]));
+  const labels = new Map(registry?.roots.map(root => [root.id, rootTitle(root)]));
   const disabled = loading || busy;
 
   return <section className="api-card">
     <div className="api-applications-header">
-      <div><h2>{t('apiApplications')}</h2><p className="api-help">{t('apiApplicationsHint')}</p></div>
+      <div><h2>{t('apiApplications')}</h2><p className="api-help">{t('apiAccessHelp')}</p></div>
       <div className="api-actions">
         <button className="button" type="button" disabled={disabled} onClick={onRefresh}><RefreshCw size={16} aria-hidden="true" />{t('refresh')}</button>
         <button className="primary" type="button" disabled={disabled || !registry?.roots.length} onClick={onAdd}><Plus size={16} aria-hidden="true" />{t('apiAdd')}</button>
       </div>
     </div>
     {registry && !registry.roots.length ? <p className="api-inline-note">{t('apiNoRoots')}</p> : null}
+    {registry ? <details className="api-mount-list">
+      <summary>{t('apiReadonlyMounts')} · {registry.roots.length}</summary>
+      <p className="api-help">{t('apiScopeHelp')}</p>
+      {registry.roots.map(root => <div key={root.id} className="api-scope-row">
+        <span>{rootTitle(root)}<small>{t(root.available === false ? 'apiUnavailableRoot' : root.read_only ? 'apiReadOnly' : 'apiReadyRoot')}</small></span>
+        <CopyValue value={root.id} label={t('apiCopyId')} t={t} />
+      </div>)}
+      {registry.browse_only?.map(root => <div key={root.id} className="api-scope-row">
+        <span>{rootTitle(root)}</span><span className="api-app-state">{t('apiBrowseOnly')}</span>
+      </div>)}
+    </details> : null}
     {loading && !registry ? <Empty loading>{t('loading')}</Empty> : null}
     {registry && !registry.applications.length ? <div className="api-empty"><p>{t('apiNoApplications')}</p></div> : null}
     {registry?.applications.length ? <>
@@ -60,28 +70,38 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
               <dt>{labels.get(grant.root_id) ?? grant.root_id}</dt>
               <dd>{grant.permissions.map(permission => <span key={permission}>{appPermissions.some(item => item === permission)
                 ? t('apiPermission_' + permission) : permission}</span>)}</dd>
+              <GrantNote issue={grantIssue(registry.roots.find(r => r.id === grant.root_id), grant.permissions)} t={t} />
             </div>)}
           </dl> : null}
+          <p className="api-help">{t('apiAccountOps')} · {registry.account_operations?.[app.id]?.join(', ') || '—'}</p>
           {app.managed ? <div className="api-actions">
             <button type="button" className="button" disabled={disabled} onClick={() => onEdit(app)}>{t('apiEditAccess')}</button>
             <button type="button" className="text-button" disabled={disabled} onClick={() => onRotate(app)}>{t('apiRotate')}</button>
-          </div> : <p className="api-help">{t('apiConfigured')} · {t('apiConfiguredHint')}</p>}
+          </div> : <p className="api-help">{t('apiConfigured')} · {t('apiAdminSource')}</p>}
         </li>)}
       </ul> : <p className="api-empty">{t('noMatch')}</p>}
     </> : null}
   </section>;
 }
 
+function GrantNote({ issue, t }: { issue: string; t: Translate }) {
+  return issue ? <p role="status" className="api-result api-result-error">{t(issue)}</p> : null;
+}
+
 export function ApiCenter({ language }: { language: Language }) {
   const t = translator(language, apiCenterMessages[language]);
   const base = apiBaseURL(window.location.href);
   const [section, setSection] = useState<Section>('start');
+  const [selection, setSelection] = useState<Choice>();
   const [registry, setRegistry] = useState<Registry>();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [generation, setGeneration] = useState(0);
+  const [picker, setPicker] = useState('');
   const [draft, setDraft] = useState<Draft>();
+  const original = useRef<Application>();
+  const [changes, setChanges] = useState<Change[]>([]);
   const [rotateId, setRotateId] = useState('');
   const [issued, setIssued] = useState<{ value: string; label: string }>();
   const [notice, setNotice] = useState('');
@@ -91,7 +111,11 @@ export function ApiCenter({ language }: { language: Language }) {
   const rotation = registry?.applications.find(app => app.id === rotateId && app.managed);
   const duplicate = !!draft && !draft.existing && !!registry?.applications.some(app => app.id === draft.id);
   const labelValid = !!draft && draft.label.trim().length > 0 && new TextEncoder().encode(draft.label.trim()).length <= 256 && !/[\u0000\r\n]/.test(draft.label);
-  const draftValid = !!draft && validApplicationID(draft.id) && !duplicate && labelValid && !!draft.grants?.length;
+  const invalid = draft?.grants?.some(g => !!grantIssue(roots.find(r => r.id === g.root_id), g.permissions));
+  const missing = draft?.grants?.filter(g => !roots.some(r => r.id === g.root_id)) ?? [];
+  const selectedMount = registry?.browse_only?.find(root => root.id === picker);
+  const disabling = draft?.existing && !draft.enabled && JSON.stringify(draft.grants) === JSON.stringify(original.current?.grants);
+  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && !!draft.grants?.length;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -117,11 +141,14 @@ export function ApiCenter({ language }: { language: Language }) {
   function edit(app?: Application) {
     setSaveError('');
     setNotice('');
+    setPicker('');
+    original.current = app;
+    setChanges([]);
     setDraft(app ? { ...app, grants: app.grants ?? [], existing: true } :
       { id: '', label: '', enabled: true, managed: true, grants: [], existing: false });
   }
 
-  function toggle(root: string, permission: AppPermission) {
+  function toggle(root: string, permission: string) {
     setDraft(previous => {
       if (!previous) return previous;
       const grants = previous.grants ?? [];
@@ -134,7 +161,7 @@ export function ApiCenter({ language }: { language: Language }) {
   }
 
   async function save(app: Application, existing: boolean, rotate = false) {
-    if (!registry || loading || mutation.current) return;
+    if (!registry || loading || mutation.current || changes.length) return;
     const controller = new AbortController();
     mutation.current = controller;
     setBusy(true);
@@ -150,12 +177,12 @@ export function ApiCenter({ language }: { language: Language }) {
         registry.applications.map(current => current.id === id ? next : current) : [...registry.applications, next] });
       setDraft(undefined);
       setRotateId('');
-      if (result.key) setIssued({ value: result.key, label });
+      if (result.key) setIssued({ value: result.key, label: label + ' · ' + id + ' · ' + base });
       else setNotice('apiApplicationSaved');
     } catch (failure) {
       if (!controller.signal.aborted) {
         const code = reason(failure);
-        setSaveError(code === 'precondition_failed' ? 'apiRegistryChanged' : code === 'conflict' ? 'apiDuplicateId' : code);
+        setSaveError(code === 'precondition_failed' ? 'apiRegistryChanged' : code === 'conflict' ? 'apiDuplicateId' : ['network_error', 'storage_failure', 'timeout'].includes(code) ? 'apiOutcome' : code);
       }
     } finally {
       if (mutation.current === controller) {
@@ -166,44 +193,84 @@ export function ApiCenter({ language }: { language: Language }) {
   }
 
   function closeEditor() {
+    setChanges([]);
     setDraft(undefined);
     setRotateId('');
     setSaveError('');
   }
 
   const formError = saveError || loadError;
-  const saveBlocked = busy || loading || !!loadError || saveError === 'apiRegistryChanged';
-  const refreshAfterConflict = formError === 'apiRegistryChanged' || !!loadError;
-  function refreshEditor() {
-    setSaveError('');
-    refresh();
+  const refreshAfterConflict = ['apiRegistryChanged', 'apiOutcome'].includes(saveError) || !!loadError;
+  const saveBlocked = busy || loading || refreshAfterConflict || saveError === 'apiStale' || changes.length > 0;
+  async function refreshEditor() {
+    if (mutation.current) return;
+    const controller = new AbortController();
+    mutation.current = controller;
+    setBusy(true);
+    try {
+      const fresh = await request<Registry>('admin/applications', { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setRegistry(fresh);
+      setLoadError('');
+      if (rotateId || saveError === 'apiOutcome') {
+        if (saveError === 'apiOutcome') setNotice('apiOutcome');
+        closeEditor();
+        return;
+      }
+      if (draft?.existing && original.current) {
+        const remote = fresh.applications.find(app => app.id === draft.id);
+        const review = reviewDraft(original.current, draft, remote);
+        if (!review || fresh.instance_id !== registry?.instance_id) { setSaveError('apiStale'); return; }
+        original.current = remote;
+        setDraft({ ...review.merged, existing: true });
+        setChanges(review.changes);
+      }
+      setSaveError('');
+    } catch (error) {
+      if (!controller.signal.aborted) setLoadError(reason(error));
+    } finally {
+      if (mutation.current === controller) { mutation.current = undefined; setBusy(false); }
+    }
   }
 
   return <section className="api-center" aria-label={t('apiCenter')}>
     <div className="api-intro">
       <div><p>{t('apiIntro')}</p>
-        <div className="api-base"><span>{t('apiBase')}</span><code>{base.slice(0, -1)}</code></div></div>
+        <div className="api-base"><span>{t('apiBase')}</span><code>{base}</code></div>
+        <small className="api-help">{registry && `v${registry.version} · ${registry.build} · `}{t('apiBaseHint')}</small></div>
       <div className="api-actions">
-        <CopyValue value={base.slice(0, -1)} label={t('apiCopyBase')} t={t} />
+        <CopyValue value={base} label={t('apiCopyBase')} t={t} />
         <a className="button" href={base + 'openapi.json'} target="_blank" rel="noopener noreferrer">OpenAPI JSON <ExternalLink size={15} aria-hidden="true" /></a>
       </div>
     </div>
     <nav className="api-section-nav" aria-label={t('apiSectionNav')}>
       {sections.map(({ id, label, Icon }) => <button type="button" aria-current={section === id ? 'page' : undefined} key={id}
-        onClick={() => setSection(id)}><Icon size={17} aria-hidden="true" />{t(label)}</button>)}
+        onClick={() => { if (id !== section) { setSelection(undefined); setSection(id); } }}><Icon size={17} aria-hidden="true" />{t(label)}</button>)}
     </nav>
-    {section === 'start' ? <ApiGettingStarted base={base} roots={roots} onApplications={() => setSection('apps')} onReference={() => setSection('reference')} t={t} /> : null}
-    {section === 'reference' ? <ApiReference base={base} roots={roots} t={t} /> : null}
+    {loading && section !== 'apps' && <p role="status" className="api-help">{t('loading')}</p>}
+    {loadError ? <div className="api-actions"><ErrorMessage code={loadError} t={t} />
+      <button className="button" onClick={refresh} type="button" disabled={loading}>{t('retry')}</button></div> : null}
+    {section === 'start' ? <ApiGettingStarted base={base} roots={roots} onApplications={() => setSection('apps')} onReference={value => { setSelection(value); setSection('reference'); }} t={t} /> : null}
+    {section === 'reference' ? <ApiReference base={base} selection={selection} roots={roots} t={t} /> : null}
     {section === 'apps' ? <>
-      {loadError ? <ErrorMessage code={loadError} t={t} /> : null}
-      {notice ? <p className="api-inline-note api-success" role="status">{t(notice)}</p> : null}
+      {notice ? <p className={notice === 'apiOutcome' ? 'api-result api-result-error' : 'api-inline-note api-success'} role="status">{t(notice)}</p> : null}
       <ApplicationList registry={registry} loading={loading} busy={busy || !!loadError} onRefresh={refresh} onAdd={() => edit()}
         onEdit={edit} onRotate={app => { setSaveError(''); setNotice(''); setRotateId(app.id); }} t={t} />
-      {loadError ? <button className="button" onClick={refresh} type="button">{t('retry')}</button> : null}
     </> : null}
     {draft ? <Modal title={t(draft.existing ? 'apiEditAccess' : 'apiAdd')} busy={busy} t={t} onClose={closeEditor}>
       <form className="api-editor" onSubmit={event => { event.preventDefault(); if (draftValid && !saveBlocked) void save(draft, draft.existing); }}>
-        <fieldset disabled={busy} className="api-editor-content">
+        {changes.map(change => <div key={change.field} className="api-result">
+          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field}</strong>
+          <p>{t('apiPrevious')} · {change.before || '—'}</p>
+          <div className="api-actions">
+            <button className="button" type="button" onClick={() => setChanges(changes.filter(c => c !== change))}>{t('apiUseServer')} · {change.remote || '—'}</button>
+            <button className="text-button" type="button" onClick={() => {
+              setDraft({ ...change.chooseLocal(draft), existing: true });
+              setChanges(changes.filter(c => c !== change));
+            }}>{t('apiUseMine')} · {change.local || '—'}</button>
+          </div>
+        </div>)}
+        <fieldset disabled={saveBlocked} className="api-editor-content">
           <div className="api-editor-fields">
             <label>{t('apiAppId')}<input required maxLength={64} readOnly={draft.existing} value={draft.id} placeholder="office-tool"
               onChange={event => setDraft({ ...draft, id: event.target.value })} aria-describedby="api-id-help"
@@ -216,20 +283,37 @@ export function ApiCenter({ language }: { language: Language }) {
             </label>
           </div>
           <label className="api-check"><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />{t('apiEnableApplication')}</label>
-          <p className="api-help">{t('apiPermissionsHint')}</p>
+          <label className="api-application-search">{t('apiReadonlyMounts')}
+            <select value={picker} onChange={event => setPicker(event.target.value)}>
+              <option value="">{t('apiAllRoots')}</option>
+              {roots.map(root => <option key={root.id} value={root.id}>{rootTitle(root)}</option>)}
+              {registry?.browse_only?.map(root => <option key={root.id} value={root.id}>{t('apiBrowseOnly')} · {rootTitle(root)}</option>)}
+            </select>
+          </label>
+          <p className="api-help">{selectedMount && <strong>{t('apiBrowseOnly')} · </strong>}{t('apiScopeHelp')}</p>
+          {picker && <p className="api-help">{t('apiRetainGrants')} · {draft.grants?.map(grant => grant.root_id).join(', ') || '—'}</p>}
+          {missing.map(grant => <div key={grant.root_id} className="api-result api-result-error">
+            {grant.root_id} · {t('apiUnavailableRoot')}
+            <button type="button" className="text-button" onClick={() => setDraft({ ...draft, grants: draft.grants?.filter(g => g !== grant) ?? [] })}>{t('apiRemoveGrant')}</button>
+          </div>)}
           <div className="api-editor-roots">
-            {roots.map(root => <fieldset key={root.id}>
-              <legend>{root.label || root.id} <code>{root.id}</code></legend>
-              <div className="api-permissions">{appPermissions.map(permission => {
+            {roots.filter(root => !picker || picker === root.id).map(root => <fieldset key={root.id}>
+              <legend>{rootTitle(root)}</legend>
+              <CopyValue value={root.id} label={t('apiCopyId')} t={t} />
+              <small className="api-help">{t(rights(draft, root.id).length ? 'apiGranted' : 'apiReadyRoot')} {root.read_only && t('apiReadOnly')}</small>
+              <div className="api-permissions">{[...new Set([...appPermissions, ...rights(draft, root.id)])].map(permission => {
                 const checked = draft.grants?.some(grant => grant.root_id === root.id && grant.permissions.includes(permission)) ?? false;
-                if (permission === 'video_share' && !root.sharing_enabled && !checked) return null;
-                return <label key={permission} className="api-check"><input type="checkbox" checked={checked}
-                  onChange={() => toggle(root.id, permission)} />{t('apiPermission_' + permission)}</label>;
+                const blocked = root.available === false || (permission === 'video_share' && !root.sharing_enabled) ||
+                  (root.read_only && ['upload', 'copy', 'delete'].includes(permission));
+                return <label key={permission} className="api-check"><input type="checkbox" checked={checked} disabled={!!blocked && !checked}
+                  onChange={() => toggle(root.id, permission)} />{appPermissions.includes(permission as AppPermission) ? t('apiPermission_' + permission) : permission}</label>;
               })}</div>
-              {root.sharing_enabled ? <p className="api-help">{t('apiShareGrantHint')}</p> : null}
+              <GrantNote issue={grantIssue(root, rights(draft, root.id))} t={t} />
+              {!root.sharing_enabled && <p className="api-help">{t('apiSharingOff')}</p>}
             </fieldset>)}
           </div>
         </fieldset>
+        {invalid && !disabling && picker && <GrantNote issue="apiFixGrants" t={t} />}
         {formError ? <ErrorMessage code={formError} t={t} /> : null}
         {refreshAfterConflict ? <button className="button" type="button" disabled={loading} onClick={refreshEditor}>{t('refresh')}</button> : null}
         <div className="modal-actions">
@@ -239,7 +323,7 @@ export function ApiCenter({ language }: { language: Language }) {
       </form>
     </Modal> : null}
     {rotateId ? <Modal title={t('apiRotate')} busy={busy} t={t} onClose={closeEditor}>
-      {rotation ? <><p className="api-target-name">{rotation.label}</p><p className="modal-description">{t('apiRotateHint')}</p></> :
+      {rotation ? <><p className="api-target-name">{rotation.label} · {rotation.id}</p><p className="api-help">{base} · {rotation.grants?.map(g => g.root_id).join(', ')}</p><p className="modal-description">{t('apiRotateHint')}</p></> :
         <p className="modal-description">{t('apiRotationUnavailable')}</p>}
       {formError ? <ErrorMessage code={formError} t={t} /> : null}
       {refreshAfterConflict ? <button className="button" type="button" disabled={loading} onClick={refreshEditor}>{t('refresh')}</button> : null}

@@ -13,7 +13,8 @@ export interface ApiRoot {
   capabilities?: string[];
 }
 export interface Grant { root_id: string; permissions: string[] }
-export interface Application { id: string; label: string; enabled: boolean; show_mounts?: boolean; managed: boolean; grants: Grant[] | null }
+export interface MountPolicy { permissions: string[]; overrides: Grant[] }
+export interface Application { mount_policy?: MountPolicy; id: string; label: string; enabled: boolean; show_mounts?: boolean; managed: boolean; grants: Grant[] | null }
 export interface Registry {
   applications: Application[];
   roots: ApiRoot[];
@@ -33,14 +34,14 @@ export function rootTitle(root: ApiRoot) {
 }
 
 export function grantOptions(root: ApiRoot): readonly AppPermission[] {
-  return root.mounted ? ['list', 'read', 'upload'] : appPermissions;
+  return root.mounted ? appPermissions : appPermissions.filter(item => item !== 'move');
 }
 
 export function grantIssue(root: ApiRoot | undefined, permissions: string[]) {
   if (!root || root.available === false) return 'apiUnavailableRoot';
   if (permissions.some(permission => !grantOptions(root).includes(permission as AppPermission))) return 'apiUnsupportedGrant';
-  if (root.read_only && permissions.some(p => ['copy', 'delete', 'upload'].includes(p))) return 'apiReadOnly';
-  if (permissions.some(p => ['copy', 'delete'].includes(p)) && !permissions.includes('jobs')) return 'apiJobsDependency';
+  if (root.read_only && permissions.some(p => ['copy', 'move', 'delete', 'upload'].includes(p))) return 'apiReadOnly';
+  if (permissions.some(p => ['copy', 'move', 'delete'].includes(p)) && !permissions.includes('jobs')) return 'apiJobsDependency';
   if (permissions.includes('video_share')) {
     if (!root.sharing_enabled) return 'apiSharingOff';
     if (!permissions.includes('list') || !permissions.includes('read')) return 'apiShareGrantHint';
@@ -50,6 +51,52 @@ export function grantIssue(root: ApiRoot | undefined, permissions: string[]) {
 
 export function rights(app: Application, id: string) {
   return app.grants?.find(g => g.root_id === id)?.permissions ?? [];
+}
+
+// Old grants are exact exceptions, never a template for unrelated mounts.
+export function withPolicy(app: Application, roots: ApiRoot[]): Application {
+  if (!app.managed || app.mount_policy) return app;
+  const staticIds = new Set(roots.filter(r => !r.mounted).map(r => r.id));
+  const mapped = (g: Grant) => !staticIds.has(g.root_id) && /^api-mount-[a-f0-9]{32}$/.test(g.root_id);
+  const grants = app.grants ?? [];
+  return { ...app, grants: grants.filter(g => !mapped(g)), mount_policy: {
+    permissions: [], overrides: grants.filter(mapped),
+  } };
+}
+
+export function normalizeRegistry(value: Registry): Registry {
+  return { ...value, applications: value.applications.map(a => withPolicy(a, value.roots)) };
+}
+
+export function togglePermission(items: string[], permission: AppPermission) {
+  const selected = new Set(items);
+  const tasks = ['copy', 'move', 'delete'];
+  if (selected.delete(permission)) {
+    if (permission === 'jobs') tasks.forEach(task => selected.delete(task));
+    if (permission === 'list' || permission === 'read') selected.delete('video_share');
+  } else {
+    selected.add(permission);
+    if (tasks.includes(permission)) selected.add('jobs');
+    if (permission === 'video_share') { selected.add('list'); selected.add('read'); }
+  }
+  return appPermissions.filter(item => selected.has(item));
+}
+
+export function overrideFor(policy: MountPolicy, id: string, selection?: string[]): MountPolicy {
+  const overrides = policy.overrides.filter(g => g.root_id !== id);
+  if (selection !== undefined) {
+    const entry = { root_id: id, permissions: selection };
+    return { ...policy, overrides: overrides.length === policy.overrides.length ? [...overrides, entry]
+      : policy.overrides.map(g => g.root_id === id ? entry : g) };
+  }
+  return { ...policy, overrides };
+}
+
+function policyText(app: Application) {
+  const p = app.mount_policy;
+  if (!p) return '';
+  return [p.permissions.slice().sort().join(', ') || '—', ...p.overrides.map(
+    g => g.root_id + ' · ' + (g.permissions.slice().sort().join(', ') || '—')).sort()].join(' / ');
 }
 
 export type Change = { field: string; before: string; local: string; remote: string; chooseLocal: (draft: Application) => Application };
@@ -65,6 +112,14 @@ export function reviewDraft(before: Application, local: Application, remote?: Ap
     changes.push({ field, before: String(before[field]), local: String(local[field]), remote: String(remote[field]),
       chooseLocal: draft => ({ ...draft, [field]: local[field] }) });
     Object.assign(merged, { [field]: remote[field] });
+  }
+  // An exception and its inherited rights form one unit. Do not silently
+  // merge a remote removal with a local increase in default permissions.
+  const [oldPolicy, minePolicy, nextPolicy] = [before, local, remote].map(policyText);
+  if (oldPolicy !== nextPolicy && minePolicy !== nextPolicy) {
+    changes.push({ field: 'mount_policy', before: oldPolicy, local: minePolicy, remote: nextPolicy,
+      chooseLocal: draft => ({ ...draft, mount_policy: local.mount_policy }) });
+    merged.mount_policy = remote.mount_policy;
   }
   const ids = new Set([before, remote].flatMap(a => a.grants?.map(g => g.root_id) ?? []));
   for (const id of ids) {

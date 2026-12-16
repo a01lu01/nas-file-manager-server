@@ -7,7 +7,7 @@ import { CopyValue } from './ApiCopy';
 
 const steps = {
   apiCalendar: ['roots', 'files', 'directories', 'registerUpload', 'uploadChunk', 'getUpload', 'completeUpload', 'stat', 'shareOptions', 'shareFile', 'revokeShare'],
-  apiJobFlow: ['files', 'stat', 'copyJob', 'deleteJob', 'job', 'cancelJob'],
+  apiJobFlow: ['files', 'stat', 'copyJob', 'moveJob', 'deleteJob', 'job', 'cancelJob'],
   apiAccountFlow: ['nasPolicy', 'nasOpen', 'nasOpenResult', 'nasList', 'nasGet', 'nasSetGroup', 'nasPermissions', 'nasSetPermission', 'nasAcl', 'nasSetAcl'],
 };
 export function GuideSteps({ t, select }: { t: Translate; select: (id: string) => void }) {
@@ -76,7 +76,7 @@ function Fields({ id, choice, options: o, change, t }: {
     {id === 'shareFile' && !o.reuse && <label className="api-check"><input type="checkbox" checked={o.download}
       onChange={e => set({ download: e.target.checked })} />allow_download</label>}
   </>;
-  if (['copyJob', 'registerUpload', 'directories', 'nasProfile'].includes(id)) {
+  if (['copyJob', 'moveJob', 'registerUpload', 'directories', 'nasProfile'].includes(id)) {
     const parts = o.target.split('/');
     const name = parts.pop();
     return <>
@@ -136,7 +136,6 @@ export function ApiBuilder({ endpoint, base, root, choice, t }: {
     <p className="api-help">{t(id === 'moveJob' ? 'apiMove' : 'apiCaller')} {endpoint.access && ' · ' + endpoint.access}
       {cap && <> · <code>{cap}</code></>}</p>
     {hint(id) && id !== 'moveJob' && <p className="api-help">{t(hint(id))}</p>}
-    {id === 'moveJob' ? null : <>
       {choice && <div className="api-actions api-crumbs">
         <button type="button" className={showTemplate ? 'button' : 'primary'} onClick={() => { setIntent(''); setShowTemplate(false); }}>{t('apiVerified')}</button>
         <button type="button" className={showTemplate ? 'primary' : 'button'} onClick={() => { setIntent(''); setShowTemplate(true); }}>{t('apiMock')}</button>
@@ -163,6 +162,5 @@ export function ApiBuilder({ endpoint, base, root, choice, t }: {
             <p className="api-help">{t('apiBinaryResponse')}</p>}
         </section>
       </div>}
-    </>}
   </>;
 }

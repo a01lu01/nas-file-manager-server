@@ -314,3 +314,36 @@ dialog:has(.api-editor) { width: 640px; }
 .api-editor .api-copy { display: inline-flex; gap: 8px; align-items: center; margin-inline-end: 10px; }
 .api-editor .api-help { font-size: 13px; }
 .api-center form .api-actions { margin-top: 12px; }
+
+.api-editor {
+  --policy-border: #e2e6ee;
+  --policy-muted: #5d6678;
+  --policy-warning: #a35014;
+}
+.api-policy {
+  margin: 12px 0 4px;
+  min-width: 0;
+  font-size: 14px;
+}
+.api-policy fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.api-policy legend, .api-policy summary { padding: 0; font-weight: 600; overflow-wrap: anywhere; line-height: 1.7; }
+.api-policy .api-app-state { margin-inline-start: 6px; vertical-align: middle; }
+.api-policy .api-help, .api-editor > fieldset > .api-help { margin: 6px 0 0; line-height: 1.6; color: var(--policy-muted, #5d6678); }
+.api-policy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; margin: 6px 0; }
+.api-policy-grid .api-check { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; cursor: pointer; }
+.api-policy-warning { font-size: 13px; color: var(--policy-warning); margin: 6px 0; line-height: 1.6; }
+.api-policy-exceptions { margin: 16px 0 6px; padding: 12px 0; border-block: 1px solid var(--policy-border); }
+.api-policy summary { cursor: pointer; }
+.api-policy-picker { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin: 12px 0; }
+.api-editor .api-policy-picker .api-application-search { flex: 1 1 220px; min-width: 0; margin: 0; }
+.api-policy-picker select { max-width: 100%; text-overflow: ellipsis; }
+.api-policy .api-policy-rule { margin-top: 12px; border: 1px solid var(--policy-border); padding: 8px 12px; border-radius: 8px; }
+.api-policy-rule legend { padding: 0 5px; }
+.api-policy-rule .api-actions { justify-content: space-between; }
+:root[data-theme='dark'] .api-editor { --policy-border: #323a50; --policy-muted: #a7b0c5; --policy-warning: #efb47c; }
+:root[data-theme='dark'] .api-editor select { background: #111520; border-color: #2c3347; color: #e6e9f2; }
+@media (max-width: 620px) {
+  .api-policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .api-policy-grid .api-check { min-height: 44px; }
+  .api-policy-picker button { flex: 1 0 auto; justify-content: center; }
+}

@@ -9,7 +9,8 @@ import { translator, type Language, type Translate } from './i18n';
 import './api-center.css';
 
 import type { Choice } from './api-flow';
-import { grantIssue, grantOptions, reviewDraft, rights, rootTitle, type Registry, type Application, type Change } from './api-scope';
+import { ApiMountPolicy } from './ApiMountPolicy';
+import { normalizeRegistry, grantIssue, grantOptions, reviewDraft, rights, rootTitle, type Registry, type Application, type Change } from './api-scope';
 interface Draft extends Application { existing: boolean }
 type Section = 'start' | 'reference' | 'apps';
 
@@ -66,6 +67,16 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
             <span className={'api-app-state' + (app.enabled ? ' api-app-enabled' : '')}>{t(app.enabled ? 'apiEnabled' : 'apiDisabled')}</span>
           </div>
           {app.show_mounts && <p className="api-help">{t('apiShowMounts')}</p>}
+          {app.mount_policy && <dl className="api-app-grants">
+            <div><dt>{t('apiGlobalRights')}</dt><dd>{app.mount_policy.permissions.length ?
+              app.mount_policy.permissions.map(right => <span key={right}>{t('apiPermission_' + right)}</span>) :
+              <span>{t('apiNoDefault')}</span>}</dd></div>
+            {app.mount_policy.overrides.map(g => <div key={g.root_id}>
+              <dt>{t('apiException')} · {labels.get(g.root_id) ?? g.root_id}</dt>
+              <dd>{g.permissions.length ? g.permissions.map(item => <span key={item}>{t('apiPermission_' + item)}</span>) :
+                <span>{t('apiBlocked')}</span>}</dd>
+            </div>)}
+          </dl>}
           {app.grants?.length ? <dl className="api-app-grants">
             {app.grants.map(grant => <div key={grant.root_id}>
               <dt>{labels.get(grant.root_id) ?? grant.root_id}</dt>
@@ -114,14 +125,15 @@ export function ApiCenter({ language }: { language: Language }) {
   const labelValid = !!draft && draft.label.trim().length > 0 && new TextEncoder().encode(draft.label.trim()).length <= 256 && !/[\u0000\r\n]/.test(draft.label);
   const invalid = draft?.grants?.some(g => !!grantIssue(roots.find(r => r.id === g.root_id), g.permissions));
   const missing = draft?.grants?.filter(g => !roots.some(r => r.id === g.root_id)) ?? [];
-  const selectedMount = registry?.browse_only?.find(root => root.id === picker);
+  const mounted = roots.filter(root => root.mounted);
+  const standalone = roots.filter(root => !root.mounted);
   const disabling = draft?.existing && !draft.enabled && JSON.stringify(draft.grants) === JSON.stringify(original.current?.grants);
-  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && (!!draft.grants?.length || !!draft.show_mounts || (draft.existing && !draft.enabled));
+  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && (!!draft.grants?.length || !!draft.show_mounts || !!draft.mount_policy?.permissions.length || !!draft.mount_policy?.overrides.some(g => g.permissions.length) || draft.existing);
 
   useEffect(() => {
     const controller = new AbortController();
     request<Registry>('admin/applications', { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) { setRegistry(value); setLoadError(''); } })
+      .then(value => { if (!controller.signal.aborted) { setRegistry(normalizeRegistry(value)); setLoadError(''); } })
       .catch(failure => { if (!controller.signal.aborted) setLoadError(reason(failure)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -146,7 +158,7 @@ export function ApiCenter({ language }: { language: Language }) {
     original.current = app;
     setChanges([]);
     setDraft(app ? { ...app, grants: app.grants ?? [], existing: true } :
-      { id: '', label: '', enabled: true, show_mounts: false, managed: true, grants: [], existing: false });
+      { id: '', label: '', enabled: true, show_mounts: false, mount_policy: { permissions: [], overrides: [] }, managed: true, grants: [], existing: false });
   }
 
   function toggle(root: string, permission: string) {
@@ -168,12 +180,12 @@ export function ApiCenter({ language }: { language: Language }) {
     setBusy(true);
     setSaveError('');
     try {
-      const { id, enabled, grants, show_mounts = false } = app;
+      const { id, enabled, grants, mount_policy, show_mounts = false } = app;
       const label = app.label.trim();
       const result = await post<{ revision: string; key?: string }>('admin/applications',
-        { revision: registry.revision, id, label, enabled, grants, show_mounts, rotate, existing }, controller.signal);
+        { revision: registry.revision, id, label, enabled, grants, mount_policy, show_mounts, rotate, existing }, controller.signal);
       if (controller.signal.aborted) return;
-      const next = { id, label, enabled, grants, show_mounts, managed: true };
+      const next = { id, label, enabled, grants, mount_policy, show_mounts, managed: true };
       setRegistry({ ...registry, revision: result.revision, applications: existing ?
         registry.applications.map(current => current.id === id ? next : current) : [...registry.applications, next] });
       setDraft(undefined);
@@ -209,7 +221,7 @@ export function ApiCenter({ language }: { language: Language }) {
     mutation.current = controller;
     setBusy(true);
     try {
-      const fresh = await request<Registry>('admin/applications', { signal: controller.signal });
+      const fresh = normalizeRegistry(await request<Registry>('admin/applications', { signal: controller.signal }));
       if (controller.signal.aborted) return;
       setRegistry(fresh);
       setLoadError('');
@@ -261,7 +273,7 @@ export function ApiCenter({ language }: { language: Language }) {
     {draft ? <Modal title={t(draft.existing ? 'apiEditAccess' : 'apiAdd')} busy={busy} t={t} onClose={closeEditor}>
       <form className="api-editor" onSubmit={event => { event.preventDefault(); if (draftValid && !saveBlocked) void save(draft, draft.existing); }}>
         {changes.map(change => <div key={change.field} className="api-result">
-          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field === 'show_mounts' ? t('apiShowMounts') : change.field}</strong>
+          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field === 'show_mounts' ? t('apiShowMounts') : change.field === 'mount_policy' ? t('apiGlobalRights') : change.field}</strong>
           <p>{t('apiPrevious')} · {change.before || '—'}</p>
           <div className="api-actions">
             <button className="button" type="button" onClick={() => setChanges(changes.filter(c => c !== change))}>{t('apiUseServer')} · {change.remote || '—'}</button>
@@ -284,24 +296,27 @@ export function ApiCenter({ language }: { language: Language }) {
             </label>
           </div>
           <label className="api-check"><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />{t('apiEnableApplication')}</label>
+          {(mounted.length > 0 || !!draft.mount_policy?.overrides.length || !!draft.mount_policy?.permissions.length) && draft.mount_policy && <>
+          <ApiMountPolicy roots={mounted} policy={draft.mount_policy} t={t}
+            onChange={mount_policy => setDraft({ ...draft, mount_policy })} />
           <label className="api-check"><input type="checkbox" checked={!!draft.show_mounts}
             onChange={event => setDraft({ ...draft, show_mounts: event.target.checked })} />{t('apiShowMounts')}</label>
           <p className="api-help">{t('apiMountInfo')}</p>
-          <label className="api-application-search">{t('apiReadonlyMounts')}
+          </>}
+          {(standalone.length > 0 || missing.length > 0) && <>
+          <label className="api-application-search">{t('apiStandalone')}
             <select value={picker} onChange={event => setPicker(event.target.value)}>
               <option value="">{t('apiAllRoots')}</option>
-              {roots.map(root => <option key={root.id} value={root.id}>{rootTitle(root)}</option>)}
-              {registry?.browse_only?.map(root => <option key={root.id} value={root.id}>{t('apiBrowseOnly')} · {rootTitle(root)}</option>)}
+              {standalone.map(root => <option key={root.id} value={root.id}>{rootTitle(root)}</option>)}
             </select>
           </label>
-          <p className="api-help">{selectedMount && <strong>{t('apiBrowseOnly')} · </strong>}{t('apiScopeHelp')}</p>
           {picker && <p className="api-help">{t('apiRetainGrants')} · {draft.grants?.map(grant => { const item = roots.find(r => r.id === grant.root_id); return item ? rootTitle(item) : grant.root_id; }).join(', ') || '—'}</p>}
           {missing.map(grant => <div key={grant.root_id} className="api-result api-result-error">
             {grant.root_id} · {t('apiUnavailableRoot')}
             <button type="button" className="text-button" onClick={() => setDraft({ ...draft, grants: draft.grants?.filter(g => g !== grant) ?? [] })}>{t('apiRemoveGrant')}</button>
           </div>)}
           <div className="api-editor-roots">
-            {roots.filter(root => !picker || picker === root.id).map(root => <fieldset key={root.id}>
+            {standalone.filter(root => !picker || picker === root.id).map(root => <fieldset key={root.id}>
               <legend>{rootTitle(root)}</legend>
               <CopyValue value={root.id} label={t('apiCopyId')} t={t} />
               <small className="api-help">{t(root.available === false ? (root.mounted ? 'apiMountInactive' : 'apiUnavailableRoot') : rights(draft, root.id).length ? 'apiGranted' : 'apiReadyRoot')} {root.available !== false && root.read_only && t('apiReadOnly')}</small>
@@ -316,6 +331,7 @@ export function ApiCenter({ language }: { language: Language }) {
               {!root.mounted && !root.sharing_enabled && <p className="api-help">{t('apiSharingOff')}</p>}
             </fieldset>)}
           </div>
+          </>}
         </fieldset>
         {invalid && !disabling && picker && <GrantNote issue="apiFixGrants" t={t} />}
         {formError ? <ErrorMessage code={formError} t={t} /> : null}
@@ -327,7 +343,7 @@ export function ApiCenter({ language }: { language: Language }) {
       </form>
     </Modal> : null}
     {rotateId ? <Modal title={t('apiRotate')} busy={busy} t={t} onClose={closeEditor}>
-      {rotation ? <><p className="api-target-name">{rotation.label} · {rotation.id}</p><p className="api-help">{base} · {rotation.grants?.map(g => g.root_id).join(', ')}</p><p className="modal-description">{t('apiRotateHint')}</p></> :
+      {rotation ? <><p className="api-target-name">{rotation.label} · {rotation.id}</p><p className="api-help">{base} {rotation.mount_policy && ' · ' + t('apiGlobalRights') + ' · ' + rotation.mount_policy.permissions.length} {rotation.grants?.map(g => g.root_id).join(', ')}</p><p className="modal-description">{t('apiRotateHint')}</p></> :
         <p className="modal-description">{t('apiRotationUnavailable')}</p>}
       {formError ? <ErrorMessage code={formError} t={t} /> : null}
       {refreshAfterConflict ? <button className="button" type="button" disabled={loading} onClick={refreshEditor}>{t('refresh')}</button> : null}

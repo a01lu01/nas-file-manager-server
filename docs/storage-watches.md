@@ -192,4 +192,4 @@ sudo /usr/bin/python3 -I -B apply_storage_watches.py --container <容器名> --c
 
 ## 供 OA 使用的挂载目录
 
-0.2.4 构建 2 起，应用可以单独开启挂载目录清单。清单不提供文件权限。范围完全相同的有效监听绑定可复用于 API 根，按应用勾选列目录、读取、上传，无需新增一份 Docker 绑定。仅监听子树不会开放上层。操作与授权见[API 中心](0.2.4-api-center.md)和[服务账号检查](synology-access.md)。
+0.2.4 构建 3 起，应用可以单独开启挂载目录清单。清单不提供文件权限。范围完全相同的有效监听绑定可复用于 API 根，按密钥统一授权并允许逐个位置覆盖，无需新增一份 Docker 绑定。仅监听子树不会开放上层。操作与授权见[API 中心](0.2.4-api-center.md)和[服务账号检查](synology-access.md)。

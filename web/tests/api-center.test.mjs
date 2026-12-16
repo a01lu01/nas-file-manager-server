@@ -8,6 +8,8 @@ import { build } from 'esbuild';
 const entry = [
   "import React from 'react';",
   "import { renderToStaticMarkup } from 'react-dom/server';",
+  "import { ApiMountPolicy } from './src/ApiMountPolicy';",
+  "export function mountEditor(language, props) { return renderToStaticMarkup(React.createElement(ApiMountPolicy, {...props, t: text(language)})); }",
   "import { ApiBuilder } from './src/ApiBuilder';",
   "export function builder(language, props) { return renderToStaticMarkup(React.createElement(ApiBuilder, {...props, t: text(language)})); }",
   "import { ApiGettingStarted, ApiReference } from './src/ApiGuide';",
@@ -77,7 +79,6 @@ test('examples use the deployment path and documented HTTP operations', async ()
   for (const endpoint of apiEndpoints) {
     assert.ok(spec.paths['/api/v1/' + endpoint.path]?.[endpoint.method.toLowerCase()], endpoint.key);
     const snippet = curlExample(base, endpoint, 'oa-pilot');
-    if (endpoint.key === 'moveJob') { assert.equal(snippet, ''); continue; }
     assert.ok(snippet.includes(base) && snippet.includes('Bearer $NFM_API_KEY'), endpoint.key);
     if (endpoint.idempotency) assert.ok(snippet.includes('NFM_IDEMPOTENCY_KEY') && !snippet.includes('NFM_REQUEST_ID'), endpoint.key);
   }
@@ -279,8 +280,7 @@ test('reference examples stay localized, separate credential scopes and do not i
     const script = loaded.javaScriptExample(base, endpoint);
     const shell = curlExample(base, endpoint, 'example-root');
     assert.doesNotThrow(() => new AsyncFunction(script), endpoint.key);
-    if (endpoint.key === 'moveJob') assert.equal(script + shell, '');
-    else {
+    {
       assert.equal(spawnSync('/bin/sh',['-n'],{input:shell}).status, 0, endpoint.key);
       assert.ok(!script.includes('NFM_REQUEST_ID'));
       assert.ok(script.includes('X-Request-ID'));
@@ -303,11 +303,11 @@ test('mount catalogue is independent of file grants, including concurrent visibi
   const root = { id: 'api-mount-opaque', label: '资料', mounted: true, available: true,
     locations: [{ volume: '业务', path: '资料', directory: '' }], permissions: [], catalog_only: true, capabilities: [] };
   assert.equal(loaded.rootTitle(root), '业务/资料');
-  assert.deepEqual(loaded.grantOptions(root), ['list', 'read', 'upload']);
+  assert.deepEqual(loaded.grantOptions(root), ['list', 'read', 'upload', 'copy', 'move', 'delete', 'jobs', 'video_share']);
   for (const op of ['files', 'files/stat', 'upload', 'copy', 'delete', 'nas/files/acl']) {
     assert.deepEqual(loaded.rootForOperation([root], op), []);
   }
-  assert.equal(loaded.grantIssue(root, ['jobs', 'delete']), 'apiUnsupportedGrant');
+  assert.equal(loaded.grantIssue(root, ['jobs', 'delete']), '');
   assert.equal(loaded.grantIssue({ ...root, read_only: true }, ['upload']), 'apiReadOnly');
   assert.deepEqual(loaded.rootForOperation([{ ...root, catalog_only: false, capabilities: ['files.list'] }], 'files').map(r => r.id), [root.id]);
   const before = { id: 'oa', label: 'A', enabled: true, managed: true, show_mounts: true, grants: [] };
@@ -315,4 +315,41 @@ test('mount catalogue is independent of file grants, including concurrent visibi
   assert.equal(review.merged.show_mounts, false);
   assert.equal(review.merged.label, 'B');
   assert.equal(review.changes[0].chooseLocal(review.merged).show_mounts, true);
+});
+
+test('legacy exceptions stay explicit, empty blocks and restoring inheritance removes the entry', () => {
+  const id = 'api-mount-' + 'a'.repeat(32);
+  const old = { managed: true, grants: [{root_id:'local', permissions:['upload']}, {root_id:id, permissions:['read']}] };
+  const next = loaded.withPolicy(old, []);
+  assert.deepEqual(next.grants, [old.grants[0]]);
+  assert.deepEqual(next.mount_policy, {permissions:[], overrides:[old.grants[1]]});
+  const policy = { ...next.mount_policy, permissions: ['upload'] };
+  const blocked = loaded.overrideFor(policy, id, []);
+  assert.deepEqual(blocked.overrides[0].permissions, []);
+  assert.deepEqual(loaded.overrideFor(blocked,id), { permissions:['upload'], overrides:[] });
+  const review = loaded.reviewDraft(next,{...next,mount_policy:policy},{...next,mount_policy:blocked});
+  assert.deepEqual(review.merged.mount_policy,blocked);
+  assert.deepEqual(review.changes[0].chooseLocal(review.merged).mount_policy,policy);
+});
+
+test('eight global choices, override rendering and operation dependencies', () => {
+  for (const item of ['delete','move','copy']) {
+    const pick = loaded.togglePermission([],item);
+    assert.ok(pick.includes('jobs'));
+    assert.deepEqual(loaded.togglePermission(pick,'jobs'),[]);
+  }
+  assert.deepEqual(loaded.togglePermission([], 'video_share'),['list','read','video_share']);
+  assert.deepEqual(loaded.togglePermission(['list','read','video_share'],'read'),['list']);
+  const roots = [{id:'biz',label:'Office',available:true,mounted:true,capabilities:['jobs.move']}];
+  assert.equal(loaded.rootForOperation(roots,'move').length,1);
+  assert.equal(loaded.rootForOperation(roots,'delete').length,0);
+  for (const lang of ['zh-CN','zh-HK','en']) {
+    const policy = { permissions:['upload'], overrides:[] };
+    const html = loaded.mountEditor(lang, {roots, policy});
+    assert.equal((html.match(/type="checkbox"/g) || []).length,8);
+    const detail = loaded.mountEditor(lang,{roots,policy:loaded.overrideFor(policy,'biz',[])});
+    assert.equal((detail.match(/type="checkbox"/g) || []).length,16);
+    assert.ok(detail.includes(loaded.text(lang)('apiBlocked')));
+    assert.doesNotMatch(detail,/api(Global|Permission|Override|Restore|Blocked)/);
+  }
 });

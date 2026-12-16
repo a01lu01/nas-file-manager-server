@@ -2,7 +2,7 @@ import { API_PREFIX, query } from './api';
 import contract from './api-fields.json';
 
 export const apiGroups = ['read', 'upload', 'tasks', 'shares', 'accounts'] as const;
-export const appPermissions = ['list', 'read', 'upload', 'delete', 'copy', 'jobs', 'video_share'] as const;
+export const appPermissions = ['list', 'read', 'upload', 'copy', 'move', 'delete', 'jobs', 'video_share'] as const;
 export type AppPermission = typeof appPermissions[number];
 export type ProbeEndpoint = 'capabilities' | 'roots' | 'files' | 'files/stat' | 'nas/accounts/capabilities' | 'nas/shares/{share}/permissions' | 'nas/accounts/{name}' | 'nas/files/acl' | 'nas/accounts' | 'shares' | 'uploads' | 'uploads/{id}' | 'jobs' | 'jobs/{id}' | 'files/share' | 'shares/{id}/statistics';
 
@@ -44,7 +44,7 @@ const opening = { id: exampleId, state: 'completed', username: account.name, mai
 const operations: ApiEndpoint[] = [
   {
     key: 'capabilities', group: 'read', method: 'GET', path: 'capabilities', status: '200',
-    response: { api_version: 1, version: '0.2.4', build: '2', instance_id: 'example', nas_user_authentication: true, max_upload_bytes: 1073741824, max_chunk_bytes: 8388608, identity_model: 'explicit_service_delegation', capabilities: ['files.list', 'files.range', 'files.stat', 'uploads.http', 'jobs.copy', 'shares.create'] },
+    response: { api_version: 1, version: '0.2.4', build: '3', instance_id: 'example', nas_user_authentication: true, max_upload_bytes: 1073741824, max_chunk_bytes: 8388608, identity_model: 'explicit_service_delegation', capabilities: ['files.list', 'files.range', 'files.stat', 'uploads.http', 'jobs.copy', 'shares.create'] },
   },
   {
     key: 'roots', group: 'read', method: 'GET', path: 'roots', status: '200',
@@ -143,7 +143,7 @@ const operations: ApiEndpoint[] = [
     body: root => ({ root_id: root, share_id: exampleShareId }), response: { revoked: true },
   },
   {
-    key: 'moveJob', group: 'tasks', method: 'POST', path: 'file-moves', status: '202 / 200', idempotency: true,
+    key: 'moveJob', group: 'tasks', method: 'POST', path: 'file-moves', status: '202 / 200', permissions: ['move', 'jobs'], idempotency: true,
     body: root => ({ root_id: root, source_path: examplePath, source_version: exampleVersion, target_parent: 'Archive' }),
     response: { ...job, kind: 'move' },
   },
@@ -247,7 +247,6 @@ export function oneSegment(value: string) {
 }
 
 export function buildRequest(base: string, endpoint: ApiEndpoint, root: string, values?: RequestValues) {
-  if (endpoint.key === 'moveJob') return;
   const mock = {
     id: endpoint.path.startsWith('shares/') ? exampleShareId : exampleId, name: account.name, share: 'Example',
   };

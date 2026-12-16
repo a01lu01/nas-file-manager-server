@@ -67,7 +67,7 @@ export function advice(result: ProbeResult) {
 
 export function rootForOperation(roots: ApiRoot[], operation: string) {
   const caps: Record<string, string> = { files: 'files.list', 'files/stat': 'files.stat', 'files/share': 'shares.create',
-    upload: 'uploads.http', copy: 'jobs.copy', delete: 'jobs.delete' };
+    upload: 'uploads.http', copy: 'jobs.copy', move: 'jobs.move', delete: 'jobs.delete' };
   const cap = caps[operation];
   return roots.filter(root => !root.catalog_only && root.available !== false && (!cap || root.capabilities?.includes(cap)));
 }
@@ -99,7 +99,7 @@ export function initialOptions(selection: Choice): Options {
 
 const caps: Record<string, string> = { files: 'files.list', stat: 'files.stat', content: 'files.range',
   directories: 'uploads.http', registerUpload: 'uploads.http', getUpload: 'uploads.http', cancelUpload: 'uploads.http',
-  uploadChunk: 'uploads.http', completeUpload: 'uploads.http', copyJob: 'jobs.copy', deleteJob: 'jobs.delete' };
+  uploadChunk: 'uploads.http', completeUpload: 'uploads.http', copyJob: 'jobs.copy', moveJob: 'jobs.move', deleteJob: 'jobs.delete' };
 
 export function capability(e: ApiEndpoint) { return e.group === 'shares' ? 'shares.create' : caps[e.key]; }
 
@@ -137,7 +137,7 @@ export function filledRequest(e: ApiEndpoint, choice: Choice, opt: Options): Req
     return record;
   }
   if (key === 'job' || key === 'cancelJob') return job ? { path: { id: job.id } } : 'apiJobSource';
-  if (key === 'copyJob' || key === 'deleteJob') {
+  if (key === 'copyJob' || key === 'moveJob' || key === 'deleteJob') {
     if (!object) return 'apiSelectObject';
     const body = { root_id: id, source_path: path, source_version: entry.version };
     if (key === 'deleteJob') return { body };

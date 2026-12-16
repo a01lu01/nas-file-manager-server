@@ -238,7 +238,7 @@ OA 集成验收使用可丢弃的测试目录和专用测试账号，依次完�
 
 ### 创建和管理分享
 
-应用在「应用与密钥」按根取得独立的创建与管理分享授权。目录需已启用分享，并给该应用 `list`、`read` 和 `video_share`。凭应用密钥对已核对的文件版本发起 `POST /api/v1/files/share`，支持 `video`、`image` 和 `folder`。单视频初次分享可发布当前文件，已有当前发布版时沿用其版本。换版仍由具备发布权限的用户执行。
+应用在「应用与密钥」设置[全局权限或目录例外](0.2.4-api-center.md)，勾选创建与管理分享。目录需已启用分享，并给该应用 `list`、`read` 和 `video_share`。凭应用密钥对已核对的文件版本发起 `POST /api/v1/files/share`，支持 `video`、`image` 和 `folder`。单视频初次分享可发布当前文件，已有当前发布版时沿用其版本。换版仍由具备发布权限的用户执行。
 
 应用通过 `GET /api/v1/shares` 查询自己的链接，通过 `POST /api/v1/shares/{id}/access` 更改访问方式，按各类分享接口撤销。实际授权在创建、管理和公开访问时均由服务端检查。返回的完整 `url` 可直接复制，新地址由已有设置页确认。
 
@@ -264,7 +264,7 @@ API 中心增加 DSM 账号管理接口分组及示例。首批读取本地账�
       "user_prefix": "staff-",
       "groups": ["classroom"],
       "shares": ["Training"],
-      "applications": {"oa-pilot": ["read", "create", "groups"]},
+      "applications": {"oa-docs": ["read", "create", "groups"]},
       "welcome_mail": {
         "address": "mail.example.test:465",
         "from": "welcome@example.test",

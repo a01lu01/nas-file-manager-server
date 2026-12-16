@@ -298,3 +298,21 @@ test('reference examples stay localized, separate credential scopes and do not i
   const html = reference('zh-CN', { base, roots:[different], selection:ctx });
   assert.ok(!html.includes('wrong') && html.includes(ctx.entry.version) && !html.includes('API Sandbox'));
 });
+
+test('mount catalogue is independent of file grants, including concurrent visibility changes', () => {
+  const root = { id: 'api-mount-opaque', label: '资料', mounted: true, available: true,
+    locations: [{ volume: '业务', path: '资料', directory: '' }], permissions: [], catalog_only: true, capabilities: [] };
+  assert.equal(loaded.rootTitle(root), '业务/资料');
+  assert.deepEqual(loaded.grantOptions(root), ['list', 'read', 'upload']);
+  for (const op of ['files', 'files/stat', 'upload', 'copy', 'delete', 'nas/files/acl']) {
+    assert.deepEqual(loaded.rootForOperation([root], op), []);
+  }
+  assert.equal(loaded.grantIssue(root, ['jobs', 'delete']), 'apiUnsupportedGrant');
+  assert.equal(loaded.grantIssue({ ...root, read_only: true }, ['upload']), 'apiReadOnly');
+  assert.deepEqual(loaded.rootForOperation([{ ...root, catalog_only: false, capabilities: ['files.list'] }], 'files').map(r => r.id), [root.id]);
+  const before = { id: 'oa', label: 'A', enabled: true, managed: true, show_mounts: true, grants: [] };
+  const review = loaded.reviewDraft(before, { ...before, label: 'B' }, { ...before, show_mounts: false });
+  assert.equal(review.merged.show_mounts, false);
+  assert.equal(review.merged.label, 'B');
+  assert.equal(review.changes[0].chooseLocal(review.merged).show_mounts, true);
+});

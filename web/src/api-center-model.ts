@@ -44,11 +44,12 @@ const opening = { id: exampleId, state: 'completed', username: account.name, mai
 const operations: ApiEndpoint[] = [
   {
     key: 'capabilities', group: 'read', method: 'GET', path: 'capabilities', status: '200',
-    response: { api_version: 1, version: '0.2.4', build: '1', instance_id: 'example', nas_user_authentication: true, max_upload_bytes: 1073741824, max_chunk_bytes: 8388608, identity_model: 'explicit_service_delegation', capabilities: ['files.list', 'files.range', 'files.stat', 'uploads.http', 'jobs.copy', 'shares.create'] },
+    response: { api_version: 1, version: '0.2.4', build: '2', instance_id: 'example', nas_user_authentication: true, max_upload_bytes: 1073741824, max_chunk_bytes: 8388608, identity_model: 'explicit_service_delegation', capabilities: ['files.list', 'files.range', 'files.stat', 'uploads.http', 'jobs.copy', 'shares.create'] },
   },
   {
     key: 'roots', group: 'read', method: 'GET', path: 'roots', status: '200',
-    response: { roots: [{ id: 'example-root', label: 'Example folder', backend: 'delegated_local', read_only: false, monitoring: true, video_sharing: true, video_publishing: false, revision: exampleVersion, capabilities: ['files.list', 'files.stat', 'files.range', 'uploads.http', 'jobs.copy', 'shares.create'], permissions: ['list', 'read', 'copy', 'jobs', 'upload', 'video_share'] }] },
+    response: { roots: [{ id: 'example-root', label: 'Example folder', backend: 'delegated_local', read_only: false, monitoring: true, video_sharing: true, video_publishing: false, revision: exampleVersion, capabilities: ['files.list', 'files.stat', 'files.range', 'uploads.http', 'jobs.copy', 'shares.create'], permissions: ['list', 'read', 'copy', 'jobs', 'upload', 'video_share'] },
+      { id: 'api-mount-example', label: 'Reports', backend: 'delegated_local', read_only: false, revision: '', monitoring: false, video_sharing: false, video_publishing: false, mounted: true, available: true, catalog_only: true, locations: [{ volume: 'Office', path: 'Reports', directory: '' }], permissions: [], capabilities: [] }] },
   },
   {
     key: 'files', group: 'read', method: 'GET', path: 'files', status: '200', permissions: ['list'],

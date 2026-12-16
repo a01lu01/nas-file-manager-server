@@ -69,7 +69,7 @@ export function rootForOperation(roots: ApiRoot[], operation: string) {
   const caps: Record<string, string> = { files: 'files.list', 'files/stat': 'files.stat', 'files/share': 'shares.create',
     upload: 'uploads.http', copy: 'jobs.copy', delete: 'jobs.delete' };
   const cap = caps[operation];
-  return roots.filter(root => !cap || root.capabilities?.includes(cap));
+  return roots.filter(root => !root.catalog_only && root.available !== false && (!cap || root.capabilities?.includes(cap)));
 }
 
 export class RequestGate {

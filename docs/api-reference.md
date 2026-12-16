@@ -11,7 +11,7 @@ NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local
 认证、文件、任务和上传的详细契约随 OpenAPI 一同维护。[NAS 会话与文件语义](nas-user-web-preview.md)
 
 
-服务版本为 `0.2.4` 构建 1，沿用 `v1`。授权、上传及分享兼容性见 [API 中心更新说明](0.2.4-api-center.md)。机器定义随 `internal/server/openapi.json` 提供，也可在认证后读取 `/api/v1/openapi.json`。
+服务版本为 `0.2.4` 构建 2，沿用 `v1`。授权、上传及分享兼容性见 [API 中心更新说明](0.2.4-api-center.md)。机器定义随 `internal/server/openapi.json` 提供，也可在认证后读取 `/api/v1/openapi.json`。
 
 ## 1. 身份和响应
 
@@ -25,7 +25,7 @@ NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local
 | --- | --- |
 | `GET /healthz`、`GET /readyz` | 进程与数据库，返回版本／修订 |
 | `GET /api/v1/capabilities` | 当前主体可用能力、实例及执行身份模型 |
-| `GET /api/v1/roots` | 授权根及权限，返回根修订 |
+| `GET /api/v1/roots` | 授权根及可选挂载清单。`catalog_only: true` 仅用于展示，`capabilities` 与 `permissions` 均为空 |
 | `GET /api/v1/files` | `root`、`path`、`after`、`limit`，最多 200 项，按文件名码点排序 |
 | `GET /api/v1/files/stat` | `root`、`path`，返回大小、修改时间和版本 |
 | `GET /api/v1/files/content` | `root`、`path`、可选 `version`，标准 Range／ETag |
@@ -58,6 +58,8 @@ NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local
 任务区分 `queued`、`running`、`stopping`、`stopped`、`succeeded`、`failed`、`partial` 和 `needs_verification`。`confirmed_items/bytes` 统计已确认结果，`result.active_bytes/active_size` 表示当前临时复制进展。重复执行的新意图由调用方另发新幂等键。
 
 ## 4. 上传
+
+管理端 `POST /api/v1/admin/applications` 的 `show_mounts` 控制应用能否查看本实例当前和未来的 NAS 挂载名及卷内路径。创建时默认关闭，修改时省略沿用原值。`grants` 为全量，保留其他根的授权。`mounted: true` 的根支持 `list`、`read`、`upload`，按目录独立勾选。目录可见性不授予任何文件操作。`GET /roots` 的 `roots` 用于渲染全部入口，`volumes` 仅含能列目录的位置。`locations[].volume` 与 `locations[].path` 作展示，`id` 用于 `root` 或 `root_id`。以 `.` 为起点，不拼接卷名或 NAS 绝对路径。`available` 只反映本地绑定状态。`catalog_only`、`mounted` 和 `available` 是可选字段。
 
 应用 `upload` 还依赖授权根、Docker 绑定和容器实际服务身份的目录及文件权限。`GET /api/v1/roots` 不探测写入。首次部署和新增根时请参照[群晖部署与目录权限](synology-access.md)核对。`POST /api/v1/directories` 也需要 `upload`。
 

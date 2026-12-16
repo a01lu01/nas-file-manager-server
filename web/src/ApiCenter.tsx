@@ -9,7 +9,7 @@ import { translator, type Language, type Translate } from './i18n';
 import './api-center.css';
 
 import type { Choice } from './api-flow';
-import { grantIssue, reviewDraft, rights, rootTitle, type Registry, type Application, type Change } from './api-scope';
+import { grantIssue, grantOptions, reviewDraft, rights, rootTitle, type Registry, type Application, type Change } from './api-scope';
 interface Draft extends Application { existing: boolean }
 type Section = 'start' | 'reference' | 'apps';
 
@@ -48,7 +48,7 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
       <summary>{t('apiReadonlyMounts')} · {registry.roots.length}</summary>
       <p className="api-help">{t('apiScopeHelp')}</p>
       {registry.roots.map(root => <div key={root.id} className="api-scope-row">
-        <span>{rootTitle(root)}<small>{t(root.available === false ? 'apiUnavailableRoot' : root.read_only ? 'apiReadOnly' : 'apiReadyRoot')}</small></span>
+        <span>{rootTitle(root)}<small>{t(root.available === false ? (root.mounted ? 'apiMountInactive' : 'apiUnavailableRoot') : root.read_only ? 'apiReadOnly' : 'apiReadyRoot')}</small></span>
         <CopyValue value={root.id} label={t('apiCopyId')} t={t} />
       </div>)}
       {registry.browse_only?.map(root => <div key={root.id} className="api-scope-row">
@@ -65,6 +65,7 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
             <div><h3>{app.label}</h3><code>{app.id}</code></div>
             <span className={'api-app-state' + (app.enabled ? ' api-app-enabled' : '')}>{t(app.enabled ? 'apiEnabled' : 'apiDisabled')}</span>
           </div>
+          {app.show_mounts && <p className="api-help">{t('apiShowMounts')}</p>}
           {app.grants?.length ? <dl className="api-app-grants">
             {app.grants.map(grant => <div key={grant.root_id}>
               <dt>{labels.get(grant.root_id) ?? grant.root_id}</dt>
@@ -115,7 +116,7 @@ export function ApiCenter({ language }: { language: Language }) {
   const missing = draft?.grants?.filter(g => !roots.some(r => r.id === g.root_id)) ?? [];
   const selectedMount = registry?.browse_only?.find(root => root.id === picker);
   const disabling = draft?.existing && !draft.enabled && JSON.stringify(draft.grants) === JSON.stringify(original.current?.grants);
-  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && !!draft.grants?.length;
+  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && (!!draft.grants?.length || !!draft.show_mounts || (draft.existing && !draft.enabled));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,7 +146,7 @@ export function ApiCenter({ language }: { language: Language }) {
     original.current = app;
     setChanges([]);
     setDraft(app ? { ...app, grants: app.grants ?? [], existing: true } :
-      { id: '', label: '', enabled: true, managed: true, grants: [], existing: false });
+      { id: '', label: '', enabled: true, show_mounts: false, managed: true, grants: [], existing: false });
   }
 
   function toggle(root: string, permission: string) {
@@ -167,12 +168,12 @@ export function ApiCenter({ language }: { language: Language }) {
     setBusy(true);
     setSaveError('');
     try {
-      const { id, enabled, grants } = app;
+      const { id, enabled, grants, show_mounts = false } = app;
       const label = app.label.trim();
       const result = await post<{ revision: string; key?: string }>('admin/applications',
-        { revision: registry.revision, id, label, enabled, grants, rotate, existing }, controller.signal);
+        { revision: registry.revision, id, label, enabled, grants, show_mounts, rotate, existing }, controller.signal);
       if (controller.signal.aborted) return;
-      const next = { id, label, enabled, grants, managed: true };
+      const next = { id, label, enabled, grants, show_mounts, managed: true };
       setRegistry({ ...registry, revision: result.revision, applications: existing ?
         registry.applications.map(current => current.id === id ? next : current) : [...registry.applications, next] });
       setDraft(undefined);
@@ -260,7 +261,7 @@ export function ApiCenter({ language }: { language: Language }) {
     {draft ? <Modal title={t(draft.existing ? 'apiEditAccess' : 'apiAdd')} busy={busy} t={t} onClose={closeEditor}>
       <form className="api-editor" onSubmit={event => { event.preventDefault(); if (draftValid && !saveBlocked) void save(draft, draft.existing); }}>
         {changes.map(change => <div key={change.field} className="api-result">
-          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field}</strong>
+          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field === 'show_mounts' ? t('apiShowMounts') : change.field}</strong>
           <p>{t('apiPrevious')} · {change.before || '—'}</p>
           <div className="api-actions">
             <button className="button" type="button" onClick={() => setChanges(changes.filter(c => c !== change))}>{t('apiUseServer')} · {change.remote || '—'}</button>
@@ -283,6 +284,9 @@ export function ApiCenter({ language }: { language: Language }) {
             </label>
           </div>
           <label className="api-check"><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />{t('apiEnableApplication')}</label>
+          <label className="api-check"><input type="checkbox" checked={!!draft.show_mounts}
+            onChange={event => setDraft({ ...draft, show_mounts: event.target.checked })} />{t('apiShowMounts')}</label>
+          <p className="api-help">{t('apiMountInfo')}</p>
           <label className="api-application-search">{t('apiReadonlyMounts')}
             <select value={picker} onChange={event => setPicker(event.target.value)}>
               <option value="">{t('apiAllRoots')}</option>
@@ -291,7 +295,7 @@ export function ApiCenter({ language }: { language: Language }) {
             </select>
           </label>
           <p className="api-help">{selectedMount && <strong>{t('apiBrowseOnly')} · </strong>}{t('apiScopeHelp')}</p>
-          {picker && <p className="api-help">{t('apiRetainGrants')} · {draft.grants?.map(grant => grant.root_id).join(', ') || '—'}</p>}
+          {picker && <p className="api-help">{t('apiRetainGrants')} · {draft.grants?.map(grant => { const item = roots.find(r => r.id === grant.root_id); return item ? rootTitle(item) : grant.root_id; }).join(', ') || '—'}</p>}
           {missing.map(grant => <div key={grant.root_id} className="api-result api-result-error">
             {grant.root_id} · {t('apiUnavailableRoot')}
             <button type="button" className="text-button" onClick={() => setDraft({ ...draft, grants: draft.grants?.filter(g => g !== grant) ?? [] })}>{t('apiRemoveGrant')}</button>
@@ -300,16 +304,16 @@ export function ApiCenter({ language }: { language: Language }) {
             {roots.filter(root => !picker || picker === root.id).map(root => <fieldset key={root.id}>
               <legend>{rootTitle(root)}</legend>
               <CopyValue value={root.id} label={t('apiCopyId')} t={t} />
-              <small className="api-help">{t(rights(draft, root.id).length ? 'apiGranted' : 'apiReadyRoot')} {root.read_only && t('apiReadOnly')}</small>
-              <div className="api-permissions">{[...new Set([...appPermissions, ...rights(draft, root.id)])].map(permission => {
+              <small className="api-help">{t(root.available === false ? (root.mounted ? 'apiMountInactive' : 'apiUnavailableRoot') : rights(draft, root.id).length ? 'apiGranted' : 'apiReadyRoot')} {root.available !== false && root.read_only && t('apiReadOnly')}</small>
+              <div className="api-permissions">{[...new Set([...grantOptions(root), ...rights(draft, root.id)])].map(permission => {
                 const checked = draft.grants?.some(grant => grant.root_id === root.id && grant.permissions.includes(permission)) ?? false;
-                const blocked = root.available === false || (permission === 'video_share' && !root.sharing_enabled) ||
+                const blocked = !grantOptions(root).includes(permission as AppPermission) || root.available === false || (permission === 'video_share' && !root.sharing_enabled) ||
                   (root.read_only && ['upload', 'copy', 'delete'].includes(permission));
                 return <label key={permission} className="api-check"><input type="checkbox" checked={checked} disabled={!!blocked && !checked}
                   onChange={() => toggle(root.id, permission)} />{appPermissions.includes(permission as AppPermission) ? t('apiPermission_' + permission) : permission}</label>;
               })}</div>
-              <GrantNote issue={grantIssue(root, rights(draft, root.id))} t={t} />
-              {!root.sharing_enabled && <p className="api-help">{t('apiSharingOff')}</p>}
+              {rights(draft, root.id).length > 0 && <GrantNote issue={grantIssue(root, rights(draft, root.id))} t={t} />}
+              {!root.mounted && !root.sharing_enabled && <p className="api-help">{t('apiSharingOff')}</p>}
             </fieldset>)}
           </div>
         </fieldset>

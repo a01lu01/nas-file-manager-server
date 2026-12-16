@@ -4,6 +4,8 @@ export interface ApiRoot {
   id: string;
   label: string;
   locations?: { volume: string; path: string; directory: string }[];
+  mounted?: boolean;
+  catalog_only?: boolean;
   read_only?: boolean;
   available?: boolean;
   sharing_enabled?: boolean;
@@ -11,7 +13,7 @@ export interface ApiRoot {
   capabilities?: string[];
 }
 export interface Grant { root_id: string; permissions: string[] }
-export interface Application { id: string; label: string; enabled: boolean; managed: boolean; grants: Grant[] | null }
+export interface Application { id: string; label: string; enabled: boolean; show_mounts?: boolean; managed: boolean; grants: Grant[] | null }
 export interface Registry {
   applications: Application[];
   roots: ApiRoot[];
@@ -26,12 +28,17 @@ export interface Registry {
 export function rootTitle(root: ApiRoot) {
   const paths = root.locations?.map(l => [l.volume.replace(/\/$/, ''), l.path].filter(Boolean).join('/') +
     (l.directory ? ' ↔ ' + l.directory : '')) ?? [];
+  if (root.mounted && paths.length) return paths.join(' · ');
   return [...paths, root.label !== root.id && root.label, root.id].filter(Boolean).join(' · ');
+}
+
+export function grantOptions(root: ApiRoot): readonly AppPermission[] {
+  return root.mounted ? ['list', 'read', 'upload'] : appPermissions;
 }
 
 export function grantIssue(root: ApiRoot | undefined, permissions: string[]) {
   if (!root || root.available === false) return 'apiUnavailableRoot';
-  if (permissions.some(permission => !appPermissions.includes(permission as AppPermission))) return 'apiUnsupportedGrant';
+  if (permissions.some(permission => !grantOptions(root).includes(permission as AppPermission))) return 'apiUnsupportedGrant';
   if (root.read_only && permissions.some(p => ['copy', 'delete', 'upload'].includes(p))) return 'apiReadOnly';
   if (permissions.some(p => ['copy', 'delete'].includes(p)) && !permissions.includes('jobs')) return 'apiJobsDependency';
   if (permissions.includes('video_share')) {
@@ -53,7 +60,7 @@ export function reviewDraft(before: Application, local: Application, remote?: Ap
   if (!remote?.managed || remote.id !== before.id) return undefined;
   const changes: Change[] = [];
   const merged = { ...local };
-  for (const field of ['label', 'enabled'] as const) {
+  for (const field of ['label', 'enabled', 'show_mounts'] as const) {
     if (before[field] === remote[field] || local[field] === remote[field]) continue;
     changes.push({ field, before: String(before[field]), local: String(local[field]), remote: String(remote[field]),
       chooseLocal: draft => ({ ...draft, [field]: local[field] }) });

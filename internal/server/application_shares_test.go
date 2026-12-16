@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/nas"
@@ -194,6 +195,44 @@ func TestAPIApplicationSharing(t *testing.T) {
 		map[string]string{"root_id": "test", "share_id": video.ID}, 200, nil)
 	call(http.MethodGet, urlPath(video.URL), "", nil, 404, nil)
 	call(http.MethodGet, urlPath(admin.URL), "", nil, 200, nil)
+
+	// Exercise the unified endpoints with the same app, without reading a
+	// customer's spreadsheet or assuming that a file is renderable.
+	for _, name := range []string{"行事历 12月+#%&.xlsx", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(f.root, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, name := range map[string]string{"video": file, "folder": folder, "image": folder + "/图.png", "office": "行事历 12月+#%&.xlsx", "file": "notes.txt"} {
+		t.Run(kind, func(t *testing.T) {
+			expires := time.Now().Add(time.Hour).UnixMilli()
+			create := fileShareInput{Root: "test", Path: name, Kind: kind, Version: version(name), NewLink: new(bool),
+				Rules: &fileShareRules{Mode: "registered", Passcode: "example-only", ExpiresMS: expires}}
+			headers := map[string]string{"Idempotency-Key": "confirmed-new-" + kind}
+			body, _ := call("POST", endpoint, key, create, 201, headers)
+			var result fileShareResult
+			if err := json.Unmarshal(body, &result); err != nil || result.Kind != kind || result.Reused || !result.PasscodeRequired || result.ExpiresMS != expires {
+				t.Fatal(kind, err)
+			}
+			query := url.Values{"root": {"test"}, "kind": {kind}, "version": {create.Version}, "path": {name}}
+			call("GET", endpoint+"?"+query.Encode(), key, nil, 200, nil)
+			headers["Idempotency-Key"] = "repeat-same-" + kind
+			call("POST", endpoint, key, create, 200, headers)
+			create.Rules.Passcode = "another-code"
+			headers["Idempotency-Key"] = "refuse-changes-" + kind
+			body, _ = call("POST", endpoint, key, create, 409, headers)
+			if !bytes.Contains(body, []byte("share_rules_conflict")) || bytes.Contains(body, []byte(result.URL)) {
+				t.Fatal(kind)
+			}
+			create.Rules.Passcode = "example-only"
+			call("POST", endpoint, key, create, 200, headers)
+			path := "/api/v1/shares/" + result.ID + "/revoke"
+			revoke := map[string]string{"kind": kind}
+			call("POST", path, f.key, revoke, 403, nil)
+			call("POST", path, key, revoke, 200, nil)
+			call("GET", urlPath(result.URL), "", nil, 404, nil)
+		})
+	}
 }
 
 func TestApplicationSharingPolicyDistinguishesNASAuthentication(t *testing.T) {

@@ -1,14 +1,14 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "NFM Server development API",
+    "title": "NFM Server API",
     "version": "0.2.4",
     "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Media-node leasing and output verification have separate worker credentials. Configured roots can retain confirmed-upload events with owner-scoped cursors. Optional Linux directory monitoring exposes bounded observations after caller-specific NAS read checks. External writes remain verification candidates. Media assessment and encoding are available only for explicitly configured directories and authorized workers. Monitoring includes retained filesystem changes and bounded write-notification coalescing. Change paths use current caller-specific directory listing permissions."
   },
   "servers": [
     {
-      "url": ".",
-      "description": "API host root or configured public_url path prefix"
+      "url": "../../",
+      "description": "Resolve against the online /api/v1/openapi.json document. For offline imports set the absolute origin plus deployment prefix (without /api/v1) here."
     }
   ],
   "security": [
@@ -286,7 +286,10 @@
                   "root_id": {
                     "type": "string"
                   },
-                  "keep_source": {"type": "boolean", "description": "Suppress any requested cleanup for this publication."},
+                  "keep_source": {
+                    "type": "boolean",
+                    "description": "Suppress any requested cleanup for this publication."
+                  },
                   "placement_id": {
                     "type": "string"
                   }
@@ -370,7 +373,8 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/file-moves": {
@@ -388,7 +392,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -456,7 +460,16 @@
             }
           }
         ],
-        "description": "Requires a NAS user session and jobs.move on the root. The server uses a no-replace rename and checks the original object at the destination. Other backends do not advertise this capability."
+        "description": "Requires a NAS user session and jobs.move on the root. The server uses a no-replace rename and checks the original object at the destination. Other backends do not advertise this capability.",
+        "security": [
+          {
+            "BrowserSession": []
+          },
+          {
+            "ClientSession": [],
+            "ClientID": []
+          }
+        ]
       }
     },
     "/.well-known/nas-file-manager": {
@@ -549,11 +562,128 @@
         "summary": "Read playback coverage and watch time",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "media": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "media": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "type": "string"
+                          },
+                          "viewer": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "plays": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "active_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "covered_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        },
+                        "required": [
+                          "media",
+                          "version",
+                          "title",
+                          "plays",
+                          "active_ms",
+                          "duration_ms",
+                          "covered_ms"
+                        ]
+                      }
+                    },
+                    "viewers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "media": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "type": "string"
+                          },
+                          "viewer": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "plays": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "active_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "covered_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        },
+                        "required": [
+                          "media",
+                          "version",
+                          "title",
+                          "plays",
+                          "active_ms",
+                          "duration_ms",
+                          "covered_ms"
+                        ]
+                      }
+                    },
+                    "days": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "media",
+                    "viewers",
+                    "days",
+                    "truncated"
+                  ]
                 }
               }
             }
@@ -569,7 +699,7 @@
             }
           }
         },
-        "description": "Only the share owner can read past playback. Sessions are grouped by asset and version.",
+        "description": "Authorised share manager with current root access. Sessions are grouped by asset and version.",
         "parameters": [
           {
             "name": "id",
@@ -720,11 +850,74 @@
         "summary": "Read the account administration policy",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "operations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "user_prefix": {
+                      "type": "string"
+                    },
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "shares": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "acl_roots": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label"
+                        ]
+                      }
+                    },
+                    "welcome_mail": {
+                      "type": "boolean"
+                    },
+                    "welcome_mail_includes_password": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "operations",
+                    "backend",
+                    "user_prefix",
+                    "groups",
+                    "shares",
+                    "acl_roots",
+                    "welcome_mail",
+                    "welcome_mail_includes_password"
+                  ]
                 }
               }
             }
@@ -748,11 +941,26 @@
         "summary": "List managed local DSM accounts",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NasAccount"
+                      }
+                    },
+                    "next_offset": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
                 }
               }
             }
@@ -791,11 +999,11 @@
         "summary": "Open a local DSM account and record the result",
         "responses": {
           "201": {
-            "description": "Successful response",
+            "description": "Recorded opening, potentially partial. Inspect state, account, mail and error_code.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AccountOpening"
                 }
               }
             }
@@ -806,6 +1014,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Recorded opening, potentially partial. Inspect state, account, mail and error_code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOpening"
                 }
               }
             }
@@ -867,11 +1085,11 @@
         "summary": "Check the recorded account opening and mail result",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AccountOpening"
                 }
               }
             }
@@ -906,11 +1124,11 @@
         "summary": "Read a local account identity and effective group membership",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NasAccount"
                 }
               }
             }
@@ -943,11 +1161,11 @@
         "summary": "Change one allowed DSM group membership",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NasAccount"
                 }
               }
             }
@@ -1007,11 +1225,11 @@
         "summary": "Modify selected account profile fields or reset a password",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NasAccount"
                 }
               }
             }
@@ -1073,11 +1291,57 @@
         "summary": "Read managed shared folder permission entries",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "share": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "type",
+                          "permission"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "enum": [
+                              "user",
+                              "group"
+                            ]
+                          },
+                          "permission": {
+                            "enum": [
+                              "ro",
+                              "rw",
+                              "na"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "scope": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "share",
+                    "revision",
+                    "entries",
+                    "scope"
+                  ]
                 }
               }
             }
@@ -1108,17 +1372,73 @@
         "summary": "Update an existing managed shared folder permission",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "share": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "type",
+                          "permission"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "enum": [
+                              "user",
+                              "group"
+                            ]
+                          },
+                          "permission": {
+                            "enum": [
+                              "ro",
+                              "rw",
+                              "na"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "scope": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "share",
+                    "revision",
+                    "entries",
+                    "scope"
+                  ]
                 }
               }
             }
           },
           "default": {
             "description": "Stable error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Reload the same share and review permission changes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1204,7 +1524,8 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       },
       "post": {
         "summary": "Save settings for the next restart",
@@ -1225,7 +1546,8 @@
           "412": {
             "description": "Configuration revision changed"
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/admin/applications": {
@@ -1233,7 +1555,88 @@
         "summary": "List delegated applications, permitted roots and current revision",
         "responses": {
           "200": {
-            "description": "Successful response"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    },
+                    "applications": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Application"
+                      }
+                    },
+                    "roots": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApplicationRoot"
+                      }
+                    },
+                    "browse_only": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "locations": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/RootLocation"
+                            }
+                          },
+                          "read_only": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label",
+                          "locations",
+                          "read_only"
+                        ]
+                      }
+                    },
+                    "account_operations": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "build": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "applications",
+                    "roots",
+                    "browse_only",
+                    "account_operations",
+                    "instance_id",
+                    "version",
+                    "build"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "description": "Stable error code",
@@ -1245,14 +1648,33 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       },
       "post": {
         "summary": "Create, pause or rotate an application",
-        "description": "Only a successful creation or rotation returns the API Key. Existing applications require existing=true.",
+        "description": "Administrator only. existing must match the current entry. Compare revision across the whole registry. Keys are returned once on registration or rotation. Rotation invalidates the old credential immediately.",
         "responses": {
           "200": {
-            "description": "Successful response"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "description": "Stable error code",
@@ -1265,12 +1687,83 @@
             }
           },
           "412": {
-            "description": "Configuration revision changed"
+            "description": "Reload registry and review each changed grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "201": {
-            "description": "Application created; copy the returned Key"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "key"
+                  ]
+                }
+              }
+            }
           }
-        }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  },
+                  "existing": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "rotate": {
+                    "type": "boolean"
+                  },
+                  "grants": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Grant"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "revision",
+                  "existing",
+                  "enabled",
+                  "grants"
+                ]
+              }
+            }
+          }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/shares/{id}/access": {
@@ -1289,7 +1782,34 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "passcode_required": {
+                      "type": "boolean"
+                    },
+                    "allow_download": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "revision",
+                    "passcode_required",
+                    "allow_download"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "description": "Stable error code",
@@ -1315,10 +1835,11 @@
                 "properties": {
                   "kind": {
                     "enum": [
-                      "image",
                       "video",
                       "folder",
-                      "office"
+                      "image",
+                      "office",
+                      "file"
                     ]
                   },
                   "mode": {
@@ -1340,7 +1861,22 @@
         "summary": "Revoke the caller's image share",
         "responses": {
           "200": {
-            "description": "Successful response"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "revoked"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "description": "Stable error code",
@@ -1382,11 +1918,52 @@
         "summary": "List automatic tasks authorized for media review",
         "description": "Returns items, total after filtering, pending across the selected authorized scope, and aggregate availability.",
         "parameters": [
-          {"name": "all", "in": "query", "schema": {"enum": ["0", "1"]}},
-          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1}},
-          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100}},
-          {"name": "q", "in": "query", "schema": {"type": "string"}},
-          {"name": "status", "in": "query", "schema": {"enum": ["pending", "approved", "rework", "failed"]}},
+          {
+            "name": "all",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "0",
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "pending",
+                "approved",
+                "rework",
+                "failed"
+              ]
+            }
+          },
           {
             "name": "root",
             "in": "query",
@@ -1736,7 +2313,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1764,7 +2341,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1782,17 +2359,63 @@
         "summary": "Capabilities of the current principal",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "api_version": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "build": {
+                      "type": "string"
+                    },
+                    "instance_id": {
+                      "type": "string"
+                    },
+                    "max_upload_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "max_chunk_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "identity_model": {
+                      "type": "string"
+                    },
+                    "nas_user_authentication": {
+                      "type": "boolean"
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "api_version",
+                    "version",
+                    "build",
+                    "instance_id",
+                    "max_upload_bytes",
+                    "max_chunk_bytes",
+                    "identity_model",
+                    "nas_user_authentication",
+                    "capabilities"
+                  ]
                 }
               }
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1861,6 +2484,12 @@
                             "items": {
                               "$ref": "#/components/schemas/ClientProtocolMapping"
                             }
+                          },
+                          "locations": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/RootLocation"
+                            }
                           }
                         },
                         "required": [
@@ -1892,7 +2521,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1909,17 +2538,43 @@
         "summary": "Bounded directory page ordered by filename codepoint",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FileInfo"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "next_after": {
+                      "type": "string"
+                    },
+                    "ordering": {
+                      "type": "string"
+                    },
+                    "video_mappings": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "more",
+                    "next_after",
+                    "ordering"
+                  ]
                 }
               }
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1990,7 +2645,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2023,7 +2678,7 @@
     "/api/v1/shares": {
       "get": {
         "summary": "List shares in authorized roots. Server administrators can manage shares from every account.",
-        "description": "Includes video and folder shares in currently authorized roots. Rows show the current target after checking read access. URLs are returned for active readable targets only. Use the existing owner-scoped revoke endpoints to revoke a link.",
+        "description": "Five file and folder kinds. Keep filters when passing next_after to after. Only active readable rows have URLs. Prefer the unified revoke endpoint.",
         "parameters": [
           {
             "name": "kind",
@@ -2063,35 +2718,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Share records ordered newest first",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "items"
-                  ],
                   "properties": {
                     "items": {
                       "type": "array",
-                      "maxItems": 24,
                       "items": {
                         "type": "object",
-                        "required": [
-                          "id",
-                          "root_id",
-                          "kind",
-                          "status",
-                          "created_ms",
-                          "expires_ms"
-                        ],
                         "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "root_id": {
-                            "type": "string"
-                          },
                           "kind": {
                             "enum": [
                               "video",
@@ -2101,12 +2738,11 @@
                               "file"
                             ]
                           },
-                          "status": {
-                            "enum": [
-                              "active",
-                              "expired",
-                              "revoked"
-                            ]
+                          "id": {
+                            "type": "string"
+                          },
+                          "root_id": {
+                            "type": "string"
                           },
                           "video_id": {
                             "type": "string"
@@ -2115,12 +2751,19 @@
                             "type": "string"
                           },
                           "path": {
-                            "type": "string",
-                            "description": "Relative path in the authorized root, when the public target can be read through this NAS session."
+                            "type": "string"
                           },
-                          "url": {
-                            "type": "string",
-                            "format": "uri"
+                          "status": {
+                            "type": "string"
+                          },
+                          "access_mode": {
+                            "type": "string"
+                          },
+                          "passcode_required": {
+                            "type": "boolean"
+                          },
+                          "allow_download": {
+                            "type": "boolean"
                           },
                           "created_ms": {
                             "type": "integer",
@@ -2129,14 +2772,29 @@
                           "expires_ms": {
                             "type": "integer",
                             "format": "int64"
+                          },
+                          "url": {
+                            "type": "string"
                           }
-                        }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "root_id",
+                          "status",
+                          "access_mode",
+                          "created_ms",
+                          "expires_ms"
+                        ]
                       }
                     },
                     "next_after": {
                       "type": "string"
                     }
-                  }
+                  },
+                  "required": [
+                    "items"
+                  ]
                 }
               }
             }
@@ -2151,13 +2809,18 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-application-grants": [
+          "list",
+          "read",
+          "video_share"
+        ]
       }
     },
     "/api/v1/files/share": {
       "get": {
         "summary": "Read share choices for a file or folder",
-        "description": "Options for an accessible file or folder. NAS readers may get their existing share. Video replacement choices require video management.",
+        "description": "Use a current version for every non-folder object. Folder links follow changing contents. Application keys cannot publish video replacements.",
         "parameters": [
           {
             "name": "root",
@@ -2220,7 +2883,12 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-application-grants": [
+          "list",
+          "read",
+          "video_share"
+        ]
       },
       "post": {
         "parameters": [
@@ -2235,7 +2903,7 @@
           }
         ],
         "summary": "Share an image or folder, or publish and share a video",
-        "description": "NAS sessions may create a share for a readable object in a share-enabled root. Ordinary creation returns an effective existing link for the same owner and object, with its actual rules. Explicit new_link requires rules and Idempotency-Key. Application keys retain independent delegated share grants.",
+        "description": "Use a current version for every non-folder object. Folder links follow changing contents. Application keys cannot publish video replacements.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2311,9 +2979,44 @@
                   },
                   "new_link": {
                     "type": "boolean",
-                    "default": false
+                    "description": "With an application key and rules, omitted creates a new link per intent. True requires rules. False permits reuse. Without rules, the previous link and its rules can be returned."
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "not": {
+                            "const": "folder"
+                          }
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "version"
+                      ]
+                    }
+                  },
+                  {
+                    "if": {
+                      "required": [
+                        "new_link"
+                      ],
+                      "properties": {
+                        "new_link": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "rules"
+                      ]
+                    }
+                  }
+                ]
               }
             }
           }
@@ -2348,8 +3051,23 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Idempotency conflict, changed target, or share_rules_conflict. Check the effective access policy before distribution.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-nfm-application-grants": [
+          "list",
+          "read",
+          "video_share"
+        ]
       }
     },
     "/api/v1/folder-shares/revoke": {
@@ -2388,9 +3106,12 @@
                   "type": "object",
                   "properties": {
                     "revoked": {
-                      "const": true
+                      "type": "boolean"
                     }
-                  }
+                  },
+                  "required": [
+                    "revoked"
+                  ]
                 }
               }
             }
@@ -2463,7 +3184,7 @@
             "description": "Unmodified"
           },
           "412": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2476,7 +3197,7 @@
             "description": "Unsatisfiable Range"
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2503,7 +3224,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2562,6 +3283,10 @@
               "maxLength": 128
             }
           }
+        ],
+        "x-nfm-application-grants": [
+          "delete",
+          "jobs"
         ]
       }
     },
@@ -2580,7 +3305,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2647,6 +3372,10 @@
               "maxLength": 128
             }
           }
+        ],
+        "x-nfm-application-grants": [
+          "copy",
+          "jobs"
         ]
       }
     },
@@ -2760,17 +3489,28 @@
         "summary": "Most recent 100 jobs owned by the current principal",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  },
+                  "required": [
+                    "jobs"
+                  ]
                 }
               }
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2807,7 +3547,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2844,7 +3584,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2871,7 +3611,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2886,6 +3626,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid field. Missing and null size_bytes cannot create an upload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -2907,7 +3657,8 @@
                   "size_bytes": {
                     "type": "integer",
                     "format": "int64",
-                    "minimum": 0
+                    "minimum": 0,
+                    "description": "Required, including 0 for an empty file. Check max_upload_bytes and proxy limits."
                   }
                 },
                 "required": [
@@ -2931,6 +3682,9 @@
               "maxLength": 128
             }
           }
+        ],
+        "x-nfm-application-grants": [
+          "upload"
         ]
       },
       "get": {
@@ -2946,58 +3700,13 @@
                     "uploads": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "root_id": {
-                            "type": "string"
-                          },
-                          "path": {
-                            "type": "string"
-                          },
-                          "temporary_path": {
-                            "type": "string",
-                            "description": "Service-managed relative path. HTTP uploads use the content endpoint."
-                          },
-                          "expected_size": {
-                            "type": "integer",
-                            "format": "int64"
-                          },
-                          "state": {
-                            "enum": [
-                              "preparing",
-                              "registered",
-                              "receiving",
-                              "ready",
-                              "committing",
-                              "cancelling",
-                              "completed",
-                              "cancelled",
-                              "failed",
-                              "needs_verification"
-                            ]
-                          },
-                          "final_path": {
-                            "type": "string"
-                          },
-                          "error_code": {
-                            "type": "string"
-                          },
-                          "created_ms": {
-                            "type": "integer",
-                            "format": "int64"
-                          },
-                          "updated_ms": {
-                            "type": "integer",
-                            "format": "int64"
-                          }
-                        },
-                        "description": "Durable upload metadata. Query the individual upload for its current confirmed offset."
+                        "$ref": "#/components/schemas/UploadRecord"
                       }
                     }
-                  }
+                  },
+                  "required": [
+                    "uploads"
+                  ]
                 }
               }
             }
@@ -3042,7 +3751,8 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-application-grants": []
       }
     },
     "/api/v1/uploads/{id}": {
@@ -3070,7 +3780,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3107,7 +3817,17 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "On offset_mismatch read current received_bytes before resuming.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3138,7 +3858,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Send raw bytes with a known Content-Length, at most 8 MiB per request."
       }
     },
     "/api/v1/uploads/{id}/complete": {
@@ -3166,7 +3887,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3203,7 +3924,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3230,7 +3951,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3239,7 +3960,8 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/openapi.json": {
@@ -3257,7 +3979,7 @@
             }
           },
           "default": {
-            "description": "Successful response",
+            "description": "Request failed. A proxy or range error may have no JSON body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3553,7 +4275,10 @@
               }
             }
           }
-        }
+        },
+        "x-nfm-application-grants": [
+          "upload"
+        ]
       }
     },
     "/api/v1/service": {
@@ -5437,7 +6162,7 @@
         },
         "responses": {
           "200": {
-            "description": "Link revoked",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
@@ -5446,7 +6171,10 @@
                     "revoked": {
                       "type": "boolean"
                     }
-                  }
+                  },
+                  "required": [
+                    "revoked"
+                  ]
                 }
               }
             }
@@ -5462,7 +6190,7 @@
     },
     "/s/{token}": {
       "get": {
-        "summary": "Open a stable video or dynamic folder share",
+        "summary": "Visitor page for video, image, folder, Office or other file. Use the public share origin, never send an application key.",
         "security": [],
         "parameters": [
           {
@@ -5516,6 +6244,32 @@
                 "schema": {
                   "type": "string"
                 }
+              }
+            },
+            "headers": {
+              "X-NFM-Playback": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Optional, authorized video response only."
+              },
+              "X-NFM-Download": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Optional, authorized video response only."
+              },
+              "X-NFM-Filename": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Optional, authorized video response only."
+              },
+              "X-NFM-Publication": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Optional, authorized video response only."
               }
             }
           },
@@ -5644,12 +6398,19 @@
             "description": "Session or asset unavailable"
           },
           "416": {
-            "description": "Invalid range"
+            "description": "Range not satisfiable"
           },
           "429": {
             "description": "Playback capacity reached"
+          },
+          "403": {
+            "description": "Visitor access required"
+          },
+          "412": {
+            "description": "Publication changed"
           }
-        }
+        },
+        "description": "Temporary visitor stream. Resolve X-NFM-Playback relative to the share page. Visitor authorization and a current version are required. One byte range only."
       }
     },
     "/api/v1/videos/{id}/encoding/checks": {
@@ -5811,39 +6572,181 @@
     "/api/v1/admin/media-center/storage": {
       "get": {
         "summary": "Preview private output accounting and reclamation as administrator",
-        "parameters": [{"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}}],
-        "responses": {"200": {"description": "Up to 25 items with retention reasons and proofs for eligible attempts"}, "403": {"description": "Administrator required"}}
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 25 items with retention reasons and proofs for eligible attempts"
+          },
+          "403": {
+            "description": "Administrator required"
+          }
+        },
+        "x-nfm-audience": "administrator"
       },
       "post": {
         "summary": "Recheck and release one eligible private output only",
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {
-          "type": "object", "required": ["task", "attempt", "proof", "confirm"],
-          "properties": {"task": {"type": "string"}, "attempt": {"type": "string"}, "proof": {"type": "string"}, "confirm": {"enum": [true]}}
-        }}}},
-        "responses": {"200": {"description": "Capacity released"}, "412": {"description": "Refresh the preview before retrying"}}
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "task",
+                  "attempt",
+                  "proof",
+                  "confirm"
+                ],
+                "properties": {
+                  "task": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "string"
+                  },
+                  "proof": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Capacity released"
+          },
+          "412": {
+            "description": "Refresh the preview before retrying"
+          }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/admin/media-center/history": {
       "post": {
         "summary": "Register history metadata or preview, start, pause, resume and stop a batch",
         "description": "Uses effective rules and an exact version snapshot. A start requires a fresh preview proof. Stopping prevents new batch leases and preserves active work.",
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {
-          "type": "object", "required": ["root", "directory", "action"],
-          "properties": {"root": {"type": "string"}, "directory": {"type": "string"}, "action": {"enum": ["preview", "start", "start_page", "stop", "pause", "resume", "discover", "cancel_scan"]},
-          "page": {"type": "integer", "minimum": 0, "maximum": 100}, "confirm": {"type": "boolean"}, "proof": {"type": "string"}}
-        }}}},
-        "responses": {"200": {"description": "Preview or confirmed batch state"}, "412": {"description": "Stale preview or pending restart"}}
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root",
+                  "directory",
+                  "action"
+                ],
+                "properties": {
+                  "root": {
+                    "type": "string"
+                  },
+                  "directory": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "preview",
+                      "start",
+                      "start_page",
+                      "stop",
+                      "pause",
+                      "resume",
+                      "discover",
+                      "cancel_scan"
+                    ]
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  },
+                  "proof": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview or confirmed batch state"
+          },
+          "412": {
+            "description": "Stale preview or pending restart"
+          }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/media-tasks/{id}/retry-mail": {
       "post": {
         "summary": "Explicitly requeue one uncertain review email as administrator",
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {
-          "type": "object", "required": ["root_id", "mail_stamp", "confirm"],
-          "properties": {"root_id": {"type": "string"}, "mail_stamp": {"type": "integer"}, "confirm": {"enum": [true]}}
-        }}}},
-        "responses": {"200": {"description": "Review email queued without re-encoding"}, "412": {"description": "Delivery state or review changed"}}
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "root_id",
+                  "mail_stamp",
+                  "confirm"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "mail_stamp": {
+                    "type": "integer"
+                  },
+                  "confirm": {
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Review email queued without re-encoding"
+          },
+          "412": {
+            "description": "Delivery state or review changed"
+          }
+        }
       }
     },
     "/api/v1/admin/media-center": {
@@ -5861,7 +6764,12 @@
           {
             "name": "watch",
             "in": "query",
-            "schema": { "type": "string", "enum": ["1"] },
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
             "description": "An active dashboard requests faster sampling on the next heartbeat. Each snapshot retains its own valid_seconds."
           }
         ],
@@ -5872,7 +6780,8 @@
           "403": {
             "description": "Administrator required"
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       },
       "post": {
         "summary": "Administer worker policies, per-node keys, presets and queue",
@@ -5936,11 +6845,16 @@
           "409": {
             "description": "Conflict"
           }
-        }
+        },
+        "x-nfm-audience": "administrator"
       }
     },
     "/api/v1/media-checks/claim": {
-      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        }
+      ],
       "post": {
         "summary": "Claim an eligible verification task using a configured worker key",
         "description": "A two-minute lease uses the manager's authorizations for manual tasks. Workers advertising assessments and the exact configured profile may receive a source-only lease under an enabled processing scope. Manual jobs are preferred. An empty queue or a full node returns 204 with Retry-After.",
@@ -5954,7 +6868,11 @@
             "name": "X-NFM-Work-Bytes",
             "in": "header",
             "description": "Available input and output payload bytes after local reservations. Oversized tasks remain available to other workers.",
-            "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "requestBody": {
@@ -6015,7 +6933,9 @@
     },
     "/api/v1/media-checks/{id}/renew": {
       "parameters": [
-        {"$ref":"#/components/parameters/MediaNodeHeader"},
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        },
         {
           "$ref": "#/components/parameters/MediaCheckID"
         }
@@ -6074,7 +6994,9 @@
     },
     "/api/v1/media-checks/{id}/report": {
       "parameters": [
-        {"$ref":"#/components/parameters/MediaNodeHeader"},
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        },
         {
           "$ref": "#/components/parameters/MediaCheckID"
         }
@@ -6136,7 +7058,9 @@
     },
     "/api/v1/media-checks/{id}/output": {
       "parameters": [
-        {"$ref":"#/components/parameters/MediaNodeHeader"},
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        },
         {
           "$ref": "#/components/parameters/MediaCheckID"
         },
@@ -6206,7 +7130,9 @@
     },
     "/api/v1/media-checks/{id}/output/content": {
       "parameters": [
-        {"$ref":"#/components/parameters/MediaNodeHeader"},
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        },
         {
           "$ref": "#/components/parameters/MediaCheckID"
         },
@@ -6299,7 +7225,9 @@
     },
     "/api/v1/media-checks/{id}/inputs/{input}": {
       "parameters": [
-        {"$ref":"#/components/parameters/MediaNodeHeader"},
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        },
         {
           "$ref": "#/components/parameters/MediaCheckID"
         },
@@ -6385,11 +7313,19 @@
         "summary": "Revoke a share by kind and stored owner",
         "responses": {
           "200": {
-            "description": "Share revoked",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "revoked"
+                  ]
                 }
               }
             }
@@ -6447,11 +7383,11 @@
         "summary": "Enable or disable a managed DSM account",
         "responses": {
           "200": {
-            "description": "Confirmed account state",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NasAccount"
                 }
               }
             }
@@ -6507,11 +7443,45 @@
         "summary": "Read DSM file and subdirectory ACL in a configured root",
         "responses": {
           "200": {
-            "description": "ACL, inheritance, revision and object version",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "acl": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "is_inherited": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "change_permission": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "directory": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "acl",
+                    "is_inherited",
+                    "change_permission",
+                    "revision",
+                    "version",
+                    "directory"
+                  ]
                 }
               }
             }
@@ -6742,7 +7712,11 @@
       }
     },
     "/api/v1/media-worker/gallery-images/claim": {
-      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        }
+      ],
       "post": {
         "summary": "Claim one bounded gallery image task",
         "parameters": [
@@ -6750,7 +7724,11 @@
             "name": "X-NFM-Work-Bytes",
             "in": "header",
             "description": "Maximum image input size after reserving JPEG output space.",
-            "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -6781,7 +7759,11 @@
       }
     },
     "/api/v1/media-worker/gallery-images/{id}/source": {
-      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        }
+      ],
       "get": {
         "summary": "Receive the pinned source for this image lease",
         "responses": {
@@ -6828,7 +7810,11 @@
       }
     },
     "/api/v1/media-worker/gallery-images/{id}/result": {
-      "parameters": [{"$ref":"#/components/parameters/MediaNodeHeader"}],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        }
+      ],
       "put": {
         "summary": "Return the generated JPEG for the lease",
         "responses": {
@@ -6968,11 +7954,166 @@
         },
         "security": []
       }
+    },
+    "/api/v1/admin/settings/folders": {
+      "get": {
+        "summary": "List subfolders of a storage mount",
+        "description": "Internal administrator operation. Not for application credentials.",
+        "responses": {
+          "default": {
+            "description": "Administrative request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "folders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "folders",
+                    "more"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "volume_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "root_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-nfm-audience": "administrator"
+      }
+    },
+    "/api/v1/admin/settings/restart": {
+      "post": {
+        "summary": "Apply saved settings and restart",
+        "description": "Internal administrator operation. Not for application credentials.",
+        "responses": {
+          "default": {
+            "description": "Administrative request failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "accepted"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "receipt": {
+                    "type": "string"
+                  },
+                  "authorize_watches": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "raise_watch_limit": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "receipt"
+                ]
+              }
+            }
+          }
+        },
+        "x-nfm-audience": "administrator"
+      }
     }
   },
   "components": {
     "parameters": {
-      "MediaNodeHeader": {"name":"X-NFM-Node-ID","in":"header","description":"Required for all managed node claims and lease actions. Must match the bearer credential and node binding.","schema":{"type":"string","pattern":"^[0-9a-f]{32}$"}},
+      "MediaNodeHeader": {
+        "name": "X-NFM-Node-ID",
+        "in": "header",
+        "description": "Required for all managed node claims and lease actions. Must match the bearer credential and node binding.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      },
       "MediaCheckID": {
         "name": "id",
         "in": "path",
@@ -7316,7 +8457,6 @@
           }
         }
       },
-
       "ClientProtocolMapping": {
         "type": "object",
         "properties": {
@@ -7350,6 +8490,12 @@
             "type": "object",
             "properties": {
               "code": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "reason": {
                 "type": "string"
               }
             },
@@ -7410,7 +8556,10 @@
               "copy",
               "move",
               "delete",
-              "acl"
+              "acl",
+              "heif_export",
+              "media_place",
+              "media_cleanup"
             ]
           },
           "state": {
@@ -8196,7 +9345,9 @@
       "MediaCheckLease": {
         "type": "object",
         "properties": {
-          "dispatch": {"$ref":"#/components/schemas/MediaNodeDispatch"},
+          "dispatch": {
+            "$ref": "#/components/schemas/MediaNodeDispatch"
+          },
           "check": {
             "$ref": "#/components/schemas/MediaCheck"
           },
@@ -8338,7 +9489,10 @@
         "type": "object",
         "properties": {
           "execution_backend": {
-            "enum": ["cpu", "nvdec-nvenc"],
+            "enum": [
+              "cpu",
+              "nvdec-nvenc"
+            ],
             "description": "Optional observed execution path on completed encodes for managed workers after negotiation of media.worker.execution.v1."
           },
           "schema_version": {
@@ -8732,7 +9886,10 @@
           "kind",
           "url",
           "expires_ms",
-          "reused"
+          "reused",
+          "access_mode",
+          "allow_download",
+          "passcode_required"
         ],
         "properties": {
           "id": {
@@ -8777,6 +9934,227 @@
             "type": "integer"
           }
         }
+      },
+      "RootLocation": {
+        "type": "object",
+        "properties": {
+          "volume": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume",
+          "path",
+          "directory"
+        ]
+      },
+      "Grant": {
+        "type": "object",
+        "properties": {
+          "root_id": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "root_id",
+          "permissions"
+        ]
+      },
+      "ApplicationRoot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RootLocation"
+            }
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "sharing_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "locations",
+          "available",
+          "read_only",
+          "sharing_enabled"
+        ]
+      },
+      "Application": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "enabled",
+          "managed",
+          "grants"
+        ]
+      },
+      "NasAccount": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "groups"
+        ]
+      },
+      "AccountOpening": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mail": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "account": {
+            "$ref": "#/components/schemas/NasAccount"
+          },
+          "error_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "created_ms",
+          "mail",
+          "state"
+        ]
+      },
+      "UploadRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "root_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "temporary_path": {
+            "type": "string",
+            "description": "Service-managed relative path. HTTP uploads use the content endpoint."
+          },
+          "expected_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "enum": [
+              "preparing",
+              "registered",
+              "receiving",
+              "ready",
+              "committing",
+              "cancelling",
+              "completed",
+              "cancelled",
+              "failed",
+              "needs_verification"
+            ]
+          },
+          "final_path": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "created_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "root_id",
+          "path",
+          "temporary_path",
+          "expected_size",
+          "state",
+          "created_ms",
+          "updated_ms"
+        ],
+        "additionalProperties": false
       }
     }
   }

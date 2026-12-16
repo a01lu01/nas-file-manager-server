@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -84,5 +85,90 @@ func TestCenterCalendarUpload(t *testing.T) {
 		if status != 200 || string(body) != expect {
 			t.Fatal(status, string(body))
 		}
+	}
+}
+
+func TestOpenAPICoversRegisteredMethods(t *testing.T) {
+	source, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage
+	}
+	if err = json.Unmarshal(openAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]bool{}
+	for _, m := range regexp.MustCompile(`s\.mux\.HandleFunc\("(GET|POST|PUT) (/api/v1/[^"]+)"`).FindAllStringSubmatch(string(source), -1) {
+		if len(spec.Paths[m[2]][strings.ToLower(m[1])]) == 0 {
+			t.Errorf("missing contract %s %s", m[1], m[2])
+		}
+		live[m[1]+" "+m[2]] = true
+	}
+	for path, methods := range spec.Paths {
+		for method := range methods {
+			if strings.HasPrefix(path, "/api/v1/") && method != "parameters" && !live[strings.ToUpper(method)+" "+path] {
+				t.Errorf("unregistered method %s %s", method, path)
+			}
+		}
+	}
+}
+
+// Compare successful handler responses to the required fields of the same
+// OpenAPI components used by the UI. Test values stay in an isolated fixture.
+func TestCenterLiveResponseShapes(t *testing.T) {
+	f := newFixture(t)
+	upload := f.register("example.txt", 0, "shape-test-1")
+	spec := map[string]any{}
+	if err := json.Unmarshal(openAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	at := func(value any, keys ...string) any {
+		for _, key := range keys {
+			v, _ := value.(map[string]any)
+			value = v[key]
+		}
+		return value
+	}
+	var validate func(string, any, any)
+	validate = func(path string, schema, value any) {
+		if ref, ok := at(schema, "$ref").(string); ok {
+			schema = at(spec, strings.Split(strings.TrimPrefix(ref, "#/"), "/")...)
+		}
+		if schema == nil {
+			t.Fatalf("%s missing schema", path)
+		}
+		required, _ := at(schema, "required").([]any)
+		for _, key := range required {
+			name := key.(string)
+			if at(value, name) == nil {
+				t.Errorf("%s missing %s", path, name)
+				continue
+			}
+			validate(path+"."+name, at(schema, "properties", name), at(value, name))
+		}
+		if items, ok := value.([]any); ok {
+			for _, item := range items {
+				validate(path+"[]", at(schema, "items"), item)
+			}
+		}
+	}
+	for _, route := range []string{"roots", "capabilities", "admin/applications", "uploads", "uploads/{id}", "files", "jobs"} {
+		who := f.key
+		if route == "admin/applications" {
+			who = f.adminKey
+		}
+		path := "/api/v1/" + route
+		query := strings.ReplaceAll(path, "{id}", upload.ID)
+		if route == "files" {
+			query += "?root=test&path=."
+		}
+		status, body, _ := f.request("GET", query, who, "", nil)
+		var response any
+		if status != 200 || json.Unmarshal(body, &response) != nil {
+			t.Fatal(route, status)
+		}
+		validate(route, at(spec, "paths", path, "get", "responses", "200", "content", "application/json", "schema"), response)
 	}
 }

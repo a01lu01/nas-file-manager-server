@@ -119,7 +119,7 @@ func (s *Server) fileShareOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, ok := requestPath(w, r, kind == "folder")
-	if !ok || !sharePathAllowed(name) {
+	if !ok || !sharePathAllowed(name) || s.invalidMountPath(id, name) {
 		if ok {
 			fail(w, r, "invalid_path")
 		}
@@ -361,7 +361,7 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, err := files.Path(input.Path, isFolder)
-	if err != nil || !sharePathAllowed(name) {
+	if err != nil || !sharePathAllowed(name) || s.invalidMountPath(input.Root, name) {
 		fail(w, r, "invalid_path")
 		return
 	}

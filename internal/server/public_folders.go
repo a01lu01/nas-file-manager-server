@@ -303,7 +303,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 		page.BackURL = link
 		relative, valid := childSharePath(fileName, false)
 		mediaType := folderPreviewType(relative)
-		if !valid || mediaType == "" {
+		if !valid || mediaType == "" || s.invalidMountPath(share.RootID, relative) {
 			unavailable()
 			return
 		}
@@ -346,7 +346,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rel, valid := childSharePath(query.Get("dir"), true)
-	if !valid {
+	if !valid || s.invalidMountPath(share.RootID, rel) {
 		unavailable()
 		return
 	}
@@ -358,7 +358,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 	}
 	items, more, err := root.ListMatching(ctx, full, cursor, folderSharePageSize, func(entry string, directory bool) bool {
 		_, ok := childSharePath(entry, false)
-		return ok && (directory || folderPreviewType(entry) != "")
+		return ok && !s.invalidMountPath(share.RootID, entry) && (directory || folderPreviewType(entry) != "")
 	}, compare)
 	if err != nil {
 		unavailable()
@@ -466,6 +466,10 @@ func (s *Server) serveFolderContent(w http.ResponseWriter, r *http.Request) {
 	}
 	defer slot()
 	share, root, folder, release, ok := s.openPublicFolder(ctx, token)
+	if ok && s.invalidMountPath(share.RootID, name) {
+		release()
+		ok = false
+	}
 	if !ok {
 		fail(w, r, "not_found")
 		return
@@ -545,7 +549,7 @@ func folderVideoNeighbors(ctx context.Context, root *files.Root, base, relative,
 	directory := path.Join(base, parent)
 	eligible := func(name string, isDir bool) bool {
 		_, ok := childSharePath(name, false)
-		return ok && !isDir && config.RecordingExtension(name) != ""
+		return ok && !isDir && (!strings.HasPrefix(root.Config.ID, mountPrefix) || safeWatchDirectory(name)) && config.RecordingExtension(name) != ""
 	}
 	lookup := func(compare func(string, string) int, position folderPosition) string {
 		items, _, err := root.ListMatching(ctx, directory, name, 8, eligible, compare)

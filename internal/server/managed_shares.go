@@ -78,6 +78,13 @@ func (s *Server) listManagedShares(w http.ResponseWriter, r *http.Request) {
 			roots = append(roots, root.ID)
 		}
 	}
+	if auth.usesApplicationKey() {
+		for _, m := range s.applicationMounts {
+			if s.videoSharingActive(auth, m.id) {
+				roots = append(roots, m.id)
+			}
+		}
+	}
 	page := managedSharePage{Items: []managedShareView{}}
 	if len(roots) == 0 {
 		send(w, http.StatusOK, page)

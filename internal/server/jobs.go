@@ -71,7 +71,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "permission_denied")
 		return
 	}
-	if _, err := files.Path(request.Source, false); err != nil {
+	if _, err := files.Path(request.Source, false); err != nil || s.invalidMountPath(request.RootID, request.Source) {
 		fail(w, r, "invalid_path")
 		return
 	}
@@ -80,7 +80,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "invalid_request")
 		return
 	}
-	if kind == "move" && definition.Backend != "nas_smb" {
+	if kind == "move" && definition.Backend != "nas_smb" && !s.isApplicationMount(request.RootID) {
 		fail(w, r, "capability_unavailable")
 		return
 	}
@@ -102,7 +102,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		if request.TargetName == "" {
 			request.TargetName = path.Base(request.Source)
 		}
-		if _, err := files.Path(request.TargetName, false); err != nil || strings.Contains(request.TargetName, "/") {
+		if _, err := files.Path(request.TargetName, false); err != nil || strings.Contains(request.TargetName, "/") || s.invalidMountPath(request.RootID, path.Join(parent, request.TargetName)) {
 			fail(w, r, "invalid_path")
 			return
 		}
@@ -311,7 +311,7 @@ func (s *Server) executeJob(job store.Job) {
 		return
 	}
 	if err = x.check(); err == nil {
-		active, checkErr := s.store.HasActiveUpload(ctx, x.request.RootID, x.request.Source)
+		active, checkErr := s.activeLocationUpload(ctx, x.request.RootID, x.request.Source)
 		if checkErr != nil {
 			err = checkErr
 		} else if active {
@@ -735,6 +735,9 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 			}
 			if strings.HasPrefix(entry.Name(), files.UploadPrefix) {
 				return files.ErrBusy
+			}
+			if x.server.invalidMountPath(x.request.RootID, entry.Name()) {
+				continue
 			}
 			from, to := path.Join(source, entry.Name()), path.Join(target, entry.Name())
 			info, err := x.root.Stat(from)

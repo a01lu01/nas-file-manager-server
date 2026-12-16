@@ -29,7 +29,7 @@ import (
 
 const Version = "0.2.4"
 
-var BuildNumber = "2"
+var BuildNumber = "3"
 
 var BuildRevision = "development"
 
@@ -209,7 +209,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		}
 		s.sendWelcome = nas.SendWelcome
 	}
-	s.monitor, err = monitor.New(c.FileMonitoring, db)
+	s.monitor, err = monitor.New(s.applicationMonitoring(), db)
 	if err != nil {
 		s.Close()
 		return nil, errors.New("monitor_unavailable")

@@ -100,7 +100,30 @@ def permissions(bindings, settings):
     return grants
 
 
-def application_grants(config, state):
+def policy_grants(policy, resolved):
+    """Expand only verified whole-location binds; [] replaces all rights."""
+    def rights(items):
+        check(isinstance(items, list) and len(items) == len(set(items)) and set(items) <=
+              {"list", "read", "upload", "copy", "delete", "move", "jobs", "video_share"}
+              and (not set(items) & {"copy", "delete", "move"} or "jobs" in items)
+              and ("video_share" not in items or {"read", "list"} <= set(items)), "请检查挂载操作及依赖权限。")
+        return set(items)
+    defaults = rights(policy["permissions"])
+    overrides = {}
+    check(isinstance(policy["overrides"], list), "目录例外缺失。")
+    for grant in policy["overrides"]:
+        rid = grant["root_id"]
+        check(re.fullmatch(r"api-mount-[0-9a-f]{32}", rid) and rid not in overrides, "目录例外重复或无效。")
+        overrides[rid] = rights(grant["permissions"])
+    for rid, rw in resolved.items():
+        allowed = overrides.get(rid, defaults)
+        if not rw:
+            allowed = allowed & {"read", "list", "video_share"}
+        if allowed:
+            yield {"root_id": rid, "permissions": sorted(allowed)}
+
+
+def application_grants(config, state, resolve=None):
     """Combine active file needs per root. Never export identities or key hashes."""
     path = state / "nfm.db"
     check(path.resolve(strict=True) == path and path.is_file(), "状态库路径无效。")
@@ -114,6 +137,9 @@ def application_grants(config, state):
         for grant in dynamic:
             check(re.fullmatch(r"api-mount-[0-9a-f]{32}", grant["root_id"])
                   and set(grant["permissions"]) <= {"list", "read", "upload"}, "应用挂载授权不完整。")
+        if app.get("mount_policy") is not None and p.get("enabled") is True:
+            check(not dynamic and resolve is not None, "请先核对应用挂载策略和实际绑定。")
+            dynamic = list(policy_grants(app["mount_policy"], resolve()))
         principals.append(dict(p, grants=(p.get("grants") or []) + dynamic))
     used = {}
     for p in principals:
@@ -127,12 +153,16 @@ def application_grants(config, state):
 
 
 def api_access_plan(config, state, mounts, base, selected, saved):
-    grants = application_grants(config, state)
     resolved = {}
+    def resolve():
+        if not resolved:
+            expected = sync.plan(config, saved, sync.share_index(SHARES), api_mounts=resolved)
+            check({k: v for k, v in mounts.items() if k.startswith(sync.PREFIX)} == expected,
+                  "请先同步已保存的监听绑定，重新核对 API 目录。")
+        return {rid: mounts[dest][1] for rid, dest in resolved.items()}
+    grants = application_grants(config, state, resolve)
     if any(rid.startswith("api-mount-") for rid in (selected or grants)):
-        expected = sync.plan(config, saved, sync.share_index(SHARES), api_mounts=resolved)
-        check({k: v for k, v in mounts.items() if k.startswith(sync.PREFIX)} == expected,
-              "请先同步已保存的监听绑定，重新核对 API 目录。")
+        resolve()
     return api_permissions(config, grants, mounts, base, selected, resolved)
 
 
@@ -152,7 +182,7 @@ def api_permissions(config, grants, mounts, base, selected, resolved=None):
         check(dest in mounts and dest.startswith("/srv/") and dest.startswith(sync.PREFIX) == mapped
               and not any(Path(dest) in Path(d).parents for d in mounts),
               rid + " 需要与授权位置范围相同的独立绑定。")
-        check(not mapped or needs <= {"list", "read", "upload"}, "挂载仅支持列目录、读取、上传。")
+        check(not mapped or needs <= {"list", "read", "upload", "copy", "move", "delete", "video_share"}, "挂载含不支持的操作。")
         source, rw = mounts[dest]
         path = Path(source)
         check(path.is_absolute() and len(path.parts) >= 3 and re.fullmatch(r"volume[1-9]\d*", path.parts[1])

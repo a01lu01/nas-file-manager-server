@@ -16,6 +16,7 @@ import (
 const applicationRegistry = "managed_applications"
 
 type managedApp struct {
+	MountPolicy *mountPolicy     `json:"mount_policy,omitempty"`
 	ShowMounts  bool             `json:"show_mounts,omitempty"`
 	MountGrants []config.Grant   `json:"mount_grants,omitempty"`
 	Label       string           `json:"label"`
@@ -23,12 +24,13 @@ type managedApp struct {
 }
 
 type appView struct {
-	ShowMounts bool           `json:"show_mounts"`
-	ID         string         `json:"id"`
-	Label      string         `json:"label"`
-	Enabled    bool           `json:"enabled"`
-	Managed    bool           `json:"managed"`
-	Grants     []config.Grant `json:"grants"`
+	MountPolicy *mountPolicy   `json:"mount_policy,omitempty"`
+	ShowMounts  bool           `json:"show_mounts"`
+	ID          string         `json:"id"`
+	Label       string         `json:"label"`
+	Enabled     bool           `json:"enabled"`
+	Managed     bool           `json:"managed"`
+	Grants      []config.Grant `json:"grants"`
 }
 
 func (s *Server) readApplicationRegistry(ctx context.Context) ([]managedApp, string, error) {
@@ -44,7 +46,7 @@ func (s *Server) mergedApplicationPrincipals(base []config.Principal, apps []man
 	cfg := s.config.Snapshot()
 	cfg.Principals = slices.Clone(base)
 	for _, app := range apps {
-		if app.Principal.Kind != "application" {
+		if app.Principal.Kind != "application" || !app.validStoredPolicy() {
 			return nil, errors.New("application_registry_invalid")
 		}
 		cfg.Principals = append(cfg.Principals, app.Principal)
@@ -74,11 +76,11 @@ func (s *Server) listApplications(w http.ResponseWriter, r *http.Request) {
 	items := make([]appView, 0, len(apps))
 	for _, app := range apps {
 		p := app.Principal
-		items = append(items, appView{app.ShowMounts, p.ID, app.Label, p.Enabled, true, app.grants()})
+		items = append(items, appView{app.MountPolicy, app.ShowMounts, p.ID, app.Label, p.Enabled, true, app.grants()})
 	}
 	for _, p := range s.credentialBase {
 		if p.Kind == "application" {
-			items = append(items, appView{false, p.ID, p.ID, p.Enabled, false, p.Grants})
+			items = append(items, appView{nil, false, p.ID, p.ID, p.Enabled, false, p.Grants})
 		}
 	}
 	roots, mounts := []map[string]any{}, []map[string]any{}
@@ -113,14 +115,15 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		ShowMounts *bool          `json:"show_mounts,omitempty"`
-		Revision   string         `json:"revision"`
-		ID         string         `json:"id"`
-		Label      string         `json:"label"`
-		Enabled    bool           `json:"enabled"`
-		Existing   bool           `json:"existing"`
-		Rotate     bool           `json:"rotate,omitempty"`
-		Grants     []config.Grant `json:"grants"`
+		MountPolicy *mountPolicy   `json:"mount_policy,omitempty"`
+		ShowMounts  *bool          `json:"show_mounts,omitempty"`
+		Revision    string         `json:"revision"`
+		ID          string         `json:"id"`
+		Label       string         `json:"label"`
+		Enabled     bool           `json:"enabled"`
+		Existing    bool           `json:"existing"`
+		Rotate      bool           `json:"rotate,omitempty"`
+		Grants      []config.Grant `json:"grants"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -150,7 +153,22 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 	if input.ShowMounts != nil {
 		showMounts = *input.ShowMounts
 	}
-	if !showMounts && len(input.Grants) == 0 && (index < 0 || input.Enabled || input.Rotate) {
+	// Older clients may disable or rotate a key without sending its policy.
+	// An explicit empty policy is how a current client revokes all mount access.
+	if input.MountPolicy == nil && index >= 0 {
+		input.MountPolicy = apps[index].MountPolicy
+	}
+	if input.MountPolicy != nil {
+		var prior managedApp
+		if index >= 0 {
+			prior = apps[index]
+		}
+		if reason := s.invalidPolicy(input.MountPolicy, prior); reason != "" {
+			failField(w, r, "invalid_request", "mount_policy", reason)
+			return
+		}
+	}
+	if input.MountPolicy == nil && !showMounts && len(input.Grants) == 0 && (index < 0 || input.Enabled || input.Rotate) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -170,7 +188,7 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	entry := managedApp{Label: input.Label, ShowMounts: showMounts, Principal: config.Principal{
+	entry := managedApp{MountPolicy: input.MountPolicy, Label: input.Label, ShowMounts: showMounts, Principal: config.Principal{
 		ID: input.ID, Kind: "application", Enabled: input.Enabled, Grants: []config.Grant{},
 	}}
 	// Preserve a disconnected mount on emergency disable, without converting
@@ -182,6 +200,10 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 	for _, grant := range input.Grants {
 		wasMount := slices.ContainsFunc(prior, func(g config.Grant) bool { return g.RootID == grant.RootID })
 		if s.isApplicationMount(grant.RootID) || wasMount {
+			if input.MountPolicy != nil {
+				failField(w, r, "invalid_request", "grants", "unsupported_permission")
+				return
+			}
 			entry.MountGrants = append(entry.MountGrants, grant)
 		} else {
 			entry.Principal.Grants = append(entry.Principal.Grants, grant)
@@ -264,7 +286,7 @@ func (s *Server) invalidApplicationGrant(g config.Grant) string {
 	has := func(p string) bool { return slices.Contains(g.Permissions, p) }
 	isMount := s.isApplicationMount(g.RootID)
 	for i, p := range g.Permissions {
-		if slices.Contains(g.Permissions[:i], p) || (isMount && !mountPermission(p)) {
+		if slices.Contains(g.Permissions[:i], p) || (isMount && !legacyMountPermission(p)) {
 			return "unsupported_permission"
 		}
 		switch p {

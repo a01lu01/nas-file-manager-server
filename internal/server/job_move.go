@@ -17,7 +17,7 @@ func validNativeMove(request jobRequest) bool {
 }
 
 func (x *execution) move() error {
-	if !x.root.Remote || !validNativeMove(x.request) {
+	if (!x.root.Remote && (x.server == nil || !x.server.isApplicationMount(x.request.RootID))) || !validNativeMove(x.request) {
 		return files.ErrUnsupported
 	}
 	from := x.request.Source
@@ -36,7 +36,7 @@ func (x *execution) move() error {
 	if !parent.Directory || parent.Identity == "" {
 		return files.ErrInvalidPath
 	}
-	active, err := x.server.store.HasActiveUpload(x.ctx, x.request.RootID, to)
+	active, err := x.server.activeLocationUpload(x.ctx, x.request.RootID, to)
 	if err != nil {
 		return err
 	}
@@ -49,6 +49,13 @@ func (x *execution) move() error {
 	x.result = jobResult{Phase: "move_pending", SourceIdentity: source.Identity, TargetPath: to}
 	if err := x.save(true); err != nil {
 		return err
+	}
+	if !x.root.Remote {
+		current, statErr := x.root.Stat(from)
+		if statErr != nil || current.Version != source.Version || current.Identity != source.Identity {
+			x.result.Phase = "not_moved"
+			return files.ErrChanged
+		}
 	}
 	err = x.root.RenameExpected(from, to, parent.Identity, source.Identity)
 	target, targetErr := x.root.Stat(to)

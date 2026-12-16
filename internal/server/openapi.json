@@ -460,7 +460,7 @@
             }
           }
         ],
-        "description": "Requires a NAS user session and jobs.move on the root. The server uses a no-replace rename and checks the original object at the destination. Other backends do not advertise this capability.",
+        "description": "A NAS session or a managed application key with jobs.move on the same writable mount, requiring jobs and move. The server uses a no-replace rename and checks the original object at the destination.",
         "security": [
           {
             "BrowserSession": []
@@ -1748,11 +1748,15 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Grant"
-                    }
+                    },
+                    "description": "Separate static grants. Legacy keys can also have exact mount grants until first edited. Do not combine a legacy mount grant with mount_policy."
                   },
                   "show_mounts": {
                     "type": "boolean",
                     "description": "Include logical names and paths of all current and future NAS mounts in /roots. Does not grant access to files. Defaults to false on creation, preserved when omitted on edit."
+                  },
+                  "mount_policy": {
+                    "$ref": "#/components/schemas/MountPolicy"
                   }
                 },
                 "required": [
@@ -2497,7 +2501,7 @@
                           },
                           "mounted": {
                             "type": "boolean",
-                            "description": "NAS volume location. Grants on a mount are limited to list, read and upload."
+                            "description": "NAS volume location. Check permissions and capabilities for effective rights after binding restrictions and per-key exceptions."
                           },
                           "available": {
                             "type": "boolean",
@@ -10015,7 +10019,7 @@
           },
           "mounted": {
             "type": "boolean",
-            "description": "NAS volume location. Grants on a mount are limited to list, read and upload."
+            "description": "NAS volume location. Check permissions and capabilities for effective rights after binding restrictions and per-key exceptions."
           }
         },
         "required": [
@@ -10046,11 +10050,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Grant"
-            }
+            },
+            "description": "Separate static grants. Legacy keys can also have exact mount grants until first edited. Do not combine a legacy mount grant with mount_policy."
           },
           "show_mounts": {
             "type": "boolean",
             "description": "Include logical names and paths of all current and future NAS mounts in /roots. Does not grant access to files. Defaults to false on creation, preserved when omitted on edit."
+          },
+          "mount_policy": {
+            "$ref": "#/components/schemas/MountPolicy"
           }
         },
         "required": [
@@ -10180,6 +10188,68 @@
           "updated_ms"
         ],
         "additionalProperties": false
+      },
+      "MountPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "All current and future NAS mounts inherit permissions. Exceptions replace the entire default set. An empty exception blocks operations. Read-only, unavailable or sharing-disabled roots cannot provide incompatible operations. Copy, move and delete require jobs. Sharing requires list and read. Send both arrays, including empty ones. On edit omitting the policy preserves the existing policy.",
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "list",
+                "read",
+                "upload",
+                "copy",
+                "move",
+                "delete",
+                "jobs",
+                "video_share"
+              ]
+            }
+          },
+          "overrides": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "root_id": {
+                  "type": "string",
+                  "pattern": "^api-mount-[0-9a-f]{32}$"
+                },
+                "permissions": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "read",
+                      "upload",
+                      "copy",
+                      "move",
+                      "delete",
+                      "jobs",
+                      "video_share"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "root_id",
+                "permissions"
+              ]
+            }
+          }
+        },
+        "required": [
+          "permissions",
+          "overrides"
+        ]
       }
     }
   }

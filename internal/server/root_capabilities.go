@@ -27,7 +27,7 @@ func (s *Server) rootCapabilities(auth requestAuth, root config.Root) []string {
 	}
 	if permitted(auth.principal, id, "read") {
 		result = append(result, "files.stat", "files.range")
-		if _, enabled := s.monitor.Status(id); enabled {
+		if _, enabled := s.monitor.Status(id); enabled && !s.isApplicationMount(id) {
 			result = append(result, "files.monitoring", "files.header_inspection")
 			if canList {
 				result = append(result, "files.monitoring_changes", "videos.catalog")
@@ -85,7 +85,7 @@ func (s *Server) rootCapabilities(auth requestAuth, root config.Root) []string {
 		if permitted(auth.principal, id, "copy") {
 			result = append(result, "jobs.copy")
 		}
-		if root.Backend == "nas_smb" && permitted(auth.principal, id, "move") {
+		if (root.Backend == "nas_smb" || s.isApplicationMount(id)) && permitted(auth.principal, id, "move") {
 			result = append(result, "jobs.move")
 		}
 	}

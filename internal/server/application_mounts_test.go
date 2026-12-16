@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
+	"github.com/a01lu01/nas-file-manager-server/internal/monitor"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
 func TestApplicationMountCatalogueAndGrants(t *testing.T) {
@@ -217,5 +220,173 @@ func TestMountIdentityAndUnavailableGrants(t *testing.T) {
 		if n != row.rights {
 			t.Fatalf("rights %d, want %d", n, row.rights)
 		}
+	}
+}
+
+func TestMountPolicyInheritanceAndJobs(t *testing.T) {
+	f := newFixture(t)
+	s := f.app
+	s.stopJobs()
+	s.jobWorkers.Wait()
+	setup, cat, settings := watchFixture(t)
+	cfg, _, states, err := setup.resolveStorage(settings, cat, false, func(string) (bool, bool) { return true, true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	states[0].target = dir
+	cfg.FileMonitoring.Roots[0].WatchDirectories = nil
+	s.config = cfg
+	s.storageWatches = states
+	s.initApplicationMounts()
+	s.monitor.Close()
+	s.monitor, err = monitor.New(s.applicationMonitoring(), s.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.startJobs()
+	id := s.applicationMounts[0].id
+	call := func(method, route, key string, body any, want int) string {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		if body == nil {
+			raw = nil
+		}
+		status, data, _ := f.request(method, "/api/v1/"+route, key, string(raw), map[string]string{"Idempotency-Key": "policy-test-" + route})
+		if status != want {
+			t.Fatalf("%s got %d want %d: %.200s", route, status, want, data)
+		}
+		return string(data)
+	}
+	const admin = "admin/applications"
+	var result struct{ Key, Revision string }
+	if err = json.Unmarshal([]byte(call("GET", admin, f.adminKey, nil, 200)), &result); err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	save := func(p mountPolicy, status int) {
+		t.Helper()
+		reply := call("POST", admin, f.adminKey, map[string]any{"id": "policy", "label": "OA", "enabled": true, "existing": key != "", "revision": result.Revision, "show_mounts": true, "grants": []config.Grant{}, "mount_policy": p}, status)
+		if status >= 400 {
+			return
+		}
+		result.Key = ""
+		if json.Unmarshal([]byte(reply), &result) != nil {
+			t.Fatal("application save")
+		}
+		if key == "" {
+			key = result.Key
+			if key == "" {
+				t.Fatal("key missing")
+			}
+		} else if result.Key != "" {
+			t.Fatal("key changed")
+		}
+	}
+	all := []string{"list", "read", "upload", "jobs", "delete", "copy", "move", config.VideoShare}
+	block := config.Grant{RootID: id, Permissions: []string{}}
+	for _, bad := range []mountPolicy{
+		{all, nil}, {nil, []config.Grant{}}, {all, []config.Grant{block, block}},
+		{all, []config.Grant{{RootID: "teaching", Permissions: all}}},
+		{all, []config.Grant{{RootID: id, Permissions: nil}}},
+		{all, []config.Grant{{RootID: id, Permissions: []string{"move"}}}},
+		{[]string{"list", "list"}, []config.Grant{}}, {[]string{"video_share", "read"}, []config.Grant{}},
+		{[]string{"upload_finalize"}, []config.Grant{}},
+	} {
+		save(bad, 400)
+	}
+	p := mountPolicy{all, []config.Grant{block}}
+	save(p, 201)
+	list := "files?root=" + id + "&path=."
+	call("GET", list, key, nil, 403)
+	if !strings.Contains(call("GET", "roots", key, nil, 200), `"catalog_only":true`) {
+		t.Fatal("empty exception lost")
+	}
+	p.Overrides[0].Permissions = []string{"list"}
+	save(p, 200)
+	call("GET", list, key, nil, 200)
+	mkdir := map[string]string{"root_id": id, "path": "inbox"}
+	call("POST", "directories", key, mkdir, 403)
+	share := map[string]string{"root_id": id, "kind": "folder", "path": "inbox"}
+	call("POST", "files/share", key, share, 403)
+	p.Overrides = []config.Grant{}
+	save(p, 200)
+	f.key = key
+	roots := call("GET", "roots", key, nil, 200)
+	for _, cap := range []string{"jobs.copy", "jobs.move", "jobs.delete", "shares.create", "uploads.http"} {
+		if !strings.Contains(roots, cap) {
+			t.Fatalf("missing %s: %.900s", cap, roots)
+		}
+	}
+	call("POST", "directories", key, mkdir, 201)
+	call("GET", "files?root=test&path=.", key, nil, 403)
+	call("GET", "files?root=teaching&path=.", key, nil, 403)
+	if err = os.WriteFile(filepath.Join(dir, "inbox", "report.txt"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var link fileShareResult
+	if err = json.Unmarshal([]byte(call("POST", "files/share", key, share, 201)), &link); err != nil || link.ID == "" {
+		t.Fatal(err)
+	}
+	if !strings.Contains(call("GET", "shares", key, nil, 200), link.ID) {
+		t.Fatal("share not listed")
+	}
+	token := path.Base(link.URL)
+	if _, _, _, release, ok := s.openPublicFolder(t.Context(), token); !ok {
+		t.Fatal("link inaccessible")
+	} else {
+		release()
+	}
+	withoutSharing := mountPolicy{[]string{"read", "list"}, []config.Grant{}}
+	save(withoutSharing, 200)
+	if _, _, _, release, ok := s.openPublicFolder(t.Context(), token); ok {
+		release()
+		t.Fatal("link still active after removing share permission")
+	}
+	save(p, 200)
+	call("POST", "shares/"+link.ID+"/revoke", key, map[string]string{"kind": "folder"}, 200)
+	call("POST", "files/share", key, map[string]string{"root_id": id, "kind": "folder", "path": "#recycle"}, 400)
+	submit := func(route, from, to string) {
+		t.Helper()
+		current, err := s.roots[id].Stat(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := jobRequest{RootID: id, Source: from, SourceVersion: current.Version}
+		if to != "" {
+			q.TargetParent = "."
+			q.TargetName = "#recycle"
+			call("POST", route, key, q, 400)
+			q.TargetName = to
+		}
+		var job store.Job
+		if err = json.Unmarshal([]byte(call("POST", route, key, q, 202)), &job); err != nil {
+			t.Fatal(err)
+		}
+		if done := f.waitJob(job.ID); done.State != "succeeded" {
+			t.Fatalf("%s %s %s %s", route, done.State, done.ErrorCode, done.Result)
+		}
+	}
+	submit("file-copies", "inbox", "archive")
+	submit("file-moves", "archive", "draft")
+	submit("file-deletions", "draft", "")
+	if data, err := os.ReadFile(filepath.Join(dir, "inbox", "report.txt")); err != nil || string(data) != "ok" {
+		t.Fatal(err)
+	}
+	save(mountPolicy{[]string{}, []config.Grant{}}, 200)
+	call("GET", list, key, nil, 403)
+	call("POST", "files/share", key, share, 403)
+}
+func TestNewMountPolicyIsLimitedByBinding(t *testing.T) {
+	p := &mountPolicy{[]string{"list", "read", "upload", "jobs", "move", "video_share"}, []config.Grant{}}
+	app := managedApp{MountPolicy: p}
+	s := &Server{roots: map[string]*files.Root{"first": {}, "next": {}}, applicationMounts: []applicationMount{{id: "first", available: true, readOnly: true}, {id: "offline"}}}
+	s.applicationMounts = append(s.applicationMounts, applicationMount{id: "next", available: true, sharing: true})
+	got := s.activeMountGrants(app)
+	if len(got) != 2 || !slices.Equal(got[0].Permissions, []string{"list", "read"}) || !slices.Equal(got[1].Permissions, p.Permissions) {
+		t.Fatal(got)
+	}
+	if len(s.activeMountGrants(managedApp{})) != 0 {
+		t.Fatal("legacy app gained access")
 	}
 }

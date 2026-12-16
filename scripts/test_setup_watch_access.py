@@ -124,8 +124,19 @@ class ApplicationAccess(unittest.TestCase):
             self.assertRaises(ValueError, tool.api_permissions, self.config, needs, mount, self.base, [mid])
             plan = tool.api_permissions(self.config, needs, mount, self.base, [mid], {mid: dest})
             self.assertEqual(plan[mid][2], (tool.SUBMIT, tool.API_FILES))
-            self.assertRaises(ValueError, tool.api_permissions, self.config, {mid: {"delete"}},
+            self.assertRaises(ValueError, tool.api_permissions, self.config, {mid: {"upload_finalize"}},
                               mount, self.base, [mid], {mid: dest})
+
+    def test_mount_defaults_exceptions_and_read_only(self):
+        one, two, three = ["api-mount-" + x*32 for x in "abc"]
+        policy = {"permissions": ["list", "read", "upload", "jobs", "move", "copy", "delete", "video_share"],
+                  "overrides": [{"root_id": one, "permissions": []}]}
+        binds = {one: True, two: True, three: False}
+        result = {v["root_id"]: set(v["permissions"]) for v in tool.policy_grants(policy, binds)}
+        self.assertEqual(result, {two: set(policy["permissions"]), three: {"list", "read", "video_share"}})
+        policy["overrides"] *= 2
+        with self.assertRaises(ValueError):
+            list(tool.policy_grants(policy, binds))
 
     def test_named_scope_and_least_privilege(self):
         self.assertEqual(set(self.plan()), {"oa", "other"})

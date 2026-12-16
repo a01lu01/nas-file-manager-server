@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
@@ -33,6 +34,13 @@ type publicationView struct {
 }
 
 func (s *Server) videoSharingEnabled(root string) bool {
+	if strings.HasPrefix(root, mountPrefix) {
+		for _, m := range s.applicationMounts {
+			if m.id == root {
+				return m.sharing
+			}
+		}
+	}
 	return s.config.VideoSharing != nil && slices.Contains(s.config.VideoSharing.RootIDs, root)
 }
 

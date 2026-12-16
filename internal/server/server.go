@@ -27,9 +27,9 @@ import (
 	"github.com/a01lu01/nas-file-manager-server/internal/webui"
 )
 
-const Version = "0.2.3"
+const Version = "0.2.4"
 
-var BuildNumber = "2"
+var BuildNumber = "1"
 
 var BuildRevision = "development"
 
@@ -473,6 +473,10 @@ func send(w http.ResponseWriter, status int, value any) {
 }
 
 func fail(w http.ResponseWriter, r *http.Request, code string) {
+	failField(w, r, code, "", "")
+}
+
+func failField(w http.ResponseWriter, r *http.Request, code, field, reason string) {
 	status := http.StatusServiceUnavailable
 	switch code {
 	case "unauthorized":
@@ -483,7 +487,7 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 		status = http.StatusNotFound
 	case "invalid_storage_watch", "invalid_request", "invalid_path", "request_interrupted", "invalid_share_address":
 		status = http.StatusBadRequest
-	case "restart_busy", "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "operation_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable", "video_replacement_output_in_use", "video_replacement_pending", "video_replacement_kept", "video_replacement_output_unavailable":
+	case "share_rules_conflict", "restart_busy", "conflict", "source_changed", "idempotency_conflict", "restart_required", "active_transfer", "offset_mismatch", "upload_incomplete", "upload_result_uncertain", "operation_result_uncertain", "candidate_not_ready", "video_mapping_changed", "video_source_mismatch", "video_inspection_required", "video_location_unavailable", "video_replacement_output_in_use", "video_replacement_pending", "video_replacement_kept", "video_replacement_output_unavailable":
 		status = http.StatusConflict
 	case "unsupported_file_type", "capability_unavailable", "nas_management_rejected", "video_format_required", "video_replacement_mp4_required", "media_report_invalid":
 		status = http.StatusUnprocessableEntity
@@ -506,7 +510,14 @@ func fail(w http.ResponseWriter, r *http.Request, code string) {
 	case "internal_error":
 		status = http.StatusInternalServerError
 	}
-	send(w, status, map[string]any{"error": map[string]string{"code": code}, "request_id": r.Context().Value(requestIDKey{})})
+	detail := map[string]string{"code": code}
+	if field != "" {
+		detail["field"] = field
+	}
+	if reason != "" {
+		detail["reason"] = reason
+	}
+	send(w, status, map[string]any{"error": detail, "request_id": r.Context().Value(requestIDKey{})})
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
@@ -690,7 +701,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.Sort(capabilities)
 	capabilities = slices.Compact(capabilities)
-	send(w, http.StatusOK, map[string]any{"api_version": 1, "version": Version, "instance_id": s.store.InstanceID,
+	send(w, http.StatusOK, map[string]any{"api_version": 1, "version": Version, "build": BuildNumber, "max_upload_bytes": s.config.MaxUploadBytes, "max_chunk_bytes": 8 << 20, "instance_id": s.store.InstanceID,
 		"identity_model": map[bool]string{true: "nas_user_smb", false: "explicit_service_delegation"}[auth.token != ""], "nas_user_authentication": s.nas != nil,
 		"capabilities": capabilities})
 }
@@ -709,6 +720,9 @@ func (s *Server) listRoots(w http.ResponseWriter, r *http.Request) {
 					"read_only": root.ReadOnly, "permissions": grant.Permissions, "revision": rootRevision(s.roots[root.ID]),
 					"video_sharing": s.videoSharingActive(auth, root.ID), "video_publishing": s.videoManagementActive(auth, root.ID),
 					"capabilities": s.rootCapabilities(auth, root)}
+				if auth.usesApplicationKey() {
+					item["locations"] = s.applicationLocations(root.ID)
+				}
 				if auth.clientID != "" && s.config.ClientDiscovery != nil {
 					item["protocol_mappings"] = s.config.ClientDiscovery.RootMappings(root)
 				}

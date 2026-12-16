@@ -19,8 +19,8 @@ type videoShareView struct {
 	URL              string `json:"url"`
 	ExpiresMS        int64  `json:"expires_ms"`
 	AccessMode       string `json:"access_mode,omitempty"`
-	PasscodeRequired bool   `json:"passcode_required,omitempty"`
-	AllowDownload    bool   `json:"allow_download,omitempty"`
+	PasscodeRequired bool   `json:"passcode_required"`
+	AllowDownload    bool   `json:"allow_download"`
 }
 
 type publicationView struct {
@@ -65,6 +65,10 @@ func (s *Server) shareView(ctx context.Context, share store.VideoShare) videoSha
 }
 
 func publicationFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrShareRulesConflict) {
+		failField(w, r, "share_rules_conflict", "rules", "new_link_required")
+		return
+	}
 	if errors.Is(err, store.ErrShareRequestConflict) {
 		fail(w, r, "idempotency_conflict")
 		return

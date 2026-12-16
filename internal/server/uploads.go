@@ -161,26 +161,40 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var request uploadRequest
-	if !decode(w, r, &request) {
+	// Preserve the existing canonical fingerprint, including an explicit zero.
+	var input struct {
+		RootID string `json:"root_id"`
+		Path   string `json:"path"`
+		Size   *int64 `json:"size_bytes"`
+	}
+	if !decode(w, r, &input) {
 		return
 	}
+	if input.RootID == "" {
+		failField(w, r, "invalid_request", "root_id", "required")
+		return
+	}
+	if input.Size == nil || *input.Size < 0 {
+		failField(w, r, "invalid_request", "size_bytes", "non_negative_integer")
+		return
+	}
+	request := uploadRequest{RootID: input.RootID, Path: input.Path, Size: *input.Size}
 	definition, exists := s.definition(request.RootID)
 	if auth.principal.Kind == "worker" || !exists || definition.ReadOnly || !permitted(auth.principal, request.RootID, "upload") {
 		fail(w, r, "permission_denied")
 		return
 	}
 	if _, err := files.Path(request.Path, false); err != nil {
-		fail(w, r, "invalid_path")
+		failField(w, r, "invalid_path", "path", "relative_file")
 		return
 	}
-	if request.Size < 0 || request.Size > s.config.MaxUploadBytes {
-		fail(w, r, "too_large")
+	if request.Size > s.config.MaxUploadBytes {
+		failField(w, r, "too_large", "size_bytes", "max_upload_bytes")
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) < 8 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
-		fail(w, r, "invalid_request")
+		failField(w, r, "invalid_request", "Idempotency-Key", "invalid_key")
 		return
 	}
 	ctx, cancel := files.Deadline(r.Context())

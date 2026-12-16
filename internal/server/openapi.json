@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "NFM Server development API",
-    "version": "0.2.3",
+    "version": "0.2.4",
     "description": "Development file API with configured NAS-user sessions over signed SMB. Browser cookies and client-bound native bearer sessions have separate lifecycles. Protocol upload finalization requires an explicit local mapping and independent grants. Media-node leasing and output verification have separate worker credentials. Configured roots can retain confirmed-upload events with owner-scoped cursors. Optional Linux directory monitoring exposes bounded observations after caller-specific NAS read checks. External writes remain verification candidates. Media assessment and encoding are available only for explicitly configured directories and authorized workers. Monitoring includes retained filesystem changes and bounded write-notification coalescing. Change paths use current caller-specific directory listing permissions."
   },
   "servers": [

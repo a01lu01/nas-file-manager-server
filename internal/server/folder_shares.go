@@ -77,7 +77,7 @@ func (s *Server) shareFolder(w http.ResponseWriter, r *http.Request, ctx context
 	if created {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.folderShareView(ctx, folder), Kind: "folder", Reused: !created})
+	s.sendFileShare(w, r, status, fileShareResult{videoShareView: s.folderShareView(ctx, folder), Kind: "folder", Reused: !created}, creation)
 }
 
 func (s *Server) revokeFolderShare(w http.ResponseWriter, r *http.Request) {

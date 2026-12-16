@@ -73,6 +73,10 @@ func (s *Server) checkShareCode(access shareAccess, code string) bool {
 }
 
 func shareCreationFailure(w http.ResponseWriter, r *http.Request, err error, creation store.ShareCreation) {
+	if errors.Is(err, store.ErrShareRulesConflict) {
+		failField(w, r, "share_rules_conflict", "rules", "new_link_required")
+		return
+	}
 	if creation.Key != "" && errors.Is(err, store.ErrShareRequestConflict) {
 		fail(w, r, "idempotency_conflict")
 		return
@@ -134,7 +138,7 @@ func (s *Server) priorFileShare(w http.ResponseWriter, r *http.Request, ctx cont
 		videoStoreFailure(w, r, err)
 		return true
 	}
-	send(w, http.StatusOK, result)
+	s.sendFileShare(w, r, http.StatusOK, result, creation)
 	return true
 }
 
@@ -181,4 +185,32 @@ func shareDownloadLabel(language string) string {
 	default:
 		return "Download"
 	}
+}
+
+// Compare inside the store transaction before recording reuse, and again
+// before returning an earlier result (its access mode may have changed).
+func (s *Server) reuseValidator(rules fileShareRules) func(string, int64) bool {
+	return func(raw string, expires int64) bool {
+		access := shareAccess{Mode: "anonymous"}
+		if raw != "" && json.Unmarshal([]byte(raw), &access) != nil {
+			return false
+		}
+		return rules.ExpiresMS == expires && rules.Mode == access.Mode && rules.Download == access.Download &&
+			(rules.Passcode != "") == (access.CodeProof != "") && s.checkShareCode(access, rules.Passcode)
+	}
+}
+
+func (s *Server) sendFileShare(w http.ResponseWriter, r *http.Request, status int, result fileShareResult, creation store.ShareCreation) {
+	if creation.AcceptReuse != nil {
+		access, raw, err := s.shareAccess(r.Context(), result.ID)
+		if err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+		if result.AccessMode != access.Mode || !creation.AcceptReuse(raw, result.ExpiresMS) {
+			failField(w, r, "share_rules_conflict", "rules", "new_link_required")
+			return
+		}
+	}
+	send(w, status, result)
 }

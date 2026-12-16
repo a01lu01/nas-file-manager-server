@@ -104,6 +104,8 @@ func TestAPIApplicationSharing(t *testing.T) {
 	}
 	permissions := []string{"list", "read", config.VideoShare}
 	save(false, true, []string{"list", "read", config.VideoShare, config.VideoManage}, 400)
+	save(false, true, []string{config.VideoShare}, 400)
+	save(false, true, []string{"upload"}, 400)
 	key := save(false, true, permissions, 201)
 	if key == "" {
 		t.Fatal("missing application key")

@@ -71,7 +71,11 @@ func (s *Store) ResolveShareCode(ctx context.Context, code string) (purpose, id 
 type ShareCreation struct {
 	Key, Fingerprint, Policy string
 	ReuseExisting            bool
+	// Only for explicit application rules. Never persist the validator or its inputs.
+	AcceptReuse func(policy string, expires int64) bool
 }
+
+var ErrShareRulesConflict = errors.New("share_rules_conflict")
 
 var ErrShareRequestConflict = errors.New("share_request_conflict")
 
@@ -101,6 +105,16 @@ func (s *Store) PriorShareCreation(ctx context.Context, owner, kind string, inpu
 func recordShareCreation(ctx context.Context, tx *sql.Tx, owner, kind, id string, expires int64, input ShareCreation) error {
 	if input.Key == "" {
 		return nil
+	}
+	if input.Policy == "" && input.AcceptReuse != nil {
+		var raw string
+		err := tx.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key=?", "share_access/"+id).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if !input.AcceptReuse(raw, expires) {
+			return ErrShareRulesConflict
+		}
 	}
 	if input.Policy != "" {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO metadata(key,value) VALUES(?,?)", "share_access/"+id, input.Policy); err != nil {

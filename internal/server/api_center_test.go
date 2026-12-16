@@ -1,0 +1,88 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
+)
+
+func TestCenterGrantBoundaries(t *testing.T) {
+	f := newFixture(t)
+	cfg := f.cfg.Snapshot()
+	cfg.DataDirectory = filepath.Join(f.directory, "scope")
+	cfg.Roots[0].Label = "Shared"
+	cfg.Roots = append(cfg.Roots, config.Root{ID: "other", Label: "Shared", Path: t.TempDir(), ReadOnly: true, Backend: "delegated_local"})
+	cfg.Volumes = []config.Volume{{ID: "demo", Label: "Storage", Locations: []config.VolumeLocation{{RootID: "other", Path: "private"}, {RootID: "test", Path: "Calendar"}}}}
+	app, err := New(cfg, f.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.Close() })
+	f.http = httptest.NewServer(app)
+	t.Cleanup(f.http.Close)
+	_, list, _ := f.request("GET", "/api/v1/roots", f.key, "", nil)
+	if strings.Contains(string(list), "private") || strings.Contains(string(list), f.root) || !strings.Contains(string(list), "Calendar") {
+		t.Fatal(string(list))
+	}
+	route := "/api/v1/admin/applications"
+	_, body, _ := f.request("GET", route, f.adminKey, "", nil)
+	var reg struct{ Revision string }
+	if json.Unmarshal(body, &reg) != nil || reg.Revision == "" || !strings.Contains(string(body), `"read_only":true`) || strings.Contains(string(body), f.root) {
+		t.Fatal(string(body))
+	}
+	for _, tc := range []struct {
+		root, permissions, reason string
+		want                      int
+	}{
+		{"other", "upload", "read_only", 400}, {"test", "copy", "requires_jobs", 400}, {"test", "delete", "requires_jobs", 400}, {"test", "move jobs", "unsupported_permission", 400}, {"test", "video_share", "sharing_disabled", 400},
+		{"test", "upload", "", 201}, {"test", "list read", "precondition_failed", 412},
+	} {
+		data, _ := json.Marshal(map[string]any{"id": "test-scope", "label": "QA", "enabled": true, "revision": reg.Revision, "grants": []config.Grant{{RootID: tc.root, Permissions: strings.Fields(tc.permissions)}}})
+		status, reply, _ := f.request("POST", route, f.adminKey, string(data), nil)
+		if status != tc.want || !strings.Contains(string(reply), tc.reason) {
+			t.Fatal(tc, status)
+		}
+	}
+}
+
+func TestCenterCalendarUpload(t *testing.T) {
+	f := newFixture(t)
+	const parent = "行事历与会议/行事历"
+	for _, dir := range []string{"行事历与会议", parent} {
+		status, body, _ := f.request("POST", "/api/v1/directories", f.key, `{"root_id":"test","path":"`+dir+`"}`, nil)
+		if status != 201 {
+			t.Fatal(status, string(body))
+		}
+	}
+	const name = parent + "/行事历 12月+#%&.xlsx"
+	if err := os.WriteFile(filepath.Join(f.root, name), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u := f.register(name, 3, "calendar-request-1")
+	route := "/api/v1/uploads/" + u.ID
+	for _, step := range []struct {
+		method, tail, data, check string
+		want                      int
+	}{
+		{"PUT", "/content?offset=0", "ne", "", 200}, {"PUT", "/content?offset=0", "ne", "offset_mismatch", 409},
+		{"GET", "", "", `"received_bytes":2`, 200}, {"PUT", "/content?offset=2", "w", "", 200},
+		{"POST", "/complete", "", "行事历 12月+#%& (1).xlsx", 200},
+	} {
+		status, body, _ := f.request(step.method, route+step.tail, f.key, step.data, nil)
+		if status != step.want || !strings.Contains(strings.ReplaceAll(string(body), `\u0026`, "&"), step.check) {
+			t.Fatal(status, string(body))
+		}
+	}
+	for path, expect := range map[string]string{name: "old", strings.TrimSuffix(name, ".xlsx") + " (1).xlsx": "new"} {
+		status, body, _ := f.request("GET", "/api/v1/files/content?root=test&path="+url.QueryEscape(path), f.key, "", nil)
+		if status != 200 || string(body) != expect {
+			t.Fatal(status, string(body))
+		}
+	}
+}

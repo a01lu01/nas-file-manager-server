@@ -383,6 +383,9 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
+	if application && input.Rules != nil {
+		creation.AcceptReuse = s.reuseValidator(*input.Rules)
+	}
 	creation.ReuseExisting = auth.token != "" && input.NewLink == nil || input.NewLink != nil && !*input.NewLink
 	if input.Kind == "video" {
 		unlock, err := s.publicationSlot(ctx, input.Root)
@@ -432,7 +435,7 @@ func (s *Server) shareFile(w http.ResponseWriter, r *http.Request) {
 	if changed {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.shareView(ctx, result.Share), Kind: "video", VideoID: result.VideoID, Revision: result.MappingRevision, Reused: !result.LinkCreated})
+	s.sendFileShare(w, r, status, fileShareResult{videoShareView: s.shareView(ctx, result.Share), Kind: "video", VideoID: result.VideoID, Revision: result.MappingRevision, Reused: !result.LinkCreated}, creation)
 }
 
 func (s *Server) checkShareSelection(ctx context.Context, auth requestAuth, state store.MonitorState, root *files.Root, name string, input fileShareInput) (store.VideoShareSelection, string) {

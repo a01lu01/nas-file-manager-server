@@ -76,7 +76,7 @@ func (s *Server) handleDirectFileShare(w http.ResponseWriter, r *http.Request, c
 	if created {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.imageShareView(ctx, share), Kind: kind, Reused: !created})
+	s.sendFileShare(w, r, status, fileShareResult{videoShareView: s.imageShareView(ctx, share), Kind: kind, Reused: !created}, creation)
 }
 
 func (s *Server) revokeImageShare(w http.ResponseWriter, r *http.Request) {

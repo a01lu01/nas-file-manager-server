@@ -124,6 +124,9 @@ func TestOrdinaryShareReusesCurrentRulesAndAdminSeesApplicationShares(t *testing
 	if status != 201 || another.ID == old.ID {
 		t.Fatal("separate account reused another account's link", status, another)
 	}
+	if unsafe, status := post(f.key, "oa-different-rules", "anonymous", false); status != 409 || unsafe.URL != "" {
+		t.Fatal("mismatched policy disclosed link", status)
+	}
 	r := httptest.NewRequest(http.MethodGet, "/nfm-dev/api/v1/shares", nil)
 	r.Header.Set("Authorization", "Bearer "+f.adminKey)
 	w := httptest.NewRecorder()

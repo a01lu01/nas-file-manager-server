@@ -73,13 +73,28 @@ func (s *Server) listApplications(w http.ResponseWriter, r *http.Request) {
 			items = append(items, appView{p.ID, p.ID, p.Enabled, false, p.Grants})
 		}
 	}
-	roots := []map[string]any{}
+	roots, mounts := []map[string]any{}, []map[string]any{}
 	for _, root := range s.config.Roots {
-		if root.Backend == "delegated_local" {
-			roots = append(roots, map[string]any{"id": root.ID, "label": root.Label, "sharing_enabled": s.videoSharingEnabled(root.ID)})
+		locations := s.applicationLocations(root.ID)
+		if root.Backend != "delegated_local" {
+			if len(locations) > 0 {
+				mounts = append(mounts, map[string]any{"id": root.ID, "label": root.Label, "locations": locations, "read_only": root.ReadOnly})
+			}
+			continue
+		}
+		roots = append(roots, map[string]any{"id": root.ID, "label": root.Label, "locations": locations, "read_only": root.ReadOnly,
+			"available": s.roots[root.ID] != nil, "sharing_enabled": s.videoSharingEnabled(root.ID)})
+	}
+	rights := map[string][]string{}
+	if cfg := s.managementSettings(); cfg != nil {
+		for _, app := range items {
+			if ops := cfg.Applications[app.ID]; len(ops) > 0 {
+				rights[app.ID] = ops
+			}
 		}
 	}
-	send(w, http.StatusOK, map[string]any{"applications": items, "roots": roots, "revision": config.KeyHash(raw)})
+	send(w, http.StatusOK, map[string]any{"applications": items, "roots": roots, "browse_only": mounts, "account_operations": rights,
+		"version": Version, "build": BuildNumber, "instance_id": s.store.InstanceID, "revision": config.KeyHash(raw)})
 }
 
 func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +133,16 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 	if input.Existing != (index >= 0) || index < 0 && slices.ContainsFunc(s.credentialBase, func(p config.Principal) bool { return p.ID == input.ID }) {
 		fail(w, r, "conflict")
 		return
+	}
+	// Invalid legacy grants must never prevent emergency disablement. They
+	// must be corrected before re-enabling or issuing a new credential.
+	if input.Enabled || index < 0 || input.Rotate || !sameApplicationGrants(apps[index].Principal.Grants, input.Grants) {
+		for _, grant := range input.Grants {
+			if reason := s.invalidApplicationGrant(grant); reason != "" {
+				failField(w, r, "invalid_request", "grants", reason)
+				return
+			}
+		}
 	}
 	entry := managedApp{Label: input.Label, Principal: config.Principal{
 		ID: input.ID, Kind: "application", Enabled: input.Enabled, Grants: input.Grants,
@@ -169,4 +194,54 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 		reply["key"] = secret
 	}
 	send(w, status, reply)
+}
+
+// Only an exact configured root identity establishes a mapping. Directory is
+// a display prefix within a root, never a restriction on a bearer grant.
+func (s *Server) applicationLocations(id string) []map[string]string {
+	result := []map[string]string{}
+	for _, v := range s.config.Volumes {
+		for _, l := range v.Locations {
+			if l.RootID == id {
+				result = append(result, map[string]string{"volume": v.Label, "path": l.Path, "directory": l.Directory})
+			}
+		}
+	}
+	return result
+}
+
+func sameApplicationGrants(a, b []config.Grant) bool {
+	return slices.EqualFunc(a, b, func(x, y config.Grant) bool {
+		return x.RootID == y.RootID && slices.Equal(x.Permissions, y.Permissions)
+	})
+}
+
+func (s *Server) invalidApplicationGrant(g config.Grant) string {
+	root, ok := s.definition(g.RootID)
+	if !ok || root.Backend != "delegated_local" || s.roots[g.RootID] == nil {
+		return "unavailable"
+	}
+	has := func(p string) bool { return slices.Contains(g.Permissions, p) }
+	for _, p := range g.Permissions {
+		switch p {
+		case "list", "read", "jobs":
+		case "upload", "copy", "delete":
+			if root.ReadOnly {
+				return "read_only"
+			}
+			if p != "upload" && !has("jobs") {
+				return "requires_jobs"
+			}
+		case config.VideoShare:
+			if !s.videoSharingEnabled(root.ID) {
+				return "sharing_disabled"
+			}
+			if !has("list") || !has("read") {
+				return "requires_list_read"
+			}
+		default:
+			return "unsupported_permission"
+		}
+	}
+	return ""
 }

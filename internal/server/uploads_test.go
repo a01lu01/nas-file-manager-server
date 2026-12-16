@@ -152,3 +152,20 @@ func TestActiveUploadBlocksDirectoryDeleteAndCancelReleasesIt(t *testing.T) {
 		t.Fatal(deleted)
 	}
 }
+
+func TestUploadRequiresExplicitSize(t *testing.T) {
+	f := newFixture(t)
+	for _, value := range []string{"", `,"size_bytes":null`, `,"size_bytes":-1`} {
+		status, body, _ := f.request("POST", "/api/v1/uploads", f.key, `{"root_id":"test","path":"empty.txt"`+value+"}", map[string]string{"Idempotency-Key": "must-have-size"})
+		if status != 400 || !strings.Contains(string(body), `"field":"size_bytes"`) {
+			t.Fatal(status, string(body))
+		}
+	}
+	if entries, err := os.ReadDir(f.root); err != nil || len(entries) > 0 {
+		t.Fatal(entries, err)
+	}
+	upload := f.register("empty.txt", 0, "must-have-size")
+	if status, body, _ := f.request("POST", "/api/v1/uploads/"+upload.ID+"/complete", f.key, "", nil); status != 200 || !strings.Contains(string(body), `"final_path":"empty.txt"`) {
+		t.Fatal(status, string(body))
+	}
+}

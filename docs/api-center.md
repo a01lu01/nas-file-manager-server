@@ -1,6 +1,6 @@
 # API 中心与 OA 系统集成计划
 
-> 下文保留早期规划。当前接入请先看 [0.2.4 接入与兼容性说明](0.2.4-api-center.md)及 [API 参考](api-reference.md)。
+> 下文保留早期规划。当前接入请先看 [0.2.4 接入与兼容性说明](0.2.4-api-center.md)、[部署与委托目录授权](synology-access.md)及 [API 参考](api-reference.md)。
 
 记录日期 2026-11-12。API 中心为自研 OA 提供文件、NAS 账号和权限接口，并配套应用授权、开发文档与调用记录。实施与验收进度见路线图。[路线图](roadmap.md)
 

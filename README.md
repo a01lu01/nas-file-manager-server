@@ -4,6 +4,10 @@ An optional, self-hosted companion for NAS File Manager with server-side file op
 
 NFM Server 部署在自己的 NAS 或文件宿主上，负责文件操作、分享和跨系统接入。NAS 文件管理器可独立通过 SMB／WebDAV 连接 NAS。
 
+## 部署与目录权限
+
+新装或接入 OA 时，先看[群晖部署与目录权限](docs/synology-access.md)。新版主机助手用 `--check` 核对监听与 API 文件根，`--api-root 根ID` 仅补指定 API 目录的服务组权限。应用密钥的授权范围始终由管理员单独设置。
+
 ## 项目进展
 
 `0.1.0-dev` 的 Linux amd64 开发镜像已在群晖 DS920+ 上运行。统一分享、图库进阶和设置页更新已部署至 DS920+ 测试入口。网页交互和配套 App 联调待验收。[实施记录](docs/implementation-record.md#2026-12-08-统一分享图库与账号管理部署)

@@ -1,5 +1,17 @@
 # NFM Server 首轮 NAS 验收部署
 
+## 全新部署与 OA 目录权限
+
+先看[群晖部署与目录权限](synology-access.md)。发行包内的 `compose.nas-web.yaml` 供 NAS 账号网页和 App 使用。需要 OA 时叠加 `compose.api-root.example.yaml`，在 `config/config.json` 追加对应的 `delegated_local` 根。只使用委托文件 API 可直接选 `compose.yaml`。启动前先核对服务 UID/GID、配置目录只读、状态目录私有可写和数据目录可遍历。
+
+用发行包内支持 `--api-root` 的助手核对已保存的监听目录及启用应用有文件权限的根。
+
+```sh
+sudo /usr/bin/python3 -I -B setup_watch_access.py --check
+```
+
+为 OA 补权限时使用 `--api-root 实际授权根ID`，不指定根的交互授权只处理监听目录。应用授权、Docker 绑定和 DSM 实际服务身份须同时允许。用新上传意图完成登记、分片续写、提交及回读，再交给业务系统。下方早期部署记录中的镜像名称和测试目录仅供参考，请以本次交付包的 `artifact.json`、`.env.example` 和实际文件名为准。
+
 ## NAS 账号网页预览
 
 2026-11-13 新增独立预览配置 `configs/nas-web.example.json` 与 `compose.nas-web.yaml`。该 Compose 可单独启动，镜像变体为 `nas-web-preview`，映射普通 NAS 本地用户的签名 SMB 会话。网页及 API 支持统一 HTTPS 路径前缀。具体配置、会话行为和用户验收见 [NAS 网页预览说明](nas-user-web-preview.md)。

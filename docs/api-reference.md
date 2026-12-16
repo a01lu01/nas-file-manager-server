@@ -59,6 +59,8 @@ NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local
 
 ## 4. 上传
 
+应用 `upload` 还依赖授权根、Docker 绑定和容器实际服务身份的目录及文件权限。`GET /api/v1/roots` 不探测写入。首次部署和新增根时请参照[群晖部署与目录权限](synology-access.md)核对。`POST /api/v1/directories` 也需要 `upload`。
+
 登记同样使用幂等键。`size_bytes` 必须是非负整数，漏传、`null` 或负数会返回 `400`，上传空文件须显式传 `0`。
 
 ```json
@@ -68,6 +70,8 @@ NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local
   "size_bytes": 10485760
 }
 ```
+
+同一主体、同一幂等键和同一请求重放，会返回先前的上传记录。HTTP `200` 可能仍为 `state=failed`。确认原登记失败、`received_bytes=0` 且没有成品时，先修复原因，再保留应用密钥、使用新 `Idempotency-Key` 重新登记。超时或结果待核对时仍用原意图查状态，避免重复提交。
 
 调用方使用返回的 ID，分片请求携带明确 `Content-Length` 和正确 `offset`。网络中断后先查询 `received_bytes`，根据当前实际偏移继续。
 

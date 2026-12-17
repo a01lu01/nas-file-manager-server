@@ -121,11 +121,45 @@ class AgentTest(unittest.TestCase):
             "Mounts": [{"Destination": dst, "Source": str(src), "RW": False, "Type": "bind"}
                        for dst, src in [(host.MOUNT, self.ctrl), ("/etc/nfm", self.base)]]}
         self.enable(patch.object(host.sync, "inspect", return_value=self.current))
+        self.account = self.enable(patch.object(host.sync, "service_account", return_value="nfm-svc"))
         self.agent = host.Agent(host.deployment(self.current))
 
     def enable(self, hook):
         self.addCleanup(hook.stop)
         return hook.start()
+
+    def test_renamed_service_account_or_web_administrator_is_rejected(self):
+        self.assertEqual(self.agent.pinned["service_account"], "nfm-svc")
+        self.account.return_value = "replacement"
+        self.assertRaises(ValueError, self.agent.guard, self.current)
+        self.account.return_value = "nfm-svc"
+        (self.base / "config.json").write_text('{"administration":{"users":["NFM-SVC"]}}')
+        self.assertRaises(ValueError, host.deployment, self.current)
+
+    def test_access_adjustment_uses_only_selected_service_account(self):
+        import setup_watch_access as access
+        scope = {"storage_watches": [{"media": True, "finalize": False}]}
+        path = self.base / "watch"
+        path.mkdir()
+        chosen = {"dest": (str(path), False)}
+        adjustment = host.AccessAdjustment(1, TICKET)
+        target = Mock(path=path, missing=True, required="user:nfm-svc:allow:" + access.ACCESS,
+                      original="before", inode=(3, 4))
+        with patch.object(host, "HOME", self.base), patch.object(host, "access_ready", return_value=True), \
+                patch.object(host, "digest", return_value="pin"), patch.object(access, "private_file"), \
+                patch.object(access, "Target", return_value=target) as cls, \
+                patch.object(host.Path, "stat", return_value=Mock(st_dev=1, st_uid=0, st_mode=0o700)), \
+                patch.object(host.Path, "resolve", lambda p, **kw: p):
+            adjustment.prepare(self.current, chosen, scope)
+            cls.assert_called_once_with(path, access.ACCESS, "nfm-svc")
+            self.account.return_value = "replacement"
+            self.assertRaises(ValueError, adjustment.apply)
+            target.apply.assert_not_called()
+            self.account.return_value = "nfm-svc"
+            adjustment.apply()
+            target.apply.assert_called_once()
+            adjustment.rollback()
+            target.undo.assert_called_once()
 
     def test_only_exact_protocol_and_process_are_accepted(self):
         for line in [b"restart\n", REQUEST[:-1], REQUEST.replace(b"restart", b"stop"),

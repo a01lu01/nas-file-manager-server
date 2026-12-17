@@ -2,11 +2,13 @@
 """DSM host helper. Preview by default, --apply to sync binds and restart one NFM service."""
 
 import argparse
+import grp
 import hashlib
 import json
 from contextlib import closing
 import os
 from pathlib import Path
+import pwd
 import re
 import sqlite3
 import subprocess
@@ -197,13 +199,35 @@ def wait_healthy(name, expected, image):
     raise ValueError("service_not_healthy")
 
 
+def service_account(container):
+    """Resolve the DSM identity. Never grant permissions to an administrator or a numeric alias."""
+    host = container["HostConfig"]
+    spec = container["Config"]["User"]
+    require(not host["Privileged"] and not host.get("GroupAdd") and
+            re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", spec), "invalid_service_identity")
+    uid, gid = map(int, spec.split(":"))
+    try:
+        entry = pwd.getpwuid(uid)
+        name = entry.pw_name
+        users = grp.getgrnam("users")
+        admins = grp.getgrnam("administrators")
+        require(entry.pw_uid == pwd.getpwnam(name).pw_uid == uid and entry.pw_gid == gid == users.gr_gid
+                and re.fullmatch(r"[A-Za-z_][A-Za-z0-9._-]*", name)
+                and admins.gr_gid != gid and name not in admins.gr_mem
+                and set(os.getgrouplist(name, gid)) == {gid}, "invalid_service_identity")
+    except (KeyError, OverflowError, OSError):
+        raise ValueError("invalid_service_identity") from None
+    return name
+
+
 def probe_access(container, desired):
-    """Dry-run only. Test effective service IDs against preopened roots, no file writes."""
+    """Check root directories only. setup_watch_access also audits the inheritable ACL."""
     pid = int(container["State"]["Pid"])
     status = dict(line.split(":", 1) for line in Path("/proc/{}/status".format(pid)).read_text().splitlines() if ":" in line)
     uid, gid = (int(status[k].split()[1]) for k in ("Uid", "Gid"))
     groups = [int(value) for value in status["Groups"].split()]
-    require(uid > 0 and int(container["Config"]["User"].split(":")[0]) == uid, "unexpected_service")
+    require(uid > 0 and gid > 0 and container["Config"]["User"] == f"{uid}:{gid}" and
+            not set(groups).difference({gid}), "unexpected_service")
     result = {"locations": len(desired), "read_denied": 0, "write_denied": 0, "supplementary_groups": len(set(groups) - {gid})}
     for source, rw in desired.values():
         fd = os.open(source, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -263,7 +287,9 @@ def synchronize(name, apply, *, revision=None, guard=None, progress=None, check_
                       "dry_run": not apply}))
     if check_access:
         require(not apply, "dry_run_only")
-        print(json.dumps(probe_access(prior, desired)))
+        service_account(prior)
+        print(json.dumps(dict(probe_access(prior, desired), scope="directory_roots_only",
+                              file_inheritance_checked=False)))
     if not apply:
         return
 

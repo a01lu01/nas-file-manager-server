@@ -237,7 +237,6 @@ def main():
                     "0.2.2-media.md": (ROOT / "docs/0.2.2-media.md").read_bytes(),
                     "0.2.1-recording-association.md": (ROOT / "docs/0.2.1-recording-association.md").read_bytes(),
                     "storage-watches.md": (ROOT / "docs/storage-watches.md").read_bytes(),
-                    "compose.watch-access.example.yaml": (ROOT / "compose.watch-access.example.yaml").read_bytes(),
                     "compose.media-worker.example.yaml": (ROOT / "compose.media-worker.example.yaml").read_bytes(),
                     "deploy/media-worker-managed.json": (ROOT / "deploy/media-worker-managed.json").read_bytes(),
                     "media-center-build6.md": (ROOT / "docs/media-center-build6.md").read_bytes(),

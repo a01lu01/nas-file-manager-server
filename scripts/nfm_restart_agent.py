@@ -40,13 +40,16 @@ def deployment(container):
     labels = container["Config"]["Labels"]
     require(labels["com.docker.compose.service"] == sync.SERVICE and not container["HostConfig"]["Privileged"])
     user = container["Config"]["User"]
-    require(re.fullmatch(r"[1-9][0-9]*(:[0-9]+)?", user))
+    account = sync.service_account(container)
     base = Path(labels["com.docker.compose.project.working_dir"])
     require(base.is_absolute() and base.resolve() == base)
     binds = sync.mounts(container)
     require(binds.get(MOUNT) == (str(CONTROL), False))
     cfg = Path(binds["/etc/nfm"][0]) / "config.json"
     require(base in cfg.parents and not binds["/etc/nfm"][1])
+    config_digest = digest(cfg)
+    admin = json.loads(cfg.read_text()).get("administration") or {}
+    require(account.casefold() not in {u.casefold() for u in (admin.get("users") or [])})
     manifest = []
     old = {k: v for k, v in binds.items() if k.startswith(sync.PREFIX)}
     generated = False
@@ -64,9 +67,9 @@ def deployment(container):
     env = base / ".env"
     return {
         "container": container["Name"].lstrip("/"), "user": user,
-        **({"service_groups": sorted(container["HostConfig"]["GroupAdd"])} if container["HostConfig"].get("GroupAdd") else {}),
+        "service_account": account,
         "project": labels["com.docker.compose.project"], "working_dir": str(base),
-        "image": container["Image"], "config": digest(cfg), "layers": manifest,
+        "image": container["Image"], "config": config_digest, "layers": manifest,
         "environment": digest(env) if env.exists() else "",
         "mounts": {k: list(v) for k, v in binds.items() if k not in old},
     }
@@ -163,11 +166,11 @@ class AccessAdjustment:
     def prepare(self, prior, desired, saved):
         require(access_ready())
         import setup_watch_access as access
-        gid = access.dedicated_group()
-        require(gid and str(gid) in (prior["HostConfig"]["GroupAdd"] or []))
+        self.prior = prior
+        self.account = sync.service_account(prior)
         chosen, scope = selected_access(self.mask, desired, saved)
         self.chosen = chosen
-        targets = [access.Target(p, r) for p, r in access.permissions(chosen, scope).items()]
+        targets = [access.Target(p, r, self.account) for p, r in access.permissions(chosen, scope).items()]
         require(targets and any(t.missing for t in targets))
         # Never grant on a redirected path, a separate filesystem or a special NAS directory.
         for t in targets:
@@ -179,14 +182,20 @@ class AccessAdjustment:
         log.mkdir(mode=0o700, exist_ok=True)
         require(log.resolve() == log and log.stat().st_uid == 0 and not log.stat().st_mode & 0o077)
         receipt = {"pin": digest(PIN), "bindings": self.chosen,
-                   "targets": [[str(t.path), t.inode, t.original, t.missing] for t in targets]}
+                   "targets": [[str(t.path), t.inode, t.original, t.required] for t in targets]}
         access.private_file(log / (self.ticket + ".json"), json.dumps(receipt).encode())
 
     def apply(self):
+        require(sync.service_account(self.prior) == self.account)
         for t in self.targets:
             t.apply()
 
     def verify(self, container):
+        import setup_watch_access as access
+        require(sync.service_account(container) == self.account)
+        for t in self.targets:
+            with t.open() as fd:
+                t.verify(access.acl(fd))
         results = sync.probe_access(container, self.chosen)
         require(not results["read_denied"] and not results["write_denied"])
 
@@ -451,7 +460,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pin", metavar="CONTAINER", help="bind a new installation once")
     parser.add_argument("--allow-watch-limit", action="store_true", help="enable the fixed watch-limit action when pinning")
-    parser.add_argument("--allow-watch-access", action="store_true", help="allow explicit service-group additions when pinning")
+    parser.add_argument("--allow-watch-access", action="store_true", help="allow approved service-account ACL changes for selected watch directories")
     args = parser.parse_args()
     require(not args.allow_watch_access or args.pin)
     require(not args.allow_watch_limit or args.pin)

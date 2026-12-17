@@ -24,12 +24,12 @@ class Permissions(unittest.TestCase):
                   "media_directory": "课程/本月"}, {"media": True, "finalize": True, "media_directory": "本月"}]
         roots = {"a": ("/volume2/教学", False), "b": ("/volume1/资料", True)}
         granted = tool.permissions(roots, {"storage_watches": items})
-        self.assertEqual(granted, {Path("/volume2/教学"): (tool.LIST,),
-                                   Path("/volume2/教学/课程"): (tool.ENTER,),
-                                   Path("/volume2/教学/课程/本月"): (tool.READ, tool.FILES),
-                                   Path("/volume1/资料"): (tool.SUBMIT, tool.FILES)})
-        self.assertEqual(tool.SUBMIT, "rwxp-Da-R-c--:-d--")
-        for rule in [tool.READ, tool.FILES, tool.LIST, tool.ENTER]:
+        self.assertEqual(granted, {Path("/volume2/教学"): tool.LIST,
+                                   Path("/volume2/教学/课程"): tool.ENTER,
+                                   Path("/volume2/教学/课程/本月"): tool.ACCESS,
+                                   Path("/volume1/资料"): tool.ACCESS})
+        self.assertEqual(tool.ACCESS, "rwxp-Da-R-c--:fd--")
+        for rule in [tool.LIST, tool.ENTER]:
             self.assertFalse(set("wpdDAWCo").intersection(rule.split(":")[0]))
         self.assertEqual(tool.permissions({}, {"storage_watches": items[:1]}), {})
         for unsafe in ("../员工", "年度/@eaDir", "/etc"):
@@ -37,21 +37,31 @@ class Permissions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tool.permissions(roots, {"storage_watches": items})
 
-    @patch.object(tool.pwd, "getpwall", return_value=[])
-    @patch.object(tool.grp, "getgrgid", return_value=SimpleNamespace(gr_name=tool.GROUP))
-    @patch.object(tool.grp, "getgrnam")
-    def test_no_staff_or_primary_groups(self, by_name, by_number, accounts):
-        entry = SimpleNamespace(gr_mem=[], gr_gid=74300)
-        by_name.return_value = entry
-        self.assertEqual(tool.dedicated_group(), 74300)
-        entry.gr_mem.append("employee")
-        self.assertRaises(ValueError, tool.dedicated_group)
-        entry.gr_mem.clear()
-        accounts.return_value = [SimpleNamespace(pw_gid=74300)]
-        self.assertRaises(ValueError, tool.dedicated_group)
-        accounts.return_value = []
-        by_number.return_value.gr_name = "administrators"
-        self.assertRaises(ValueError, tool.dedicated_group)
+    def test_account_resolved_from_dsm_and_container_only(self):
+        c = {"Config": {"User": "1203:100"}, "HostConfig": {"Privileged": False}}
+        u = SimpleNamespace(pw_name="nfm-svc", pw_uid=1203, pw_gid=100)
+        groups = {"users": SimpleNamespace(gr_gid=100), "administrators": SimpleNamespace(gr_gid=101, gr_mem=[])}
+        with patch.object(tool.sync.pwd, "getpwuid", return_value=u) as uid, \
+                patch.object(tool.sync.pwd, "getpwnam", return_value=u), \
+                patch.object(tool.sync.grp, "getgrnam", side_effect=groups.__getitem__), \
+                patch.object(tool.os, "getgrouplist", return_value=[100]) as memberships:
+            self.assertEqual(tool.sync.service_account(c), "nfm-svc")
+            for spec in ["0:100", "1203:0", "1203:101", "1203", "username:100", "1204:100"]:
+                c["Config"]["User"] = spec
+                self.assertRaises(ValueError, tool.sync.service_account, c)
+            c["Config"]["User"] = "1203:100"
+            for mask in [[100, 101], [100, 75000]]:
+                memberships.return_value = mask
+                self.assertRaises(ValueError, tool.sync.service_account, c)
+            memberships.return_value = [100]
+            groups["administrators"].gr_mem.append("nfm-svc")
+            self.assertRaises(ValueError, tool.sync.service_account, c)
+            groups["administrators"].gr_mem.clear()
+            c["HostConfig"]["GroupAdd"] = ["65589"]
+            self.assertRaises(ValueError, tool.sync.service_account, c)
+            c["HostConfig"]["GroupAdd"] = None
+            uid.side_effect = KeyError
+            self.assertRaises(ValueError, tool.sync.service_account, c)
 
     def test_prefer_pinned_instance_and_reject_ambiguous(self):
         with tempfile.TemporaryDirectory() as d, patch.object(tool.sync, "run", return_value="alpha\nbeta"):
@@ -65,16 +75,16 @@ class Permissions(unittest.TestCase):
                                   st_mode=0o100600)), patch.object(Path, "resolve", lambda p: p):
                     self.assertEqual(tool.discover(None), "beta")
 
-    def test_compose_only_allows_target_binds_and_approved_gid(self):
+    def test_compose_only_allows_target_binds_without_supplementary_groups(self):
         original = {"image": "nfm:7", "user": "123:100", "volumes": []}
         entry = dict(type="bind", source="/volume1/视频", target=tool.sync.PREFIX+"id", read_only=True)
-        new = dict(original, group_add=["73500"], volumes=[entry])
+        new = dict(original, volumes=[entry])
         expected = {entry["target"]: (entry["source"], False)}
-        tool.same_service(original, new, expected, ["73500"])
+        tool.same_service(original, new, expected)
         for modified in [dict(new, privileged=True), dict(new, group_add=["101"]),
                          dict(new, volumes=[dict(entry, read_only=False)]),
                          dict(new, volumes=[entry, entry]), dict(new, user="0")]:
-            self.assertRaises(ValueError, tool.same_service, original, modified, expected, ["73500"])
+            self.assertRaises(ValueError, tool.same_service, original, modified, expected)
 
 
 class ApplicationAccess(unittest.TestCase):
@@ -123,9 +133,19 @@ class ApplicationAccess(unittest.TestCase):
             self.assertEqual(needs, {mid: {"upload"}})
             self.assertRaises(ValueError, tool.api_permissions, self.config, needs, mount, self.base, [mid])
             plan = tool.api_permissions(self.config, needs, mount, self.base, [mid], {mid: dest})
-            self.assertEqual(plan[mid][2], (tool.SUBMIT, tool.API_FILES))
+            self.assertEqual(plan[mid][2], tool.ACCESS)
             self.assertRaises(ValueError, tool.api_permissions, self.config, {mid: {"upload_finalize"}},
                               mount, self.base, [mid], {mid: dest})
+
+    def test_watch_and_api_share_exactly_one_grant(self):
+        bind = {"one": ("/volume1/Docs", True)}
+        path = Path("/volume1/Docs")
+        grants = tool.permissions(bind, {"storage_watches": [{"media": True, "finalize": True}]})
+        probes = dict(bind)
+        tool.merge_permissions(grants, probes, {"oa": ("one", path, tool.ACCESS)}, bind)
+        self.assertEqual(grants, {path: tool.ACCESS})
+        self.assertEqual(probes, bind)
+        self.assertRaises(ValueError, tool.merge_permissions, grants, probes, {"oa": ("one", path, tool.LIST)}, bind)
 
     def test_mount_defaults_exceptions_and_read_only(self):
         one, two, three = ["api-mount-" + x*32 for x in "abc"]
@@ -141,13 +161,11 @@ class ApplicationAccess(unittest.TestCase):
     def test_named_scope_and_least_privilege(self):
         self.assertEqual(set(self.plan()), {"oa", "other"})
         self.assertEqual(self.plan("oa", "oa"), {
-            "oa": ("/srv/oa", Path("/volume1/Docs/Intake"), (tool.SUBMIT, tool.API_FILES))})
-        self.assertEqual(self.plan("other")["other"][2], (tool.READ, tool.FILES))
-        self.assertEqual(tool.API_FILES, "rw-p--a-R-c--:f-i-")
-        for op, rights in [("list", (tool.READ,)), ("read", (tool.READ, tool.FILES)),
-                           ("delete", (tool.SUBMIT,)), ("copy", (tool.SUBMIT, tool.FILES))]:
+            "oa": ("/srv/oa", Path("/volume1/Docs/Intake"), tool.ACCESS)})
+        self.assertEqual(self.plan("other")["other"][2], tool.ACCESS)
+        for op in ["list", "read", "delete", "copy", "upload"]:
             self.grants["oa"] = {op}
-            self.assertEqual(self.plan("oa")["oa"][2], rights)
+            self.assertEqual(self.plan("oa")["oa"][2], tool.ACCESS)
         self.assertRaises(ValueError, self.plan, "unknown")
         self.grants["oa"] = {"unsupported"}
         self.assertRaises(ValueError, self.plan, "oa")
@@ -191,6 +209,7 @@ class ApplicationAccess(unittest.TestCase):
 
     def test_standalone_compose_needs_no_nas_identity_or_watch_policy(self):
         cfg = tool.Setup.__new__(tool.Setup)
+        cfg.account = 'nfm-svc'
         cfg.config = Mock()
         cfg.config.read_bytes.return_value = json.dumps(self.config).encode()
         cfg.current, cfg.watch, cfg.old, cfg.base, cfg.state = {}, {}, self.mounts, self.base, Path("/tmp")
@@ -198,6 +217,9 @@ class ApplicationAccess(unittest.TestCase):
                 patch.object(tool, "verify_api_mounts"), \
                 patch.object(tool, "application_grants", return_value=self.grants):
             cfg.api_ids, cfg.audit = (), True
+            cfg.config.read_bytes.return_value = b'{"administration":{"users":["NFM-SVC"]}}'
+            self.assertRaisesRegex(ValueError, "网页管理员", cfg.load, False)
+            cfg.config.read_bytes.return_value = json.dumps(self.config).encode()
             self.assertEqual(set(cfg.load(False)[3]), {"oa", "other"})
             cfg.audit = False
             self.assertEqual(cfg.load(False)[3], {})
@@ -242,6 +264,9 @@ class TargetTest(unittest.TestCase):
             if op == "-add":
                 self.entries.append(args[0])
                 self.ops.append(op)
+            if op == "-replace":
+                self.entries[int(args[0]) - 2] = args[1]
+                self.ops.append(op)
             if op == "-del":
                 self.entries.pop(int(args[0]) - 2)
                 self.ops.append(op)
@@ -250,29 +275,69 @@ class TargetTest(unittest.TestCase):
         self.mock = fake.start()
         self.addCleanup(fake.stop)
 
-    def target(self, kind=tool.SUBMIT):
-        return tool.Target(self.path, (kind, tool.FILES))
+    def target(self, kind=tool.ACCESS):
+        return tool.Target(self.path, kind, "nfm-svc")
 
     def test_preserve_existing_aces_rerun_and_rollback(self):
         t = self.target()
         t.apply()
-        self.assertEqual(self.ops, ["-add", "-add"])
+        self.assertEqual(self.entries, ["user:nfm-svc:allow:rwxp-Da-R-c--:fd--"])
         self.target().apply()
-        self.target(tool.READ).apply()
-        self.assertEqual(self.ops, ["-add", "-add"])
-        self.assertEqual(tool.others(sample(self.entries)), tool.others(sample()))
+        self.assertEqual(self.ops, ["-add"])
         t.undo()
         self.assertEqual(self.entries, [])
 
-    def test_read_rule_does_not_grant_writes_and_api_writes_cover_reads(self):
-        self.entries.extend([tool.ace(tool.SUBMIT), tool.ace(tool.FILES)])
-        target = tool.Target(self.path, (tool.SUBMIT, tool.API_FILES))
-        self.assertEqual(target.missing, [tool.ace(tool.API_FILES)])
+    def test_dsm_read_write_preset_reported_without_modification(self):
+        self.entries[:] = ["user:nfm-svc:allow:rwxpdDaARWc--:fd--"]
+        t = self.target()
+        self.assertIn("手动读写", t.action)
+        self.assertFalse(t.missing)
+        t.apply()
+        t.undo()
+        self.assertFalse(self.ops)
+        self.assertEqual(self.entries, ["user:nfm-svc:allow:rwxpdDaARWc--:fd--"])
+        self.entries[0] = self.entries[0].replace("fd--", "-d--")
+        self.assertRaises(ValueError, self.target)
+
+    def test_replace_only_matching_subset_and_restore(self):
+        for flags in ["r-x---a-R-c--:fd--", "r-----a-R-c--:f-i-", "rwxp-Da-R-c--:-d--"]:
+            self.ops.clear()
+            old = "user:nfm-svc:allow:" + flags
+            self.entries[:] = [old]
+            t = self.target()
+            self.assertTrue(t.missing)
+            t.apply()
+            self.assertEqual(self.entries, ["user:nfm-svc:allow:" + tool.ACCESS])
+            self.target().apply()
+            self.assertEqual(self.ops, ["-replace"])
+            t.undo()
+            self.assertEqual(self.ops, ["-replace", "-replace"])
+            self.assertEqual(self.entries, [old])
+
+    def test_never_add_over_deny_custom_duplicate_legacy_or_inherited_rules(self):
+        exact = "user:nfm-svc:allow:" + tool.ACCESS
+        for entries in [[exact, exact], [exact, "user:nfm-svc:allow:" + tool.LIST],
+                        ["user:nfm-svc:deny:r------------:fd--"],
+                        ["user:nfm-svc:allow:rwxpdDaARWcCo:fd--"],
+                        ["group:nfm-service:allow:r-----a-R-c--:f-i-"],
+                        ["group:65589:allow:r-----a-R-c--:f-i-"]]:
+            self.entries[:] = entries
+            self.assertRaises(ValueError, self.target)
+        self.mock.side_effect = lambda fd: sample([exact]).replace(exact + " (level:0)", exact + " (level:1)")
+        self.assertRaises(ValueError, self.target)
+        self.assertFalse(self.ops)
+
+    def test_changed_index_and_other_acl_edits(self):
+        old = "user:nfm-svc:allow:r-x---a-R-c--:fd--"
+        other = "group:team:allow:r-----a-R-c--:f-i-"
+        self.entries[:] = [old, other]
+        target = self.target()
+        self.entries.reverse()
         target.apply()
-        self.assertFalse(tool.Target(self.path, (tool.SUBMIT, tool.API_FILES)).missing)
-        self.assertFalse(self.target(tool.READ).missing)
-        target.undo()
-        self.assertEqual(self.entries, [tool.ace(tool.SUBMIT), tool.ace(tool.FILES)])
+        self.assertEqual(self.entries, [other, "user:nfm-svc:allow:" + tool.ACCESS])
+        self.entries.append("group:other:allow:" + tool.LIST)
+        self.assertRaises(ValueError, target.undo)
+        self.assertEqual(self.ops, ["-replace"])
 
     def test_never_override_deny_or_concurrent_edits(self):
         self.entries.append("group:nfm-service:deny:r------------:fd--")
@@ -282,6 +347,22 @@ class TargetTest(unittest.TestCase):
         self.entries.append("group:unrelated:allow:r-----a-R-c--:fd--")
         self.assertRaises(ValueError, t.apply)
         self.assertFalse(self.ops)
+
+    def test_replace_failure_rolls_back_original_single_entry(self):
+        old = "user:nfm-svc:allow:r-x---a-R-c--:fd--"
+        self.entries[:] = [old]
+        t = self.target()
+        before = self.mock.side_effect
+        def interrupted(fd, op="-get", *args):
+            result = before(fd, op, *args)
+            if op == "-replace" and args[1] != old:
+                raise OSError("interrupted")
+            return result
+        self.mock.side_effect = interrupted
+        self.assertRaises(OSError, t.apply)
+        t.undo()
+        self.assertEqual(self.ops, ["-replace", "-replace"])
+        self.assertEqual(self.entries, [old])
 
     def test_allow_reorder_only_at_same_level(self):
         a = "group:a:allow:r-x----------:----"
@@ -309,16 +390,17 @@ class TargetTest(unittest.TestCase):
         self.assertRaises(ValueError, t.apply)
         link = self.path.parent / "alias"
         link.symlink_to(moved)
-        self.assertRaises(OSError, tool.Target, link, (tool.READ, tool.FILES))
+        self.assertRaises(OSError, tool.Target, link, tool.ACCESS, "nfm-svc")
         self.assertFalse(self.ops)
 
-    def test_second_acl_write_fails_keep_first_reversible(self):
+    def test_tool_fails_after_write_keep_change_reversible(self):
         t = self.target()
         before = self.mock.side_effect
         def interrupted(fd, op="-get", *args):
-            if op == "-add" and self.entries:
+            result = before(fd, op, *args)
+            if op == "-add":
                 raise OSError("test error")
-            return before(fd, op, *args)
+            return result
         self.mock.side_effect = interrupted
         self.assertRaises(OSError, t.apply)
         t.undo()
@@ -329,12 +411,12 @@ class TargetTest(unittest.TestCase):
 class Installer(unittest.TestCase):
     def test_preview_cancel_idempotence(self):
         cfg = SimpleNamespace(name="nfm", targets=[SimpleNamespace(path=Path("/volume2/b"), mode="只读",
-                              missing=False, extra=False)], gid=12500, changed=True, apply=Mock(),
+                              missing=False, action="已存在")], account="nfm-svc", changed=True, apply=Mock(),
                               watch={}, desired={"a": ("/volume2/b", False)}, current={})
         confirm = Mock(return_value=False)
         with contextlib.redirect_stdout(io.StringIO()), patch.object(tool, "coverage"), \
                 patch.object(tool.sync, "probe_access", return_value=dict(locations=1, read_denied=0, write_denied=0)):
-            tool.run(cfg, True, confirm)
+            self.assertRaisesRegex(ValueError, "待同步", tool.run, cfg, True, confirm)
             confirm.assert_not_called()
             tool.run(cfg, False, confirm)
             cfg.changed = False
@@ -346,24 +428,23 @@ class Installer(unittest.TestCase):
     def test_recreate_failure_rolls_back_and_restarts_agent(self):
         with tempfile.TemporaryDirectory() as d, patch.object(tool, "command", return_value=""), \
                 patch.object(tool.sync, "run"), patch.object(tool.sync, "read_settings", return_value={}), \
-                patch.object(tool, "dedicated_group", return_value=12500):
+                patch.object(tool.sync, "service_account", return_value="nfm-svc"):
             cfg = tool.Setup.__new__(tool.Setup)
             cfg.name = "nfm"
+            cfg.current = {}
             cfg.base = Path(d).resolve()
             cfg.state = cfg.base / "state"
             cfg.state.mkdir()
             (cfg.state / "nfm.db").write_bytes(b"test")
             cfg.config = cfg.base / "config.json"
             cfg.config.write_bytes(b"{}")
-            cfg.gid = 12500
+            cfg.account = "nfm-svc"
             cfg.snapshot = ({}, {}, b"{}")
             cfg.saved = cfg.old = cfg.expected = cfg.old_model = {}
             cfg.pin = cfg.base / "deployment.json"
             cfg.previous = b"prior"
-            cfg.groups = []
             cfg.layers = ["original"]
-            cfg.present = False
-            cfg.model = Mock(return_value={"group_add": ["12500"]})
+            cfg.model = Mock(return_value={})
             cfg.verify = Mock()
             cfg.targets = [Mock()]
             cfg.targets[0].open.return_value = contextlib.nullcontext(51)
@@ -372,29 +453,28 @@ class Installer(unittest.TestCase):
             self.assertRaises(RuntimeError, cfg.switch, ["new"], cfg.base)
             cfg.targets[0].undo.assert_called_once()
             self.assertEqual(cfg.start.call_count, 2)
-            cfg.start.assert_called_with(["original"], {}, [])
+            cfg.start.assert_called_with(["original"], {})
             cfg.activate_agent.assert_called_once_with(b"prior")
 
-    def test_check_before_creating_group(self):
+    def test_check_before_applying_rules(self):
         cfg = tool.Setup.__new__(tool.Setup)
         cfg.verify = Mock(side_effect=ValueError("active_tasks_try_later"))
         with patch.object(tool, "command") as cmd:
             self.assertRaises(ValueError, cfg.apply)
             cmd.assert_not_called()
 
-    def test_new_install_after_confirmation_creates_empty_group_and_restarts_once(self):
+    def test_new_install_after_confirmation_uses_only_watch_layer_and_restarts_once(self):
         with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
             cfg = tool.Setup.__new__(tool.Setup)
             cfg.name = "nfm"
+            cfg.current = {}
             cfg.base = Path(d).resolve()
             cfg.state = cfg.base / "state"
             cfg.state.mkdir()
             (cfg.state / "nfm.db").write_bytes(b"db")
             cfg.config = cfg.base / "config.json"
             cfg.config.write_bytes(b"{}")
-            cfg.gid = cfg.pin = None
-            cfg.present = False
-            cfg.groups = []
+            cfg.account, cfg.pin = "nfm-svc", None
             cfg.layers = [cfg.base / "compose.yaml"]
             cfg.saved = {}
             cfg.snapshot = ({}, {}, b"{}")
@@ -403,13 +483,13 @@ class Installer(unittest.TestCase):
             cfg.old_model = {"image": "nfm:7"}
             cfg.changed = True
             cfg.verify = Mock()
-            cfg.model = Mock(return_value={**cfg.old_model, "group_add": ["77701"],
+            cfg.model = Mock(return_value={**cfg.old_model,
                                            "volumes": tool.sync.override(cfg.desired)["services"][tool.sync.SERVICE]["volumes"]})
             cfg.start = Mock(return_value={})
-            cfg.targets = [Mock(path=Path("/volume1/课件"), original=sample(), missing=[tool.ace(tool.READ)])]
+            cfg.targets = [Mock(path=Path("/volume1/课件"), original=sample(), missing=True, required="user:nfm-svc:allow:" + tool.ACCESS)]
             cfg.targets[0].open.return_value = contextlib.nullcontext(51)
             cmd = stack.enter_context(patch.object(tool, "command", return_value=""))
-            stack.enter_context(patch.object(tool, "dedicated_group", return_value=77701))
+            stack.enter_context(patch.object(tool.sync, "service_account", return_value="nfm-svc"))
             docker = stack.enter_context(patch.object(tool.sync, "run"))
             stack.enter_context(patch.object(tool.sync, "read_settings", return_value={}))
             stack.enter_context(patch.object(tool.sync, "probe_access", return_value={"read_denied": 0, "write_denied": 0}))
@@ -422,14 +502,14 @@ class Installer(unittest.TestCase):
                 return s
             stack.enter_context(patch.object(Path, "stat", root_stat))
             cfg.apply()
-            cmd.assert_any_call(tool.GROUP_TOOL, "--add", "nfm-service")
+            self.assertTrue(all(c.args[:2] == (tool.ACL, "-get") for c in cmd.call_args_list))
             cfg.targets[0].apply.assert_called_once()
             cfg.targets[0].undo.assert_not_called()
             cfg.start.assert_called_once()
-            layers, mounts, gids = cfg.start.call_args.args
+            layers, mounts = cfg.start.call_args.args
             self.assertEqual(layers[-1].name, tool.sync.LAYER)
-            self.assertEqual(json.loads(layers[-2].read_bytes())["services"]["nfm-server"]["group_add"], ["77701"])
-            self.assertEqual(gids, ["77701"])
+            self.assertEqual(layers[:-1], cfg.layers)
+            self.assertNotIn("group_add", layers[-1].read_text())
             self.assertEqual(mounts, cfg.desired)
             docker.assert_called_once_with("stop", "-t", "20", "nfm")
 

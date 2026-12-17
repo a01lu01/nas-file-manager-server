@@ -5,11 +5,9 @@ import argparse
 import collections
 import contextlib
 import fcntl
-import grp
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import shutil
 import sqlite3
@@ -25,20 +23,14 @@ import nfm_restart_agent as restart
 HOME = Path("/usr/local/etc/nfm-restart")
 UNIT = "nfm-server-restart.service"
 CTL = "/usr/bin/systemctl"
-GROUP = "nfm-service"
-GROUP_TOOL = "/usr/syno/sbin/synogroup"
 ACL = "/usr/syno/bin/synoacltool"
 SHARES = Path("/etc/samba/smb.share.conf")
-PREFIX = "group:" + GROUP + ":"
-# DSM ACL order is rwxpdDaARWcCo. Delete child is a directory right.
-# Watch rules do not write existing file data. No delete-self, ACL changes or ownership changes.
+# DSM ACL order is rwxpdDaARWcCo. D permits deleting children, c reads ACLs.
+# The bind mode and application grants still control individual operations.
+ACCESS = "rwxp-Da-R-c--:fd--"
+# For media-only subtrees the parents must not grant siblings inherited access.
 LIST = "r-x---a-R-c--:----"
 ENTER = "--x----------:----"
-READ = "r-x---a-R-c--:-d--"
-SUBMIT = "rwxp-Da-R-c--:-d--"
-FILES = "r-----a-R-c--:f-i-"
-# API uploads close and reopen their temporary file across requests.
-API_FILES = "rw-p--a-R-c--:f-i-"
 
 
 def check(ok, message):
@@ -52,17 +44,6 @@ def command(*args, fds=()):
                             pass_fds=fds, timeout=120)
     check(not result.returncode, "执行失败 " + Path(args[0]).name + " " + str(args[1]))
     return result.stdout.decode().strip()
-
-
-def dedicated_group():
-    try:
-        entry = grp.getgrnam(GROUP)
-    except KeyError:
-        return None
-    check(entry.gr_gid > 0 and grp.getgrgid(entry.gr_gid).gr_name == GROUP
-          and not entry.gr_mem and not any(p.pw_gid == entry.gr_gid for p in pwd.getpwall()),
-          "同名组不是空的专用组，请先在 DSM 检查。")
-    return entry.gr_gid
 
 
 def discover(name):
@@ -89,15 +70,22 @@ def permissions(bindings, settings):
         root = Path(source)
         check(writable == watch["finalize"], "目录读写模式发生变化。")
         if writable:
-            grants[root] = (SUBMIT, FILES)
+            grants[root] = ACCESS
             continue
         # A media-only subtree needs no access to sibling files. Server also
         # probes R_OK|X_OK on the root of the bind at startup.
         for index, part in enumerate(sync.relative(watch.get("media_directory", ""))):
-            grants[root] = (LIST if not index else ENTER,)
+            grants[root] = LIST if not index else ENTER
             root = root / part
-        grants[root] = (READ, FILES)
+        grants[root] = ACCESS
     return grants
+
+
+def merge_permissions(grants, probes, api, mounts):
+    # An API root can be the very same directory as a watch. Plan one mutation per path.
+    for dest, path, rights in api.values():
+        check(grants.setdefault(path, rights) == rights, "监听和 API 的授权范围不一致。")
+        probes[dest] = mounts[dest]
 
 
 def policy_grants(policy, resolved):
@@ -205,12 +193,7 @@ def api_permissions(config, grants, mounts, base, selected, resolved=None):
         write = bool(needs & {"upload", "delete", "copy", "move", "upload_finalize", "upload_cleanup"})
         check(not write or (rw and not root.get("read_only")),
               rid + " 的应用写权限与只读根或只读绑定冲突，请先核对配置。")
-        rights = (SUBMIT if write else READ,)
-        if "upload" in needs:
-            rights += (API_FILES,)
-        elif needs & {"read", "copy", "video_share", "upload_finalize", "upload_cleanup"}:
-            rights += (FILES,)
-        result[rid] = (dest, path, rights)
+        result[rid] = (dest, path, ACCESS)
     return result
 
 
@@ -267,10 +250,6 @@ def parse_acl(raw):
     return entries
 
 
-def others(raw):
-    return [ace for _, ace in parse_acl(raw) if not ace.startswith(PREFIX)]
-
-
 def ordered_acl(raw, additions=()):
     """DSM can reorder adjacent allows of the same inheritance level only."""
     pending = collections.Counter(additions)
@@ -291,13 +270,37 @@ def ordered_acl(raw, additions=()):
     return header, groups
 
 
-def ours(raw):
-    return [(n, ace.split(" (level:", 1)[0].strip())
-            for n, ace in parse_acl(raw) if ace.startswith(PREFIX)]
+def account_entry(raw, account):
+    """Only a single local allow may be upgraded. Never edit inherited or unknown entries."""
+    rows = parse_acl(raw)
+    check(not any(re.match(r"group:(?:nfm-service|65589):", e, re.I) for _, e in rows),
+          "发现旧服务组条目，请先核对并移除旧权限。")
+    prefix = "user:" + account + ":"
+    matches = [(i, e) for i, e in rows if e.casefold().startswith(prefix.casefold())]
+    check(len(matches) <= 1, "同一服务账号已有多条规则，请先核对。")
+    if not matches:
+        return None, None
+    index, entry = matches[0]
+    check(entry.startswith(prefix + "allow:") and entry.endswith(" (level:0)"),
+          "服务账号权限包含拒绝或继承规则，请先核对。")
+    return index, entry.split(" (level:", 1)[0]
 
 
-def ace(rights):
-    return PREFIX + "allow:" + rights
+def manual_read_write(prior, required):
+    # DSM's shared-folder Read/Write preset may include delete-self and
+    # attribute writes. Report that difference without narrowing or re-granting it.
+    bits, flags = prior.rsplit(":", 2)[-2:]
+    preset = "rwxpdDaARWc--"
+    return (required == ACCESS and flags == "fd--" and len(bits) == len(preset)
+            and all(actual == want or (want == "-" and actual == extra)
+                    for actual, want, extra in zip(bits, ACCESS, preset)))
+
+
+def compatible(prior, required):
+    # Only widen a subset of the new rights, never delete custom or more powerful grants.
+    bits, flags = prior.rsplit(":", 2)[-2:]
+    return (required == ACCESS and flags in {"fd--", "-d--", "f-i-", "----"}
+            and len(bits) == 13 and all(c in ("-", expected) for c, expected in zip(bits, ACCESS)))
 
 
 def acl(fd, op="-get", *extra):
@@ -305,26 +308,29 @@ def acl(fd, op="-get", *extra):
 
 
 class Target:
-    def __init__(self, path, rights):
-        self.path = path
+    def __init__(self, path, rights, account):
+        self.path, self.account = path, account
+        self.required = "user:" + account + ":allow:" + rights
         with self.open() as fd:
             self.inode = identity(fd)
             self.original = acl(fd)
-        self.required = [ace(r) for r in rights]
-        existing = [e for _, e in ours(self.original)]
-        # Never replace, weaken or remove a manually defined entry.
-        check(all(e.startswith(PREFIX + "allow:") for e in existing),
-              "专用组有明确拒绝条目，请手动核对 " + str(path))
-        self.extra = set(existing).difference(self.required)
-        # Do not create a duplicate read rule when narrowing a former writable bind.
-        covers = set(existing)
-        if ace(SUBMIT) in existing:
-            covers.add(ace(READ))
-        if ace(API_FILES) in existing:
-            covers.add(ace(FILES))
-        self.missing = [e for e in self.required if e not in covers]
-        self.added = []
-        self.mode = {SUBMIT: "读取和上传代收尾", READ: "只读监听", LIST: "仅列当前目录", ENTER: "仅穿越"}[rights[0]]
+        try:
+            _, self.prior = account_entry(self.original, account)
+            check(self.prior in (None, self.required) or compatible(self.prior, rights)
+                  or manual_read_write(self.prior, rights),
+                  "无法安全替换现有服务账号权限，请手动核对。")
+        except ValueError as err:
+            raise ValueError(str(path) + " · " + str(err)) from None
+        self.manual = bool(self.prior and self.prior != self.required and manual_read_write(self.prior, rights))
+        self.missing = not self.manual and self.prior != self.required
+        self.applied = False
+        self.mode = {ACCESS: "读写并删除子项，文件和目录继承", LIST: "仅列当前目录", ENTER: "仅穿越"}[rights]
+
+    @property
+    def action(self):
+        if self.manual:
+            return "DSM 手动读写，权限多于模板，保留原配置"
+        return ("待原位升级" if self.prior else "待添加") if self.missing else "已存在"
 
     @contextlib.contextmanager
     def open(self):
@@ -337,35 +343,44 @@ class Target:
             os.close(fd)
 
     def verify(self, raw):
-        prior = [e for _, e in ours(self.original)]
-        check(ordered_acl(raw, self.added) == ordered_acl(self.original) and
-              collections.Counter(e for _, e in ours(raw)) == collections.Counter(prior + self.added),
+        index, current = account_entry(raw, self.account)
+        expected = self.required if self.applied else self.prior
+        check(current == expected and
+              (ordered_acl(raw) == ordered_acl(self.original) if not self.applied else
+               ordered_acl(raw, [expected]) == ordered_acl(self.original, [self.prior] if self.prior else [])),
               "ACL 与预期不符，停止修改 " + str(self.path))
+        return index
 
     def apply(self):
         with self.open() as fd:
-            self.verify(acl(fd))
-            for entry in self.missing:
-                try:
-                    acl(fd, "-add", entry)
-                finally:
-                    raw = acl(fd)
-                    if any(e == entry for _, e in ours(raw)):
-                        self.added.append(entry)
+            index = self.verify(acl(fd))
+            if not self.missing or self.applied:
+                return
+            try:
+                if self.prior:
+                    acl(fd, "-replace", str(index), self.required)
+                else:
+                    acl(fd, "-add", self.required)
+            finally:
+                # A failed tool can still have changed the ACL. Arm undo before reading it.
+                self.applied = True
+                raw = acl(fd)
+                if account_entry(raw, self.account)[1] == self.prior:
+                    self.applied = False
                 self.verify(raw)
-                check(entry in self.added, "专用组授权未生效。")
+            check(self.applied, "服务账号授权未生效。")
 
     def undo(self):
-        if not self.added:
+        if not self.applied:
             return
         with self.open() as fd:
-            while self.added:
-                raw = acl(fd)
-                self.verify(raw)
-                index, = [i for i, e in parse_acl(raw) if e == self.added[-1] + " (level:0)"]
+            index = self.verify(acl(fd))
+            if self.prior:
+                acl(fd, "-replace", str(index), self.prior)
+            else:
                 acl(fd, "-del", str(index))
-                self.added.pop()
-                self.verify(acl(fd))
+            self.applied = False
+            self.verify(acl(fd))
 
 
 def private_file(path, data):
@@ -377,29 +392,26 @@ def private_file(path, data):
     check(path.stat().st_uid == 0 and not path.stat().st_mode & 0o077, "备份文件权限异常。")
 
 
-def same_service(before, after, expected, groups):
-    """Only the dedicated supplemental GID and the planned binds may differ."""
+def same_service(before, after, expected):
+    """Only the planned watch binds may differ."""
     def parts(model):
         rest = dict(model)
+        check(not rest.get("group_add"), "请先移除旧的容器附加组。")
         volumes = rest.pop("volumes", [])
-        added = [str(x) for x in rest.pop("group_add", []) or []]
         rest["volumes"] = [v for v in volumes if not v["target"].startswith(sync.PREFIX)]
-        return rest, volumes, added
-    original, _, _ = parts(before)
-    proposed, mounts, added = parts(after)
+        return rest, volumes
+    original, _ = parts(before)
+    proposed, mounts = parts(after)
     actual = {v["target"]: (v["source"], not v.get("read_only", False))
               for v in mounts if v["type"] == "bind"}
-    check(original == proposed and actual == expected and added == groups
+    check(original == proposed and actual == expected
           and len({v["target"] for v in mounts}) == len(mounts), "Compose 还有其他变动，已停止。")
 
 
-def verified_user(container):
-    user = container["Config"]["User"]
-    check(re.fullmatch(r"[1-9][0-9]*(:[1-9][0-9]*)?", user)
-          and not container["HostConfig"]["Privileged"]
-          and container["State"].get("Health", {}).get("Status") == "healthy",
-          "需要健康、非特权、数字非 root 用户的 NFM 容器。")
-    return user
+def verified_account(container):
+    check(container["State"].get("Health", {}).get("Status") == "healthy", "需要健康的 NFM 容器。")
+    return sync.service_account(container)
+
 
 class Setup:
     def __init__(self, name, api_ids=(), audit=False):
@@ -408,7 +420,8 @@ class Setup:
         self.name = name
         c = self.current = sync.inspect(name)
         labels = c["Config"]["Labels"]
-        self.user = verified_user(c)
+        self.account = verified_account(c)
+        self.user = c["Config"]["User"]
         self.base = Path(labels["com.docker.compose.project.working_dir"])
         self.project = labels["com.docker.compose.project"]
         self.layers = [Path(p) for p in labels["com.docker.compose.project.config_files"].split(",")]
@@ -436,41 +449,29 @@ class Setup:
         self.snapshot = self.load(False)
         self.saved, self.desired = self.snapshot[:2]
         self.expected = {**{k: v for k, v in self.old.items() if k not in self.watch}, **self.desired}
-        self.gid = dedicated_group()
-        self.groups = list(c["HostConfig"].get("GroupAdd") or [])
         self.api = self.snapshot[3]
-        watch_permissions = {} if self.api_ids else permissions(self.desired, self.saved)
-        self.targets = [Target(p, r) for p, r in watch_permissions.items()]
+        grants = {} if self.api_ids else permissions(self.desired, self.saved)
         self.probes = {} if self.api_ids else dict(self.desired)
-        for rid, (dest, path, rights) in self.api.items():
-            target = Target(path, rights)
-            mode = "目录读写" if rights[0] == SUBMIT else "列出和遍历目录"
-            if API_FILES in rights:
-                mode += "和文件读写"
-            elif FILES in rights:
-                mode += "和文件读取"
-            target.mode = "API " + rid + " · " + mode
-            self.targets.append(target)
-            self.probes[dest] = (str(path), rights[0] == SUBMIT or self.probes.get(dest, (None, False))[1])
-        self.present = self.gid is not None and str(self.gid) in self.groups
-        if self.gid is None:
-            check(not any(ours(t.original) for t in self.targets),
-                  "存在无法确认归属的旧权限，请管理员核对。")
-        self.changed = not self.present or self.watch != self.desired
+        merge_permissions(grants, self.probes, self.api, self.old)
+        self.targets = [Target(p, r, self.account) for p, r in grants.items()]
+        self.changed = self.watch != self.desired
         self.old_model = self.model(self.layers)
         check(self.old_model["user"] == self.user
               and self.old_model["image"] == c["Config"]["Image"]
               and json.loads(sync.run("image", "inspect", c["Config"]["Image"]))[0]["Id"] == c["Image"],
               "镜像或容器用户已变更。")
-        same_service(self.old_model, self.old_model, self.old, self.groups)
+        same_service(self.old_model, self.old_model, self.old)
 
     def load(self, idle):
         raw = self.config.read_bytes()
         cfg = json.loads(raw)
+        admin = cfg.get("administration") or {}
+        check(self.account.casefold() not in {u.casefold() for u in (admin.get("users") or [])},
+              "服务账号不能作为 NFM 网页管理员。")
         saved = sync.read_settings(self.state, idle)
         desired = self.watch
         if not self.api_ids:
-            if isinstance((cfg.get("administration") or {}).get("storage_watches"), dict):
+            if isinstance(admin.get("storage_watches"), dict):
                 check(self.old.get(cfg["nas"]["identity_directory"]) == ("/etc", False),
                       "未找到 DSM 只读身份映射。")
                 desired = sync.plan(cfg, saved, sync.share_index(SHARES))
@@ -486,8 +487,8 @@ class Setup:
         current = sync.inspect(self.name)
         check(current["Id"] == self.current["Id"] and current["State"]["Pid"] == self.current["State"]["Pid"]
               and sync.mounts(current) == self.old and self.snapshot == self.load(True)
-              and self.model(self.layers) == self.old_model and dedicated_group() == self.gid,
-              "部署、组或监听目录已变更，请重试。")
+              and self.model(self.layers) == self.old_model and verified_account(current) == self.account,
+              "部署、服务账号或监听目录已变更，请重试。")
         if self.pin:
             check(self.previous == self.pin.read_bytes(), "重启绑定已变更。")
             restart.Agent(json.loads(self.previous)).guard(current)
@@ -503,10 +504,6 @@ class Setup:
 
     def prepare(self, backup):
         layers = [p for p in self.layers if p.name != sync.LAYER]
-        if not self.present:
-            path = backup / "compose.nfm-access.json"
-            private_file(path, json.dumps({"services": {sync.SERVICE: {"group_add": [str(self.gid)]}}}).encode())
-            layers.append(path)
         if self.desired:
             if self.watch == self.desired and self.layers[-1].name == sync.LAYER:
                 layers.append(self.layers[-1])
@@ -515,22 +512,19 @@ class Setup:
                 private_file(path, json.dumps(sync.override(self.desired)).encode())
                 layers.append(path)
         check(layers, "缺少基础 Compose 配置。")
-        same_service(self.old_model, self.model(layers), self.expected, self.final_groups())
+        same_service(self.old_model, self.model(layers), self.expected)
         return layers
 
-    def final_groups(self):
-        return self.groups + ([] if self.present else [str(self.gid)])
-
-    def start(self, layers, mounts, groups):
+    def start(self, layers, mounts):
         if self.changed:
             sync.run(*self.compose(layers), "up", "-d", "--no-deps", "--no-build", "--pull", "never", sync.SERVICE)
         else:
             sync.run("start", self.name)
         sync.wait_healthy(self.name, mounts, self.current["Image"])
         c = sync.inspect(self.name)
-        check(verified_user(c) == self.user and (c["HostConfig"].get("GroupAdd") or []) == groups
+        check(verified_account(c) == self.account and c["Config"]["User"] == self.user
               and c["HostConfig"]["RestartPolicy"] == self.current["HostConfig"]["RestartPolicy"],
-              "用户、服务组或重启策略不一致。")
+              "服务账号或重启策略不一致。")
         return c
 
     def activate_agent(self, data):
@@ -558,16 +552,12 @@ class Setup:
         check(backup.resolve() == backup and backup.stat().st_uid == 0
               and not backup.stat().st_mode & 0o077, "请检查本机备份目录。")
         print("变更记录", backup, flush=True)
-        record = {"layers": [str(p) for p in self.layers], "groups": self.groups,
+        record = {"layers": [str(p) for p in self.layers], "account": self.account,
                   "acl": {str(t.path): t.original for t in self.targets},
-                  "add": {str(t.path): t.missing for t in self.targets if t.missing}}
+                  "apply": {str(t.path): t.required for t in self.targets if t.missing}}
         private_file(backup / "before.json", json.dumps(record, ensure_ascii=False).encode())
         if self.pin:
             private_file(backup / "before-binding.json", self.previous)
-        if self.gid is None:
-            command(GROUP_TOOL, "--add", GROUP)
-            self.gid = dedicated_group()
-            check(self.gid is not None, "专用组创建失败。")
         layers = self.prepare(backup)
         self.verify()
         self.switch(layers, backup)
@@ -600,14 +590,14 @@ class Setup:
                     with source.open("rb") as src, (backup / part).open("xb") as dest:
                         os.fchmod(dest.fileno(), 0o600)
                         shutil.copyfileobj(src, dest)
-            check(sync.read_settings(backup, True) == self.saved and dedicated_group() == self.gid and
+            check(sync.read_settings(backup, True) == self.saved and sync.service_account(self.current) == self.account and
                   self.config.read_bytes() == self.snapshot[2], "停机前监听配置发生变化。")
             if getattr(self, "api_ids", ()):
                 cfg = json.loads(self.snapshot[2])
                 check(api_access_plan(cfg, backup, self.old, self.base, self.api_ids, self.saved)
                       == self.api, "停机前应用授权已变更。")
-            same_service(self.old_model, self.model(layers), self.expected, self.final_groups())
-            c = self.start(layers, self.expected, self.final_groups())
+            same_service(self.old_model, self.model(layers), self.expected)
+            c = self.start(layers, self.expected)
             for t in self.targets:
                 with t.open() as fd:
                     t.verify(acl(fd))
@@ -627,12 +617,12 @@ class Setup:
             for t in reversed(self.targets):
                 attempt(str(t.path), t.undo)
             if stopped:
-                attempt("容器", lambda: self.start(self.layers, self.old, self.groups))
+                attempt("容器", lambda: self.start(self.layers, self.old))
             if self.pin and not acl_only:
                 attempt("重启绑定", lambda: self.activate_agent(self.previous))
             if failures:
                 raise ValueError("回退未完成，请根据变更记录核对 " + "、".join(failures)) from None
-            print("已撤回本次授权并保留原部署。新建的空组及备份予以保留。")
+            print("已撤回本次授权并保留原部署。备份予以保留。")
             raise
 
     def verify_access(self, container):
@@ -671,16 +661,18 @@ def run(setup, check_only, confirm):
             print("核对独立 API 目录请使用 --check，授权请指定 --api-root 根ID。")
         if setup.watch:
             print("存在旧挂载，请在设置页应用更改。旧 ACL 需在 DSM 核对。")
+            if check_only:
+                raise ValueError("仍有旧挂载待同步。")
         return
-    print("NFM 容器", setup.name, "· 专用组", GROUP, setup.gid if setup.gid else "将新建空组")
+    print("NFM 容器", setup.name, "· 服务账号", setup.account)
     pending = setup.changed
     for t in setup.targets:
-        print("  ", str(t.path), "·", t.mode, "·", "待添加" if t.missing else "已存在")
-        if t.extra:
-            print("    该组已有额外权限，工具不会移除。请在 DSM 核对。")
+        print("  ", str(t.path), "·", t.mode, "·", t.action)
         pending = pending or bool(t.missing)
     if getattr(setup, "api", None):
         print("API 根按启用应用的文件权限合并核对。不会增改密钥、应用授权或监听范围。")
+        for rid, (_, path, _) in setup.api.items():
+            print("  API", rid, "·", str(path))
         if check_only:
             print("如需授权，请另行指定 --api-root 根ID。")
     if not api_ids:
@@ -702,17 +694,12 @@ def run(setup, check_only, confirm):
         if not pending:
             check(not access["read_denied"] and not access["write_denied"],
                   "授权已存在但访问仍受限，请检查 DSM 拒绝规则及子目录继承。")
-            print("无需修改或重启。")
+            print("已核对目录访问及授权规则。子目录继承与分片续写仍需实测。无需修改或重启。")
             return
-    print("这些授权可继承到所列范围的子目录和文件。")
-    if any(writable for _, writable in probes.values()):
-        print("目录写入包含创建和删除子项，可能影响普通子项。")
-    if any(API_FILES in rights for _, _, rights in getattr(setup, "api", {}).values()):
-        print("API 上传还需读写范围内继承此规则的文件，包括已有文件。")
-    print("保留现有 ACL 和员工组，不强制重写子目录。")
+    print("应用后服务账号对选定目录及继承的文件有读写、遍历和删除子项权限，包含已有文件。")
+    print("只读挂载仍限制容器写入。保留员工权限和子目录独立 ACL。")
     if check_only:
-        print("仅预览，未修改。")
-        return
+        raise ValueError("检查发现待同步的挂载或待补的继承权限，未修改。")
     print("仅补充 API 目录 ACL，无需重启。" if api_ids and not setup.changed else "生效期间 NFM 短暂停机。")
     if not confirm():
         print("已取消，未修改。")
@@ -736,7 +723,7 @@ def main():
                         help="只处理指定的已授权 API 文件根，可重复指定。未指定时 --check 核对监听和所有已授权 API 文件根")
     args = parser.parse_args()
     check(os.geteuid() == 0, "请使用 sudo /usr/bin/python3 -I -B 运行。")
-    check(all(Path(tool).is_file() for tool in (sync.DOCKER, GROUP_TOOL, ACL)), "需要 DSM 和 Container Manager。")
+    check(all(Path(tool).is_file() for tool in (sync.DOCKER, ACL)), "需要 DSM 和 Container Manager。")
     os.umask(0o077)
     run(Setup(discover(args.container), args.api_root, args.check), args.check,
         lambda: sys.stdin.isatty() and input("确认以上目录并应用？ [y/N] ").strip().lower() in ("y", "yes"))
@@ -749,6 +736,8 @@ if __name__ == "__main__":
         sys.exit("已中止。")
     except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+        if reason == "invalid_service_identity":
+            reason = "请用仅属 users 的非管理员专用账号部署，使用数字 UID:GID 并移除额外组。"
         if reason == "active_tasks_try_later":
             reason = "当前有任务或上传进行中，请在空闲时重试。"
         sys.exit("NFM 授权未完成 · " + reason)

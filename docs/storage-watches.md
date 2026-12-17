@@ -6,13 +6,13 @@
 
 ## 群晖快速授权
 
-保存监听目录后，在可信的发行包解压目录执行以下命令，按提示检查并确认一次。助手负责专用组、按需授权、挂载同步、空闲检查和服务健康核对。重复运行会跳过已就绪的配置。
+保存监听目录后，在可信的发行包解压目录执行以下命令，按提示检查并确认一次。助手按容器的数字 UID 核对专用服务账号，负责按需授权、挂载同步、空闲检查和服务健康核对。重复运行会跳过已就绪的配置。
 
 ```sh
 sudo /usr/bin/python3 -I -B setup_watch_access.py
 ```
 
-[群晖部署与目录权限](synology-access.md)提供全新部署和检查步骤。新版 `--check` 一并核对监听目录和已启用应用的 API 文件根。无参数执行只处理监听目录，独立 API 根需另用 `--api-root 根ID` 明确指定。仅递归任务无需本地授权。已部署的专用组没有员工成员，普通网页重启不会擅自申请新的 DSM 权限。
+[群晖部署与目录权限](synology-access.md)提供全新部署和检查步骤。新版 `--check` 一并核对监听目录和已启用应用的 API 文件根。无参数执行只处理监听目录，独立 API 根需另用 `--api-root 根ID` 明确指定。仅递归任务无需本地授权。每个选定业务根由监听与 API 共用一条文件和目录都继承的账号规则。普通重启不会申请新的 DSM 权限。
 
 ## 0.2.1 录像关联与媒体机
 
@@ -57,9 +57,9 @@ sudo /usr/bin/python3 -I -B setup_watch_access.py
 
 ### 群晖首次安装
 
-部署前确认服务由 Docker Compose 管理，NFM 为容器主进程，使用数字非 root UID，配置目录以只读方式挂载到 /etc/nfm，状态目录位于项目下。辅助程序采用系统 Python 3 和 systemd，程序及部署记录由 root 管理。新安装的单实例目录为 /usr/local/etc/nfm-restart。已安装时先核对旧配置，不要覆盖正在运行的安装。
+部署前确认服务由 Docker Compose 管理，NFM 为容器主进程，使用仅属 `users` 的非管理员 `nfm-svc` 的数字 UID:GID，不带额外组，配置目录以只读方式挂载到 /etc/nfm，状态目录位于项目下。辅助程序采用系统 Python 3 和 systemd，程序及部署记录由 root 管理。新安装的单实例目录为 /usr/local/etc/nfm-restart。已安装时先核对旧配置，不要覆盖正在运行的安装。
 
-1. 从同版本发行包将 apply_storage_watches.py、nfm_restart_agent.py 安装到该目录，目录和脚本仅 root 可写。创建 root 所有的 control 子目录，模式 0711。将 nfm-server-restart.service 安装到 /etc/systemd/system/。
+1. 从同版本发行包将 apply_storage_watches.py、nfm_restart_agent.py、setup_watch_access.py 一起安装到该目录，目录和脚本仅 root 可写。创建 root 所有的 control 子目录，模式 0711。将 nfm-server-restart.service 安装到 /etc/systemd/system/。
 2. 给 nfm-server 服务增加唯一的本地控制目录绑定 `/usr/local/etc/nfm-restart/control:/run/nfm-restart:ro`，保留原叠加配置和挂载，按原方式部署服务。确认容器健康后，在 NAS 执行以下命令。
 
 ```sh
@@ -70,7 +70,7 @@ sudo systemctl start nfm-server-restart.service
 sudo systemctl is-active nfm-server-restart.service
 ```
 
-3. `--allow-watch-limit` 允许在网页中请求提升系统额度。仅在主机管理员同意提供该操作时加入。首次绑定只启用入口，不修改内核。
+3. 需要网页授权时，经管理员确认后在首次绑定命令中加入 `--allow-watch-access`。只想在 DSM 手动设置权限时无需启用该选项。`--allow-watch-limit` 允许在网页中请求提升系统额度。仅在主机管理员同意提供该操作时加入。首次绑定只启用入口，不修改内核。
 4. --pin 仅在初次安装时写入部署记录，包含镜像、服务用户、非监听挂载和部署文件的摘要。后续更换镜像、Compose 层、环境或基础配置时，由管理员停止辅助程序，核实变更并将原部署记录移到备份位置，再为新实例重新绑定并启动。正常网页设置和监听挂载变化无需重新绑定。
 5. 停用辅助程序时先等待当前任务结束，停用该 systemd 单元，下一次更新服务时移除控制目录挂载。原手动流程仍可使用。
 
@@ -110,11 +110,11 @@ sudo /usr/bin/python3 -I apply_storage_watches.py --container <容器名> --appl
 | 初始化中 | 首次或重启后需要重新登记。数量上升时继续等待，避免反复重启 |
 | 单根或服务总量不足 | 缩小媒体子目录，或由管理员检查配置。构建 8 的单根默认及最大值为 16,384，服务总量为 65,536 |
 | 系统额度不足 | 如果提供「提升额度并重启」，确认当前没有传输和未保存修改后点击。仅提高系统额度无法解除应用自身的上限 |
-| 子目录权限 | 检查对应子目录的服务组读取和遍历权限、拒绝规则和继承。保留有意隔离的子目录时，该共享仍会显示部分覆盖 |
+| 子目录权限 | 检查对应子目录的服务账号读取和遍历权限、拒绝规则和继承。保留有意隔离的子目录时，该共享仍会显示部分覆盖 |
 
 旧配置如明确填写 `file_monitoring.max_directories` 或 `max_total_directories`，将保留管理员设置。升级时如需提升，分别改为 `16384` 和 `65536`，按上方更新绑定步骤操作。系统每个真实用户的 inotify 额度由同一用户下所有程序共享。推荐 131,072，已配置更高时保持原值。不会预先分配所有监听，也不修改 CPU、内存限制、事件队列、目录 ACL 或其他服务配置。
 
-一键操作要求同版宿主脚本、只读控制目录和管理员显式允许。已安装旧版助手时，按首次安装步骤更新两个脚本并重新绑定。同步挂载与额度调整分开确认。执行时会检查任务、挂载和配置修订，停止 NFM 后将 `fs.inotify.max_user_watches` 提至固定目标并重启。启动失败尝试恢复原值与容器。成功后，助手通过 root 管理的 `control/watch-limit-v1` 记录启用状态，在后续开机时复核下限。普通重启不会申请新额度。撤销时由主机管理员停止助手，将标记移至私有备份目录，再核对所有同机应用需要的额度并自行恢复原设置。停用助手不会直接调低系统值。没有助手时可由管理员在主机单独配置系统值并重启 NFM。
+一键操作要求同版宿主脚本、只读控制目录和管理员显式允许。已安装旧版助手时，按首次安装步骤同步更新三个脚本并重新绑定。同步挂载与额度调整分开确认。执行时会检查任务、挂载和配置修订，停止 NFM 后将 `fs.inotify.max_user_watches` 提至固定目标并重启。启动失败尝试恢复原值与容器。成功后，助手通过 root 管理的 `control/watch-limit-v1` 记录启用状态，在后续开机时复核下限。普通重启不会申请新额度。撤销时由主机管理员停止助手，将标记移至私有备份目录，再核对所有同机应用需要的额度并自行恢复原设置。停用助手不会直接调低系统值。没有助手时可由管理员在主机单独配置系统值并重启 NFM。
 
 遍历排除 `@eaDir` 和 `#recycle`。设置页在查看时通过 `section=watch_status` 更新运行状态，保留当前编辑草稿。更改服务访问权限后须按部署方式重新加载，并核对每个目录实际状态。
 
@@ -124,7 +124,7 @@ sudo /usr/bin/python3 -I apply_storage_watches.py --container <容器名> --appl
 sudo /usr/bin/python3 -I -B apply_storage_watches.py --container <容器名> --check-access
 ```
 
-报告 `read_denied` 和 `write_denied` 的数量。只检查绑定根，不能替代下级目录和真实代收尾验收。不得与 `--apply` 同用。若需服务专用组，可由管理员核定其最小共享权限和数值 GID 后，单独使用 `compose.watch-access.example.yaml` 和 `NFM_WATCH_GID`。继续保留原配置、绑定和原用户身份。使用新版宿主脚本，核对并重新绑定部署记录。组变更不会通过普通网页重启自动授予。
+报告 `read_denied` 和 `write_denied` 的数量。只检查绑定根，不能替代下级目录和真实代收尾验收。不得与 `--apply` 同用。用 `setup_watch_access.py --check` 另查服务账号和可继承规则。容器使用 `nfm-svc` 的 UID 和 `users` 主 GID。旧部署切换时先备份配置、状态、私有任务目录、ACL 及重启绑定，停服务后只移除旧的附加组覆盖层，保留其余 Compose 层及监听绑定。核对新账号、私有目录属主，再更新助手并重新绑定。已由管理员配置的 DSM 读写无需叠加新的规则。
 
 <a id="下轮修复"></a>
 

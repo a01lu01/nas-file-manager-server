@@ -41,7 +41,7 @@
     "src/files/FilePreviewModal.tsx": "143f1a0bc52771da030845b5705966a813e2a04cad904292fb0047f06ca9f6c5",
     "src/files/file-model.ts": "6804fde902e370335056aed11f64ccd8eb953520c1d81ded25d126b92b28cb98",
     "src/files/files.css": "efb56aa20194593a02654d4570a8d21dbf2af3d659e098ca959c588be4608862",
-    "src/i18n.ts": "b9fe827aa07451ee18b0c05c06b033b85e2462a277eb52e7dea139133bbf456d",
+    "src/i18n.ts": "6629715a3c4583ff6e00728e7c38662a256945b897f2162aedd84f5df3188e34",
     "src/main.tsx": "d860981255f9d633933d78ffd8892870bbcd6cbd76fc679e947f425bfe0a85eb",
     "src/media-center-model.ts": "7dd184cfbc0268e846cf4fce822947f5e5e253427d2373c1715adec2723bd631",
     "src/media-center.css": "500e9eb4558bceca22f27f8b734994d228bf9a14beb7ea1dcd36b45df07a2eb2",

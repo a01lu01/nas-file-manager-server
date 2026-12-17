@@ -44,7 +44,7 @@ const opening = { id: exampleId, state: 'completed', username: account.name, mai
 const operations: ApiEndpoint[] = [
   {
     key: 'capabilities', group: 'read', method: 'GET', path: 'capabilities', status: '200',
-    response: { api_version: 1, version: '0.2.4', build: '3', instance_id: 'example', nas_user_authentication: true, max_upload_bytes: 1073741824, max_chunk_bytes: 8388608, identity_model: 'explicit_service_delegation', capabilities: ['files.list', 'files.range', 'files.stat', 'uploads.http', 'jobs.copy', 'shares.create'] },
+    response: { api_version: 1, version: '0.2.5', build: '1', instance_id: 'example', nas_user_authentication: true, max_upload_bytes: 1073741824, max_chunk_bytes: 8388608, identity_model: 'explicit_service_delegation', capabilities: ['files.list', 'files.range', 'files.stat', 'uploads.http', 'jobs.copy', 'shares.create'] },
   },
   {
     key: 'roots', group: 'read', method: 'GET', path: 'roots', status: '200',

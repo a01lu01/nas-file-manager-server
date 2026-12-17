@@ -1,0 +1,70 @@
+use crate::sidecar::SidecarManager;
+use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{App, Manager};
+
+pub fn setup_tray(app: &App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "打开控制台", true, None::<&str>)?;
+    let pause_item = MenuItem::with_id(app, "pause", "暂停接单", true, None::<&str>)?;
+    let resume_item = MenuItem::with_id(app, "resume", "恢复接单", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出并清理进程", true, None::<&str>)?;
+
+    let menu = Menu::with_items(app, &[&show_item, &pause_item, &resume_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id("nfm-worker-tray")
+        .menu(&menu)
+        .tooltip("NFM Media Worker")
+        .on_menu_event(|app_handle, event| match event.id.as_ref() {
+            "show" => {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            "pause" => {
+                let manager = app_handle.state::<Arc<SidecarManager>>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = manager.set_intake_mode("paused").await;
+                });
+            }
+            "resume" => {
+                let manager = app_handle.state::<Arc<SidecarManager>>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = manager.set_intake_mode("auto").await;
+                });
+            }
+            "quit" => {
+                let manager = app_handle.state::<Arc<SidecarManager>>().inner().clone();
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = manager.stop().await;
+                    handle.exit(0);
+                });
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app_handle = tray.app_handle();
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+    Ok(())
+}

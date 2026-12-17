@@ -1,0 +1,28 @@
+[package]
+name = "nfm-media-worker-desktop"
+version = "0.2.0"
+description = "NFM Media Worker 桌面常驻客户端"
+authors = ["NFM Team"]
+edition = "2021"
+
+[lib]
+name = "nfm_media_worker_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "sync"] }
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+url = "2"
+rand = "0.8"
+chrono = { version = "0.4", features = ["clock"] }

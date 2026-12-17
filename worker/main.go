@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -52,6 +53,10 @@ func command(ctx context.Context, args []string) (any, error) {
 	var profileName *string
 	var destination *string
 	var jpegQuality *int
+	var desktopIPC *bool
+	if args[0] == "run" {
+		desktopIPC = flags.Bool("desktop-ipc", false, "Read credentials from stdin and expose local loopback IPC")
+	}
 	if args[0] == "heif-local" {
 		source = flags.String("source", "", "Local HEIC or HEIF image")
 		destination = flags.String("output", "", "JPEG destination")
@@ -106,11 +111,26 @@ func command(ctx context.Context, args []string) (any, error) {
 	if args[0] == "heif-local" {
 		return settings.convertHEIF(ctx, *source, *destination, *jpegQuality)
 	}
-	key, err := nodeKey()
-	if err != nil {
-		return nil, err
+	serverURL := os.Getenv("NFM_SERVER_URL")
+	var key, ipcToken string
+	var desktopCancel context.CancelCauseFunc
+	if desktopIPC != nil && *desktopIPC {
+		stdinReader := bufio.NewReader(os.Stdin)
+		boot, err := readDesktopBootstrap(stdinReader)
+		if err != nil {
+			return nil, err
+		}
+		serverURL, key, ipcToken = boot.ServerURL, boot.APIKey, boot.IPCToken
+		ctx, desktopCancel = context.WithCancelCause(ctx)
+		defer desktopCancel(nil)
+		go watchDesktopStdin(stdinReader, desktopCancel)
+	} else {
+		key, err = nodeKey()
+		if err != nil {
+			return nil, err
+		}
 	}
-	api, err := newAPI(os.Getenv("NFM_SERVER_URL"), key)
+	api, err := newAPI(serverURL, key)
 	if err != nil {
 		return nil, err
 	}
@@ -130,13 +150,20 @@ func command(ctx context.Context, args []string) (any, error) {
 	}
 	api.renewals = api.separate()
 	defer api.renewals.http.CloseIdleConnections()
-	if work.node.protocol != "legacy" || args[0] == "run" && (os.Getenv("NFM_MEDIA_CONSOLE_ADDR") != "" || os.Getenv("NFM_MEDIA_CONSOLE_SOCKET") != "") {
+	if work.node.protocol != "legacy" || args[0] == "run" && (os.Getenv("NFM_MEDIA_CONSOLE_ADDR") != "" || os.Getenv("NFM_MEDIA_CONSOLE_SOCKET") != "" || ipcToken != "") {
 		stopRecorder := work.startRecorder()
 		defer stopRecorder()
 	}
 	stopReporting := work.startReporting(ctx, api)
 	defer stopReporting()
 	if args[0] == "run" {
+		if ipcToken != "" {
+			_, stopIPC, err := work.serveDesktopIPC(ctx, ipcToken, desktopCancel)
+			if err != nil {
+				return nil, err
+			}
+			defer stopIPC()
+		}
 		stopConsole := work.serveConsole(ctx, api, consoleAssets())
 		defer stopConsole()
 		return work.runManaged(ctx, api)

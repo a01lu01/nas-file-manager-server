@@ -1,0 +1,1 @@
+# Sidecar binaries (nfm-media-worker, ffmpeg, ffprobe) are populated during CI packaging.

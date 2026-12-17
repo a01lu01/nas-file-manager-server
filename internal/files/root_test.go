@@ -37,6 +37,30 @@ func TestPathsAndSymlinks(t *testing.T) {
 	if _, _, err := r.OpenRegular("link/secret"); err == nil {
 		t.Fatal("escaped root")
 	}
+	if err := os.MkdirAll(filepath.Join(directory, "nested/sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "nested/regular"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dirFile, dirInfo, err := r.OpenDirectoryNoFollow("nested/sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirFile.Close()
+	id, err := r.LstatDirectoryIdentity("nested/sub")
+	if err != nil || id != dirInfo.Identity {
+		t.Fatalf("identity mismatch: %s vs %s (%v)", id, dirInfo.Identity, err)
+	}
+	for _, invalid := range []string{"link", "nested/regular", "../secret", ".nfm-internal/x"} {
+		if f, _, err := r.OpenDirectoryNoFollow(invalid); err == nil {
+			f.Close()
+			t.Fatalf("expected error opening %s", invalid)
+		}
+		if _, err := r.LstatDirectoryIdentity(invalid); err == nil {
+			t.Fatalf("expected error stating %s", invalid)
+		}
+	}
 }
 
 func TestBoundedListingAndResourceVersions(t *testing.T) {

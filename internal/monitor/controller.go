@@ -29,7 +29,10 @@ type Controller struct {
 
 const StateOnDemand = "on_demand"
 
-type watchedDirectory struct{ name, identity string }
+type watchedDirectory struct {
+	name, identity string
+	modTimeNS      int64
+}
 type pendingFile struct {
 	lastSignal   time.Time
 	nextProbe    time.Time
@@ -137,7 +140,7 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 			activeRoots++
 		}
 	}
-	pool := make(chan struct{}, 2)
+	pool := make(chan struct{}, 3)
 	for _, definition := range settings.Roots {
 		m, err := openMonitor(definition, settings, db, factory)
 		if err != nil {
@@ -185,8 +188,10 @@ func newController(policy *config.FileMonitoring, db *store.Store, factory func(
 		} else if !errors.Is(err, store.ErrNotFound) {
 			m.gap("storage_failure", false)
 		}
-		m.startWalk(&m.registration, ".")
 		m.restoreIndex(ctx)
+		if len(m.seed) == 0 || m.seedNeedsWalk {
+			m.startWalk(&m.registration, ".")
+		}
 		m.publish()
 		c.workers.Go(func() { m.run(ctx) })
 	}
@@ -300,7 +305,7 @@ func (m *rootMonitor) gapAt(code, scope string, reconcile bool) {
 	m.startWalk(&m.scanner, scope)
 }
 
-func (m *rootMonitor) addWatch(name string, file files.File, identity string) {
+func (m *rootMonitor) addWatch(name string, file files.File, identity string, modTimeNS int64) {
 	if _, ok := m.directorySnapshot[identity]; ok {
 		return
 	}
@@ -332,8 +337,15 @@ func (m *rootMonitor) addWatch(name string, file files.File, identity string) {
 		return
 	}
 	// A rename between the bounded open and registration invalidates this name.
-	confirmed, err := m.stat(name)
-	if err != nil || confirmed.Identity != identity {
+	var confirmedID string
+	if root, relative := m.mountFor(name); root != nil {
+		confirmedID, err = root.LstatDirectoryIdentity(relative)
+	} else {
+		var confirmed files.Info
+		confirmed, err = m.stat(name)
+		confirmedID = confirmed.Identity
+	}
+	if err != nil || confirmedID != identity {
 		m.source.Remove(watch)
 		m.gap("registration_window", true)
 		return
@@ -342,12 +354,24 @@ func (m *rootMonitor) addWatch(name string, file files.File, identity string) {
 		m.state.FirstWatchMS = time.Now().UnixMilli()
 	}
 	m.indexDirty = true
-	m.watches[watch] = watchedDirectory{name, identity}
+	m.watches[watch] = watchedDirectory{name: name, identity: identity, modTimeNS: modTimeNS}
 	// One writer per root. Other goroutines resolve identities under snapshotMu.
 	m.snapshotMu.Lock()
 	m.directorySnapshot[identity] = name
 	m.snapshotMu.Unlock()
 	m.dirty = true
+}
+
+func (m *rootMonitor) refreshDirectoryModTime(watch int, name string) {
+	entry, ok := m.watches[watch]
+	if !ok {
+		return
+	}
+	if info, err := m.stat(name); err == nil && info.Identity == entry.identity {
+		entry.modTimeNS = info.ModTimeNS
+		m.watches[watch] = entry
+		m.indexDirty = true
+	}
 }
 
 func (m *rootMonitor) removeWatches(name string) {
@@ -427,6 +451,7 @@ func (m *rootMonitor) handle(event sourceEvent) {
 		}
 		delete(m.pending, name)
 		if event.Kind&directoryEvent != 0 {
+			m.refreshDirectoryModTime(event.Watch, directory.name)
 			m.removeWatches(name)
 			m.registration.cancelScope(name)
 			m.scanner.cancelScope(name)
@@ -445,6 +470,7 @@ func (m *rootMonitor) handle(event sourceEvent) {
 	}
 	if event.Kind&directoryEvent != 0 {
 		if event.Kind&(createEvent|moveEvent) != 0 {
+			m.refreshDirectoryModTime(event.Watch, directory.name)
 			if !m.registration.add(name, m.policy.MaxDirectories) {
 				m.gap("watch_queue_limit", false)
 			}
@@ -646,7 +672,7 @@ func (m *rootMonitor) publish() {
 	m.state.WaitingDirectories = len(m.registration.queued) + len(m.seed)
 	m.state.RunDropped = m.state.QueueDroppedCount - m.metricBase.QueueDropped
 	m.state.RunOverflows = m.state.KernelOverflowCount - m.metricBase.KernelOverflows
-	if !m.registration.active() && !m.hardGap && !m.disabled && len(m.watches) > 0 {
+	if !m.registration.active() && len(m.seed) == 0 && !m.hardGap && !m.disabled && len(m.watches) > 0 {
 		if m.state.VerifiedMS == 0 {
 			m.state.VerifiedMS = time.Now().UnixMilli()
 			m.dirty = true
@@ -661,7 +687,7 @@ func (m *rootMonitor) publish() {
 	m.state.UpdatedMS = time.Now().UnixMilli()
 	if m.disabled || m.hardGap || m.paused {
 		m.state.State = "degraded"
-	} else if m.registration.active() {
+	} else if m.registration.active() || len(m.seed) > 0 {
 		m.state.State = "initializing"
 	} else if m.scanner.active() {
 		m.state.State = "reconciling"
@@ -809,7 +835,7 @@ func (m *rootMonitor) run(ctx context.Context) {
 			if len(m.history)+len(m.changes) >= 128 {
 				interval = 500 * time.Millisecond
 			}
-			if len(m.changes) == 0 && len(m.history) == 0 && m.registration.active() && !m.hardGap {
+			if len(m.changes) == 0 && len(m.history) == 0 && (m.registration.active() || len(m.seed) > 0) && !m.hardGap {
 				interval = 5 * time.Second
 			}
 			if m.state.VerifiedMS > m.lastFlush.UnixMilli() {

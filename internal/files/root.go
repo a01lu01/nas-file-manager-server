@@ -43,6 +43,7 @@ type Info struct {
 	Directory  bool   `json:"directory"`
 	Size       int64  `json:"size"`
 	ModifiedMS int64  `json:"modified_ms"`
+	ModTimeNS  int64  `json:"-"`
 	Version    string `json:"version"`
 	Identity   string `json:"-"`
 }
@@ -136,7 +137,60 @@ func (r *Root) sameDevice(info os.FileInfo) bool {
 func Describe(info os.FileInfo) Info {
 	version := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%d", identity(info), info.Size(), info.ModTime().UnixNano(), info.Mode())))
 	return Info{Name: info.Name(), Directory: info.IsDir(), Size: info.Size(), ModifiedMS: info.ModTime().UnixMilli(),
-		Version: hex.EncodeToString(version[:]), Identity: identity(info)}
+		ModTimeNS: info.ModTime().UnixNano(), Version: hex.EncodeToString(version[:]), Identity: identity(info)}
+}
+
+// OpenDirectoryNoFollow opens a local directory inside the root without repeating
+// component-wise checkPath traversal, relying on os.Root and O_NOFOLLOW.
+func (r *Root) OpenDirectoryNoFollow(name string) (File, Info, error) {
+	clean, err := Path(name, true)
+	if err != nil {
+		return nil, Info{}, err
+	}
+	if r.Remote {
+		if err := r.Check(clean); err != nil {
+			return nil, Info{}, err
+		}
+	}
+	file, err := r.FS.OpenFile(clean, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, Info{}, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.IsDir() || !r.sameDevice(info) {
+		file.Close()
+		if err != nil {
+			return nil, Info{}, err
+		}
+		return nil, Info{}, ErrUnsupported
+	}
+	return file, Describe(info), nil
+}
+
+// LstatDirectoryIdentity verifies a local directory's identity in a single Lstat call.
+func (r *Root) LstatDirectoryIdentity(name string) (string, error) {
+	clean, err := Path(name, true)
+	if err != nil {
+		return "", err
+	}
+	if r.Remote {
+		info, err := r.Stat(clean)
+		if err != nil {
+			return "", err
+		}
+		if !info.Directory {
+			return "", ErrUnsupported
+		}
+		return info.Identity, nil
+	}
+	info, err := r.FS.Lstat(clean)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !r.sameDevice(info) {
+		return "", ErrUnsupported
+	}
+	return identity(info), nil
 }
 
 func (r *Root) Stat(name string) (Info, error) {

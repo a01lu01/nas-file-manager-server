@@ -46,8 +46,8 @@ func TestWarmIndexReopensAndVerifies(t *testing.T) {
 	if m.state.Restored != 2 || m.state.WatchCount != 4 || m.state.ReconciliationPending || len(m.pending) != 0 || m.hardGap {
 		t.Fatal(m.state)
 	}
-	old, _ := m.store.ReadMetadata(ctx, "watch_index_v1/root")
-	if ok, err := m.store.WriteMetadata(ctx, "watch_index_v1/root", old, "invalid"); err != nil || !ok {
+	old, _ := m.store.ReadMetadata(ctx, "watch_index_v2/root")
+	if ok, err := m.store.WriteMetadata(ctx, "watch_index_v2/root", old, "invalid"); err != nil || !ok {
 		t.Fatal(err)
 	}
 	m.removeWatches(".")

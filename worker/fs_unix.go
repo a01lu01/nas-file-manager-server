@@ -68,3 +68,7 @@ func syncDir(root *os.Root) error {
 	defer dir.Close()
 	return dir.Sync()
 }
+
+func defaultSettingsPaths() (mount, dir, ffmpeg, ffprobe string) {
+	return "/data", "/data/nfm-media-worker/work", "/usr/bin/ffmpeg", "/usr/bin/ffprobe"
+}

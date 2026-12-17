@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 )
@@ -125,7 +126,7 @@ func (w *workArea) finish(ctx context.Context, api *apiClient, active activeChec
 	}
 	// A saved report is safe to resend. Do not require another local copy
 	// before the server receives it when the working disk is full.
-	if err := writeState(w.root, filepath.Join(report.CheckID, "latest-report.json"), report); err != nil {
+	if err := writeState(w.root, path.Join(report.CheckID, "latest-report.json"), report); err != nil {
 		return runResult{}, err
 	}
 	if result.Status == "report_recorded" && (result.Outcome == "decoded" || result.Outcome == "encode_recommended") {
@@ -135,7 +136,7 @@ func (w *workArea) finish(ctx context.Context, api *apiClient, active activeChec
 	}
 	if result.Status == "report_recorded" && report.Assessment != nil && report.Assessment.Outcome != "encode_recommended" {
 		for _, name := range []string{"source.media", "source.transfer.json"} {
-			err := w.root.Remove(filepath.Join(active.Task.Check.ID, active.Task.AttemptID, name))
+			err := w.root.Remove(path.Join(active.Task.Check.ID, active.Task.AttemptID, name))
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return runResult{}, err
 			}
@@ -329,7 +330,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			}
 		}
 		traceFrom(ctx).startLease(active.Task)
-		reportPath := filepath.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
+		reportPath := path.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
 		var report checkReport
 		saved, err := readState(w.root, reportPath, &report)
 		if err != nil {
@@ -398,7 +399,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, w.decline(ctx, api, task, err)
 		}
 		var old checkReport
-		previous, err := readState(w.root, filepath.Join(task.Check.ID, "latest-report.json"), &old)
+		previous, err := readState(w.root, path.Join(task.Check.ID, "latest-report.json"), &old)
 		if err != nil {
 			return runResult{}, err
 		}

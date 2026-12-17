@@ -130,3 +130,7 @@ func syncDir(_ *os.Root) error {
 	// Windows 不支持对目录句柄执行 FlushFileBuffers/Sync。
 	return nil
 }
+
+func defaultSettingsPaths() (mount, dir, ffmpeg, ffprobe string) {
+	return `C:\ProgramData\NFM-Worker`, `C:\ProgramData\NFM-Worker\work`, `C:\ProgramData\NFM-Worker\bin\ffmpeg.exe`, `C:\ProgramData\NFM-Worker\bin\ffprobe.exe`
+}

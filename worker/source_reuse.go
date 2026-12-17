@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"time"
 )
 
@@ -41,7 +41,7 @@ func (w *workArea) previousSource(a activeCheck) (*os.File, cacheStamp) {
 		return nil, miss
 	}
 	defer w.sweepMu.Unlock()
-	old, err := w.root.OpenRoot(filepath.Join(grant.Check, grant.Attempt))
+	old, err := w.root.OpenRoot(path.Join(grant.Check, grant.Attempt))
 	if err != nil {
 		return nil, miss
 	}

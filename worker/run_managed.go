@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"sync"
 	"time"
 )
@@ -122,7 +122,7 @@ func (w *workArea) reserveTask(task lease, used int64) (func(), error) {
 	if task.Source.Bytes > w.c.Quota-overhead || output > w.c.Quota-overhead-task.Source.Bytes {
 		return nil, fault("workspace_quota")
 	}
-	name := filepath.Join(task.Check.ID, task.AttemptID)
+	name := path.Join(task.Check.ID, task.AttemptID)
 	return w.reserveSpace(name, task.Source.Bytes+output+overhead, used)
 }
 

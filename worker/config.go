@@ -36,10 +36,11 @@ type settings struct {
 }
 
 func readSettings(path string) (settings, error) {
+	mount, dir, ffmpeg, ffprobe := defaultSettingsPaths()
 	c := settings{
-		CacheHours: 24, Mount: "/data", Directory: "/data/nfm-media-worker/work",
+		CacheHours: 24, Mount: mount, Directory: dir,
 		Quota: 128 * gibibyte, FreeReserve: 20 * gibibyte, RangeBytes: 4 << 20, Rate: 24 << 20,
-		FFmpeg: "/usr/bin/ffmpeg", FFprobe: "/usr/bin/ffprobe", DecodeLimitS: 4 * 60 * 60,
+		FFmpeg: ffmpeg, FFprobe: ffprobe, DecodeLimitS: 4 * 60 * 60,
 	}
 	f, err := os.Open(path)
 	if err != nil {

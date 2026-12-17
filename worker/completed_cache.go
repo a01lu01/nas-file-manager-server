@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 )
@@ -92,7 +92,7 @@ func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Tim
 			return nil
 		} // Unknown ownership protects the entire cache.
 		if found {
-			busy[filepath.Join(current.Task.Check.ID, current.Task.AttemptID)] = true
+			busy[path.Join(current.Task.Check.ID, current.Task.AttemptID)] = true
 		}
 	}
 	cutoff := now.Add(-time.Duration(w.c.CacheHours) * time.Hour).UnixMilli()
@@ -131,7 +131,7 @@ func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Tim
 }
 
 func (w *workArea) reapAttempt(instance, check, attempt string, cutoff int64) error {
-	dir, err := w.root.OpenRoot(filepath.Join(check, attempt))
+	dir, err := w.root.OpenRoot(path.Join(check, attempt))
 	if err != nil {
 		return err
 	}

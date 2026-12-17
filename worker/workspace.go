@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -139,7 +140,7 @@ func (w *workArea) attempt(task lease) (*os.Root, error) {
 	if !task.valid() {
 		return nil, fault("claim_invalid")
 	}
-	name := filepath.Join(task.Check.ID, task.AttemptID)
+	name := path.Join(task.Check.ID, task.AttemptID)
 	if err := w.root.MkdirAll(name, 0o700); err != nil {
 		return nil, err
 	}

@@ -126,6 +126,7 @@ NAS 主体只进入 `nas_smb` 根，固定 API Key 进入原有 `delegated_local
 
 - `GET /api/v1/admin/settings` 和 `POST /api/v1/admin/settings` 读取或提交带修订的卷、监测、录像关联、图库及媒体派发配置，重启生效。可用根及挂载由部署环境预先配置。
 - `GET /api/v1/admin/applications` 和 `POST /api/v1/admin/applications` 管理委托根的应用和密钥。将返回的新密钥复制给调用端。[应用授权](api-center.md)
+- `GET /api/v1/admin/application-calls`（`0.2.5` 新增，管理员只读）按 `application_id`、`request_id`、`operation`、`outcome`、`from_ms`、`through_ms`、`limit`（默认 50、最大 200）查询内存环形缓存（容量 2000）中的应用调用记录、上传阶段与 `403 permission_denied` 原因归因（`application_grant`、`mount_unavailable`、`read_only_root`、`service_account_fs`、`unknown`）及排障建议；不记录密钥、请求体、原始文件名或完整分享链接，不阻塞业务请求。
 - `POST /api/v1/files/share` 支持 `image`、`folder`、`video`、`office` 和 `file`。应用显式要求复用时，若旧链接与请求的 `rules` 冲突，返回 `409 share_rules_conflict`，不返回旧链接。图片绑定当前文件版本，`POST /api/v1/image-shares/revoke` 撤销调用者的图片分享。`POST /api/v1/shares/{id}/access` 带 `kind` 和 `mode` 修改访问方式，允许 `anonymous`、`registered`、`account`。
 - `GET /api/v1/media-tasks?root=...` 列出有权核查的自动任务。成品 Range 入口为 `GET /api/v1/media-tasks/{id}/preview?root=...`，`POST /api/v1/media-tasks/{id}/review` 使用 `root_id` 和 `decision` 记录 `approved` 或 `rework`。
 - `GET /api/v1/galleries` 列出调用者可访问的可选图库。用 `GET /api/v1/galleries/{id}/entries` 按需列目录，`cover=1` 获取当前目录的首张符合条件的图片。文件继续用已有内容入口读取。

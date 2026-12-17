@@ -135,7 +135,7 @@ NFM Server 在架构上将“人访问”和“后台/外部程序访问”彻�
 | **活跃说明（须同步更新）** | [docs/storage-watches.md](storage-watches.md) | 移除专用组、`compose.watch-access.example.yaml`、`NFM_WATCH_GID` 及双规则相关表述，统一为服务账号单条权限。 |
 | **活跃说明（须同步更新）** | [docs/0.2.4-api-center.md](0.2.4-api-center.md) | 说明复用业务挂载开通 API 上传时与监听共用同 1 条 `fd--` 规则，不再叠写第二条规则或引发低权限覆盖 403。 |
 | **活跃说明（须同步更新）** | [docs/deployment.md](deployment.md) | 补充“专用非管理员服务账号 `nfm-svc`”建号、私有目录属主与 `--check` 核对步骤。 |
-| **历史归档（保持原样）** | [docs/implementation-record.md](implementation-record.md)、[docs/server-build8.md](server-build8.md)、[docs/0.2.2-media.md](0.2.2-media.md)、[docs/0.2.3-watch-plan.md](0.2.3-watch-plan.md) | 保留历史验收原始记录不回改；待线上迁移实际完成验收后，仅在 `implementation-record.md` 末尾追加一条新记录。 |
+| **历史归档（保持原样）** | [docs/implementation-record.md](implementation-record.md)、[docs/server-build8.md](archive/server-build8.md)、[docs/0.2.2-media.md](0.2.2-media.md)、[docs/0.2.3-watch-plan.md](0.2.3-watch-plan.md) | 保留历史验收原始记录不回改；待线上迁移实际完成验收后，仅在 `implementation-record.md` 末尾追加一条新记录。 |
 
 ---
 

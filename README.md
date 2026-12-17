@@ -6,11 +6,11 @@ NFM Server 部署在自己的 NAS 或文件宿主上，负责文件操作、分�
 
 ## 部署与目录权限
 
-新装或接入 OA 时，先看[群晖部署与目录权限](docs/synology-access.md)。新版主机助手用 `--check` 核对监听与 API 文件根，`--api-root 根ID` 仅补指定 API 目录的服务组权限。应用密钥的授权范围始终由管理员单独设置。
+新装或接入 OA 时，先看[群晖部署与目录权限](docs/synology-access.md)。用仅属 users 的非管理员账号 nfm-svc 运行容器。监听与 API 共用一条可继承的服务账号规则，先运行 `setup_watch_access.py --check` 核对，再按需指定授权根。应用密钥的授权范围始终由管理员单独设置。
 
 ## 项目进展
 
-`0.1.0-dev` 的 Linux amd64 开发镜像已在群晖 DS920+ 上运行。统一分享、图库进阶和设置页更新已部署至 DS920+ 测试入口。网页交互和配套 App 联调待验收。[实施记录](docs/implementation-record.md#2026-12-08-统一分享图库与账号管理部署)
+`0.2.5 · 构建 1`（提交 `cfb67dd`）的 Linux amd64 镜像已部署到群晖 DS920+ 验收环境，专用媒体机 Worker（`0.2.0 · 构建 9`）在线联调。主服务已切换至单一非管理员服务账号 `nfm-svc`（`1471:100`，12 处业务共享通用单条读写 ACL），集成 `watch_index_v2` 目录 `mtime` 剪枝监听与资源参数调优（`512m / 512 / 384MiB / 2`）、`repair-media-outputs` 历史成品核验工具，并在 API 中心新增内存级应用调用日志与 `403` 阶段归因。[实施记录](docs/implementation-record.md#2026-12-17-docker-025-构建-1-验收部署) · [未完成计划](docs/server-development-backlog.md)
 
 | 能力 | 开发版已实现 |
 | --- | --- |
@@ -54,6 +54,7 @@ Web 后台由管理员统一管理入口、目录和授权。需要对外分享�
 - [文件夹与文档分享](docs/folder-and-document-sharing.md)
 - [分享访问方式与观看统计](docs/video-analytics.md)
 - [实施路线图与验证关卡](docs/roadmap.md)
+- [历史里程碑与早期计划归档](docs/archive/README.md)
 
 ## 独立维护
 

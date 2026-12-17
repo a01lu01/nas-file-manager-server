@@ -541,7 +541,7 @@ Docker 实际运行镜像配置 ID 为 `sha256:85868ab5bdb071c84d29b69eb1e35fbe2
 - 文件页支持一键分享 MOV／MP4、同源成品换版、回收原片后保留原链接、批量显示映射和直接分享目录。候选由用户确认。目录支持动态内容、自然排序、分页、子文件夹及单段录像点播。
 - Go 竞态测试及 Vet、TypeScript、生产构建、18 项前端测试通过，Linux 服务端 47 项通过。独立媒体互操作样片用例跳过。路由测试覆盖原片缺失后使用外部 MP4 和已核验成品、旧 Range 失效、匿名目录播放、撤销和目录边界。
 - 现有 NAS 测试入口已升级为 nfm-server:0.1.0-dev-nas-web-r13-file-sharing-amd64，构建修订 `snapshot-ace78ccb9b8d4e0d`，SQLite schema 13 升为 14。原服务实例、映射、2 条已有视频链接及媒体文件保留。部署前备份位于 NAS 本测试实例的 `backups/file-share-phase-20261121/`。
-- HTTPS 冒烟已核对真实 NAS 帐号的权限、映射、原视频链接、一键重复提交、文件夹列表及 Range。验证产生的专用文件夹链接已撤销。浏览器视觉与同事样片留待用户验收。[验收步骤](file-sharing-acceptance.md)
+- HTTPS 冒烟已核对真实 NAS 帐号的权限、映射、原视频链接、一键重复提交、文件夹列表及 Range。验证产生的专用文件夹链接已撤销。浏览器视觉与同事样片留待用户验收。[验收步骤](archive/file-sharing-acceptance.md)
 - 本地构建产物位于 `output/releases/0.1.0-dev/nas-web-r13-file-sharing/linux-amd64/`。镜像 SHA-256 为 `0b9a8c1d0860a811544d9239ac23bcc51a7ee6a377dcc9da3dccd51fdfe6bf4a`，部署包 SHA-256 为 `6e873684884c894c6ef21dc4af5e9d9886efaf7535ce5b8a2ba0c146d746e791`。
 
 ## 2026-11-21 媒体机自动准入与评估
@@ -557,20 +557,20 @@ Docker 实际运行镜像配置 ID 为 `sha256:85868ab5bdb071c84d29b69eb1e35fbe2
 - NAS 验收发现两个视频曾使用同一个 MOV 路径，但属于不同文件。MP4 仍是最早那条映射的活动候选，旧弹窗因源身份不匹配隐藏了原映射，从而显示了会触发占用冲突的同名记录。
 - 文件页先核对当前 MP4 的 NAS 及读取端对象和版本。符合活动候选时只显示关联的原映射。原路径被其他文件占用时，发布事务仍核对旧来源资产和候选的精确身份，按原链接更新播放版。第二条同名记录及其链接独立保留。
 - Linux 回归在旧代码中复现，修复后 47 项通过，1 项依赖独立媒体样片的既有用例跳过。Go 全量竞态测试与 Vet 通过。回归覆盖错误目标被拒绝、原链接播放成品及同名新链接继续播放自己的原片。
-- 现有 NAS 测试入口已更新为 `snapshot-bdac1cdb9184ae7e`，继续使用 SQLite schema 14。数据库备份位于该实例的 `backups/file-share-reservation-20261124/`。HTTPS 健康检查、网页资源及已发布样片 Range 验证通过，原测试文件及候选保留供用户复测。[验收步骤](file-sharing-acceptance.md#2-换版后复用原链接)
+- 现有 NAS 测试入口已更新为 `snapshot-bdac1cdb9184ae7e`，继续使用 SQLite schema 14。数据库备份位于该实例的 `backups/file-share-reservation-20261124/`。HTTPS 健康检查、网页资源及已发布样片 Range 验证通过，原测试文件及候选保留供用户复测。[验收步骤](archive/file-sharing-acceptance.md#2-换版后复用原链接)
 - 本地构建产物位于 `output/releases/0.1.0-dev/nas-web-r13-file-sharing-reservation/linux-amd64/`。镜像 SHA-256 为 `a87a023fe0b4920c33c513713c75a9ac6de3ee366003d757956105f9ced51283`。
 
 ## 2026-11-24 文件页分享验收反馈
 
 - 用户在 NAS 测试入口确认首次视频分享、MP4 选择原 MOV 链接及文件夹分享正常。只读核对了发布前备份和现用记录，原 MOV 的有效分享记录得到复用，当前发布资产为对应 MP4。
-- 下一批把媒体机的「建议压缩」接到已有编码、完整解码核验及 NAS 回传回读，复用评估阶段的本地源副本。先在测试目录跑通一段课程录像，由用户确认成品后手动发布。办公室桌面端随后接媒体机派单。[媒体机实施计划](media-worker-implementation-plan.md#w03-本地压缩与质量检查)
+- 下一批把媒体机的「建议压缩」接到已有编码、完整解码核验及 NAS 回传回读，复用评估阶段的本地源副本。先在测试目录跑通一段课程录像，由用户确认成品后手动发布。办公室桌面端随后接媒体机派单。[媒体机实施计划](archive/media-worker-implementation-plan.md#w03-本地压缩与质量检查)
 
 ## 2026-11-24 分享管理与多端分享页
 
 - NAS 网页侧栏增加「分享」，分页显示当前账号已创建的视频和文件夹链接。支持按类型和状态筛选、复制、打开和确认撤销。目标名称只在当前账号仍可读取时显示，已过期和已撤销的记录可查看状态。
 - 公开单视频页面把当前播放文件名用于主标题、浏览器标题和链接预览元数据。换版复用既有链接。文件夹采用窄屏单列、宽屏双列，支持目录路径、双向分页及播放后返回原条目，并处理安全区、深色模式和长文件名。
 - Go 竞态测试、Vet、TypeScript、生产构建及 18 项网页测试通过。Linux 服务端 47 项通过，1 项依赖独立媒体样片的已有用例跳过。接口回归覆盖所有权隔离、换版标题、分页返回和撤销历史。
-- 已部署至现有 NAS 测试入口，构建修订为 `snapshot-07267322ee87077d`。验证时保留 schema 14、既有分享和状态。HTTPS 核对管理页数据、既有视频链接 Range 及专用文件夹链接的撤销。手机、平板与桌面视觉和交互由用户验收。[验收步骤](file-sharing-acceptance.md#4-分享管理和多端访问)
+- 已部署至现有 NAS 测试入口，构建修订为 `snapshot-07267322ee87077d`。验证时保留 schema 14、既有分享和状态。HTTPS 核对管理页数据、既有视频链接 Range 及专用文件夹链接的撤销。手机、平板与桌面视觉和交互由用户验收。[验收步骤](archive/file-sharing-acceptance.md#4-分享管理和多端访问)
 - 镜像及部署包位于 `output/releases/0.1.0-dev/nas-web-r14-share-management/linux-amd64/`。镜像 SHA-256 为 `bd8f3d00c2b9860e1e07afa33858520e16f96beb945f06b2d439968c4371636c`。原状态备份位于测试实例的 `backups/share-management-20261124/`。
 
 ## 2026-11-24 真实共享文件夹只读接入
@@ -744,6 +744,16 @@ Docker 实际运行镜像配置 ID 为 `sha256:85868ab5bdb071c84d29b69eb1e35fbe2
 - 容器重建时，NAS 继承权限使服务 UID 对私有状态目录只读，启动返回 `database_unavailable`。已将状态、媒体工作目录和数据库相关私有文件恢复为 `0700/0600`，保留原有数据及旧镜像。容器经核对为 healthy，重启策略为 always。
 - Linux amd64 构建归档位于 `output/releases/0.1.0-dev/server-task-activity/linux-amd64/`，归档 SHA-256 为 `9976eaff4d31934b63801180ccc4dbe5c6084015105a0806f13ee72a73be8180`。
 
+## 2026-12-10 Docker 0.2.0 构建 1 验收部署
+
+- 已部署 Linux amd64 镜像至现有 DS920+ 测试入口，修订 `snapshot-94a9729979d9c078`，页面显示 `0.2.0 · 构建 1`。HTTPS 健康、就绪接口、首页和 19 项静态资源通过核对。容器 `healthy`，重启策略 `always`，沿用原容器名。
+- 启动前确认没有在途文件作业或有效媒体租约。保留原状态卷，在独立状态副本上完成 schema 20 至 21 迁移，SQLite 完整性检查通过。核对 34 条文件任务、53 条协议上传、37 条 HTTP 上传、4 条媒体核验、16 条图像派生、40 条分享，实例和签名密钥保持一致。
+- 同版 Worker 已替换原用户级服务的执行文件，保留原配置和旧二进制。运行文件 SHA-256 为 `061e1badc24251cfcd15831ab2244a9bc1b9f1fac83a4b3b0a135100160c1d3e`。独立 HEIF 解码器为 FFmpeg 8.1.1，视频工具继续使用现有 6.1.1。样例 C002 在媒体机生成 1280 × 720 JPEG，核对无 EXIF、XMP，原图摘要保持一致。文件页提交到 NAS 回写的整条链路待验收。
+- 实现 WebDAV 旧尝试清理、HEIC／HEIF 主照片导出、成品落位和审核发布。源片默认保留，选择清理时执行会复核保留期、发布版本、源对象、当前权限和引用。新增流程等待专用样本及 App 真机验收。[App 对接资料](app-next-server-handoff.md)
+- 可选能力包括 DSM DDNS 候选、图库派生有界等候、媒体响应额度及版本重验证缓存、按任务和成品版本去重的 SMTP 核查通知。本次按现有配置运行。实际 DSM、SMTP、OA 和 Slack／Teams 验收仍需要各自已配置的后端，播放器与页面体验待用户确认。
+- Go 完整竞态检查通过 239 项（含子项），Server 和 Worker 的 Vet 通过，Web 类型检查、49 项测试及生产构建通过。现有 Office 分包大小提示仍会显示。镜像静态 ELF 架构、包内 57 个文件摘要核对通过。
+- Docker 部署包 SHA-256 为 `6072fedd8619743c8c1239a95d5d9d529854e7fdee4bf679447d061d838fb245`。镜像归档为 `3fc374c02e051cf0b6f717f40dabcba02eaea334c3cf5a47618b95732a1b506d`。[Linux amd64 验收产物](../output/releases/0.2.0/linux-amd64/)
+
 ## 2026-12-08 统一分享、图库与账号管理部署
 
 - DS920+ 测试入口运行 `0.1.0-dev+fc29250681e8`，服务修订为 `snapshot-fc29250681e804ef`。Web 管理后台校验管理员名单。普通 NAS 账号的 App 会话继续使用原登录接口，按实际读取权限创建分享。同一对象的有效链接默认复用，管理员在统一分享页查看规则和撤销链接。
@@ -754,3 +764,31 @@ Docker 实际运行镜像配置 ID 为 `sha256:85868ab5bdb071c84d29b69eb1e35fbe2
 - Go、Server 与 SQLite 存储竞态测试、Vet、TypeScript、31 项 Web 测试及生产构建通过。分享测试覆盖并发复用、旧规则、明确新建、管理列表及卡片隐私。图库测试覆盖进度冲突、派生图生产接口与租约隔离。既有 Office 预览分包体积提示仍可出包。
 - DSM 状态与目录 ACL、OA 委托及 Slack／Teams 展开已进入代码与接口文档。当前实例未配置对应管理凭据及平台注册，实际 DSM 写入、OA 和欢迎邮件留待联调。网页视觉、真机交互及聊天客户端显示由用户验收。[App 对接说明](app-next-server-handoff.md)
 - [Linux amd64 构建归档](../output/releases/0.1.0-dev/server-next-20261208/linux-amd64/nfm-server-0.1.0-dev-server-next-20261208-linux-amd64.tar.gz) SHA-256 为 `be8550df398ef9328f090ed9798047d973688229f886b186d7d16a4a92421a88`，Docker 镜像归档为 `e59b4fb44de7ee241f6ec619d63e37324cfd54896c062a3bd5ba70f630c8f3d0`。
+
+## 2026-12-11 HTTPS 内外网访问
+
+- DSM 反代样例的 NFM 路由与发现路由默认接受内外网 HTTPS 请求。部署者通过端口发布、反代和防火墙决定访问范围。[部署说明](deployment.md#内网和外网访问)
+- DS920+ 的现有 DDNS 入口已移除 `/nfm-dev/` 的来源网段限制。验收运行版本为 `0.2.0 · 构建 1`，使用原 HTTPS 地址。nginx 配置检查和平滑重载通过，现有告警数量一致。原配置备份保存在 NAS 的同目录 `dsm.nfm-server-dev.conf.pre-wan.2hHkpu`。
+- 同一个原白名单外的 IPv6 回环请求由 HTTP 403 变为 200。就绪及绑定入口返回 200，未登录会话、目录和管理接口返回 401。受限账号的 App 会话、能力及目录接口返回 200，管理接口返回 403。测试会话已撤销。运营商移动网络的 App 真机访问待验收。
+
+## 2026-12-11 r6 自动发现入口
+
+- DS920+ 已建隐藏共享 `nfm-discovery`，从共享根发布 `binding.json`。DSM ACL 授予 `users` 只读、`administrators` 读写，并显式拒绝 `guest`。受限测试账号通过签名 SMB 读取 311 字节，写入及删除权限请求均被拒绝。
+- 原 HTTPS WebDAV `5300` 增加精确的 `/.well-known/nas-file-manager` 反代，由现有 Server 容器返回部署绑定。GET／HEAD 返回 200，普通 WebDAV 路径仍须鉴权。专用目录未登录的 PROPFIND 返回 401，登录后返回 207；发现路径的 PROPFIND 返回 403。
+- SMB 文件、WebDAV 发现响应及 Server 绑定接口的内容一致。受限账号的原生会话和目录接口均返回 200，返回三项授权根并公布两种协议的映射，管理接口返回 403。测试会话已撤销。
+- WebDAV 套件的 `httpd.conf-webdav` 引用 `/var/packages/WebDAVServer/etc/nfm-discovery.conf`。语法检查和平滑重载通过，原配置保存在同目录的 `.nfm-discovery-original.OPXKw9/httpd.conf-webdav`。套件升级后复核发现入口，部署实例或端点变化后复核 SMB 绑定文件。
+- r6 真机用原有 NAS 地址和账号重新连接，在设置的连接页核对「NAS 服务增强」。验证自动发现时使用未导入绑定的连接。iOS／Android 和手机移动网络实测待验收。
+
+## 2026-12-17 NFM 服务账号迁移
+
+- 按[服务账号迁移记录](service-account-access-plan.md)完成 DS920+ 主服务切换。NFM Server 保持 0.2.4 构建 3 和原镜像，实际进程 `1471:100`，无附加组，17 层 Compose、20 个原挂载。重启策略保持 `always`。私有目录 7 个、文件 9 个。仅 4 份旧私有成品需要恢复为 `0600`，摘要一致，既有文件标识差异另案处理。
+- 更新并重新绑定重启助手，服务 active，套接字 `1471:0`、`0600`。上线复查 Docker healthy，异常重启 0 次，HTTPS 首页和两个健康端点均返回 200。收到一次受管媒体节点连接事件。仅更新宿主脚本，网页文案随下次镜像构建生效。
+- 12 个监听与 12 个 API 位置共用 12 个实际挂载。`--check` 通过，根目录读、写拒绝均为 0。12 个共享的完整 ACL 摘要切换前后一致。原上传会话保留。旧测试区 ACL、挂载与私有区属主未动，待独立下线。OA 实测待管理员指定新路径。
+
+## 2026-12-17 Docker 0.2.5 构建 1 验收部署
+
+- 已于同日完成 `0.2.5` 全部 5 项本地开发（单条目 `nfm-svc` 脚本与文案整合、可验证 `repair-media-outputs` 命令、`watch_index_v2` `mtime` 剪枝与直开句柄、旧测试挂载依赖清点、API 中心内存调用日志与 `403` 阶段归因），打包源码修订 `cfb67dd3d09e7163be8fc48b4e78903bf4e912f6`（镜像 `nfm-server:0.2.5-build1-amd64`，归档 SHA-256 `3808ff51577760149b28e1a7d6d097eccfa87679dfe9c70379ad9e8ea388a3cb`）并部署至 DS920+。
+- 升级前在线备份容器 Inspect、`.env`、`config.json`、原 `deployment.json` 与 `nfm.db` 至 `web-preview/release-025b1-cfb67dd/before-upgrade/`。沿用全部既有 Compose 层与 20 个挂载（含 12 个业务监听挂载），插入 `compose.025-build1.json` 并将容器配额调优为 `512m` 内存、`512` CPU 权重、`GOMEMLIMIT=384MiB`、`GOMAXPROCS=2`。
+- 重建后容器以 `1471:100` 运行（`GroupAdd: null`、`restart: always`），状态 `running / healthy`。已重绑 `/usr/local/etc/nfm-restart/deployment.json`（保留 `watch-access-v1=available`、`watch-limit-v1=enabled`），重启助手 `nfm-server-restart.service` 为 `active`。
+- 线上验收核对：HTTPS `/nfm-dev/readyz` 与 `/nfm-dev/healthz` 均返回 `version="0.2.5"`、`build="1"`、`status="ok"`；容器日志记录 `server_started version=0.2.5 build=1`（07:34:01Z）与 `media_node_connected managed=true build=9`（07:34:04Z），媒体机 `nfm-media-worker.service` 为 `active`；`setup_watch_access.py --check` 通过 12/12 根目录读写检查（读、写拒绝均为 0，进程监听数 `54053 / 131072`）。
+- 4 条历史媒体输出经确认均来自旧测试根（1 条 `w05-sample`、3 条 `nas-test`），与 4 处旧测试挂载共同延后至下一版维护窗口（`0.2.5 构建 2` 或 `0.2.6`）统一停机备份清空。[退场排查清单](legacy-test-mounts-retirement.md)

@@ -1,23 +1,23 @@
 # App 联调服务端基线
 
-2026-12-03 冻结，供 App 1.1.0-r4 的 A09～A11 对接使用。接口和验收项以本基线为起点，新增字段随服务端候选版本交接。[服务端联调路线图](roadmap.md#同轮-app-联调交接)
+2026-12-03 冻结，供 App 1.1.0-r4 的 A09～A11 对接使用。接口和验收项以本基线为起点，新增字段随服务端候选版本交接。[服务端联调路线图](../roadmap.md#同轮-app-联调交接)
 
 ## 运行版本
 
 | 项目 | 核对结果 |
 | --- | --- |
-| 验收入口 | 现有 DS920+ 的 HTTPS `/nfm-dev/` 入口，保留端口和路径前缀。[部署指南](deployment.md#当前验收入口) |
+| 验收入口 | 现有 DS920+ 的 HTTPS `/nfm-dev/` 入口，保留端口和路径前缀。[部署指南](../deployment.md#当前验收入口) |
 | 服务版本 | `0.1.0-dev`，API 版本 `1` |
 | 运行修订 | `snapshot-a0ae961a5fa5bd3b`，HTTPS 就绪响应与镜像修订标签一致 |
 | 已运行镜像 | `nfm-server:0.1.0-dev-volume-media-api-center-layout-amd64`，`linux/amd64`，容器健康 |
 | Docker 镜像配置 ID | `sha256:0f3e501145e30365e1e6c238cc56ab90558b37765291865009d00b3208022082` |
 | OpenAPI SHA-256 | `47a3896d35d199c1c8ba09d20148c2b78d06898567394caadc15f0a1aff62508`，实测响应包含 69 个路径，响应正文与本地 OpenAPI 文件的 SHA-256 一致 |
 
-运行修订来自构建时的源码快照。冻结标识使用运行修订、镜像配置 ID 和接口摘要。本机忽略目录下的 [基线实测记录](../output/validation/app-integration/2026-12-03/baseline.json) 包含实际入口、实例和专用验收目录映射，供 App 开发联调使用。可提交的 [A09 JSON 夹具](fixtures/app-a09-v1.json) 使用虚构地址、账号和返回数据。
+运行修订来自构建时的源码快照。冻结标识使用运行修订、镜像配置 ID 和接口摘要。本机忽略目录下的 [基线实测记录](../../output/validation/app-integration/2026-12-03/baseline.json) 包含实际入口、实例和专用验收目录映射，供 App 开发联调使用。可提交的 [A09 JSON 夹具](../fixtures/app-a09-v1.json) 使用虚构地址、账号和返回数据。
 
 ## A09 会话与只读能力
 
-服务端候选增加部署绑定和逐根能力，详见 [A09 增量接口](app-discovery-and-root-capabilities.md)。本基线的表格继续对应已部署的运行修订。
+服务端候选增加部署绑定和逐根能力，详见 [A09 增量接口](../app-discovery-and-root-capabilities.md)。本基线的表格继续对应已部署的运行修订。
 
 1. 本轮实测采用部署者确认的开发绑定。探针将指定 HTTPS 主机名连接到已知 NAS 局域网地址，核验系统 CA、主机名和已知实例，SSH 只读核对同一容器的配置。App 的验收连接也从部署者提供的绑定取得 HTTPS 基址、实例和根映射，独立核对所用 SMB／WebDAV 连接。普通部署的可信自动发现继续按 D01 验证。
 2. `GET api/v1/service` 可匿名访问。将相对 API 路径接在以斜杠结尾的服务基址后，保留 `/nfm-dev/`。按已核验的绑定检查服务名、API 版本、`base_url`、`instance_id` 和 `client_sessions`。受信绑定成立且标识一致后才发送凭据；带凭据请求固定目标 HTTPS 上下文并拒绝重定向。
@@ -37,7 +37,7 @@ SSH 从当前配置核对，三个可见根中仅 `nas-test` 有受限上传委�
 
 ### 错误样例
 
-响应形状为 `{"error":{"code":"unauthorized"},"request_id":"..."}`。HTTP 状态、稳定原因码和请求 ID 用于映射用户提示与诊断。[错误响应实现](../internal/server/server.go#L354)
+响应形状为 `{"error":{"code":"unauthorized"},"request_id":"..."}`。HTTP 状态、稳定原因码和请求 ID 用于映射用户提示与诊断。[错误响应实现](../../internal/server/server.go#L354)
 
 | HTTP 与原因码 | 处理 |
 | --- | --- |
@@ -58,10 +58,10 @@ SSH 从当前配置核对，三个可见根中仅 `nas-test` 有受限上传委�
 | A11 图库 | `GET api/v1/galleries` 和 `GET api/v1/galleries/{id}/entries` 返回授权图库及按需目录内容。将 `next_after` 作为下页的 `after` 参数，`cover=1` 取首图。尺寸字段缺失时沿用 App 原图读取。 |
 | 视频压缩成品落位 | 已有任务、私有回传回读、人工核查及发布接口。写入授权共享目录后的 `root_id`、相对路径、版本与发布状态随本轮成品落位功能交接。 |
 
-首次提交响应丢失时，可用原始请求、原幂等键及相同的账号、客户端和服务实例找回文件作业或受限上传任务。有任务 ID 后按 ID 查询。只有取得明确终态才向用户展示成功；部分完成及待核对保留原任务和原因。[受限上传和恢复](native-client-and-upload-delegation.md)
+首次提交响应丢失时，可用原始请求、原幂等键及相同的账号、客户端和服务实例找回文件作业或受限上传任务。有任务 ID 后按 ID 查询。只有取得明确终态才向用户展示成功；部分完成及待核对保留原任务和原因。[受限上传和恢复](../native-client-and-upload-delegation.md)
 
 ## 验收记录与交接
 
 - 当前镜像的真实 NAS 只读探针完成 22 项检查，覆盖 HTTPS、匿名拒绝、实例校验、本人会话、客户端标识、能力、权限、只读参考文件、图库封面和撤销。另确认同一只读文件经 Docker 接口的 SMB 后端和直连 WebDAV 返回的 24 字节完全一致。使用原有专用受限账号，本次 NAS 文件操作为只读。
-- SMB／WebDAV 原协议写入收尾此前在已授权夹具上验证过。App 两条真实上传入口、App 文件作业、普通部署的可信自动发现及媒体成品落位仍按后续批次验收。[原协议既有实测](native-client-and-upload-delegation.md#当前开发-nas-结果)
+- SMB／WebDAV 原协议写入收尾此前在已授权夹具上验证过。App 两条真实上传入口、App 文件作业、普通部署的可信自动发现及媒体成品落位仍按后续批次验收。[原协议既有实测](../native-client-and-upload-delegation.md#当前开发-nas-结果)
 - App 对话可用本页和 JSON 夹具开始 A09。后续服务端每次更新接口，同步公开字段、原因码及候选修订，真实 NAS 联调时连同对应 Worker 和 App 版本一并记录。

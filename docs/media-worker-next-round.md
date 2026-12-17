@@ -8,9 +8,9 @@
 - [ ] ⑦ 区分局部读取后的确定跳过与完整核验结果。双方核对源版本、规则修订和判定依据，记录请求数、读取量与回退原因。需要压缩的录像仍须完整核验。
 - [ ] ⑧ Server 根据可见的前台负载调整后台传输预算。媒体机在自身限速内执行，不影响心跳、续租、取消和本地编码。联调覆盖[两项优化](0.2.3-watch-plan.md#视频提前评估与后台传输动态降速)的四种开关组合。
 
-**2026-12-15 实施次序**　Server 0.2.1 构建 2 与专用媒体机 Worker 0.2.0 构建 8 已接入。先完成[单机容量、压缩、核查和发布](server-next-phases.md)，[已验证内容](0.2.1-build2-verification.md)与现场验收分开记录。办公室桌面 Worker、跨物理机调度排在最后两批。
+**2026-12-15 实施次序**　Server 0.2.1 构建 2 与专用媒体机 Worker 0.2.0 构建 8 已接入。先完成[单机容量、压缩、核查和发布](server-next-phases.md)，[已验证内容](archive/0.2.1-build2-verification.md)与现场验收分开记录。办公室桌面 Worker、跨物理机调度排在最后两批。
 
-2026-12-12 确认架构，已列入[下轮 Docker 服务端计划](server-implementation-plan.md#下轮媒体中心与统一调度)。总控集成到 NFM Server 本体，专用媒体机、可选同机 Worker 和办公室电脑均为平级执行节点。本计划取代 11 月提出的媒体机二次派单方案。一体机采用一份 Compose 管理两个独立容器，按需启用同机 Worker。
+2026-12-12 确认架构，已列入[下轮 Docker 服务端计划](archive/server-implementation-plan.md#下轮媒体中心与统一调度)。总控集成到 NFM Server 本体，专用媒体机、可选同机 Worker 和办公室电脑均为平级执行节点。本计划取代 11 月提出的媒体机二次派单方案。一体机采用一份 Compose 管理两个独立容器，按需启用同机 Worker。
 
 **2026-12-15 直连更新**　专用 Worker 已部署构建 8，改由 Linux 服务账号登录，见[直连与登录记录](media-console.md#构建-8-直连与登录)。
 
@@ -32,7 +32,7 @@
 
 ## 2. 给 Server Agent 的对接清单
 
-媒体机[构建 6 接入说明和实测](media-worker-node-draft.md)已就绪，源码含[节点通信样例](../worker/testdata/node-v1-draft.json)及[样例校验](../worker/node_draft_test.go)。Server 已实现 [D13.6～D13.10](server-implementation-plan.md#下轮媒体中心与统一调度) 的节点协议、管理页面和可选部署入口。协议仍按凭据主动启用。以下为分工与长期验收要求，现场接入已完成，实际业务任务与跨机接替待验证。
+媒体机[构建 6 接入说明和实测](media-worker-node-draft.md)已就绪，源码含[节点通信样例](../worker/testdata/node-v1-draft.json)及[样例校验](../worker/node_draft_test.go)。Server 已实现 [D13.6～D13.10](archive/server-implementation-plan.md#下轮媒体中心与统一调度) 的节点协议、管理页面和可选部署入口。协议仍按凭据主动启用。以下为分工与长期验收要求，现场接入已完成，实际业务任务与跨机接替待验证。
 
 | 交接项 | Server 提供 | Worker 提供 |
 | --- | --- | --- |

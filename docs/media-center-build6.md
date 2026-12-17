@@ -1,6 +1,6 @@
 # NFM Server 0.2.0 构建 6 · 媒体中心与联调记录
 
-2026-12-12。管理入口和调度在 NFM Server，媒体机负责执行。双方已通过隔离 HTTPS 联调。构建 6 联调时 Server 和专用 Worker 均为 0.2.0 构建 6，节点在线接单。随后 [Server 更新到构建 7](server-build7.md)，Worker 沿用构建 6。未扩大共享授权，未用真实录像新增处理任务。原先 Worker 单独测试的样例、体积和结论保留在[节点对接说明](media-worker-node-draft.md)。
+2026-12-12。管理入口和调度在 NFM Server，媒体机负责执行。双方已通过隔离 HTTPS 联调。构建 6 联调时 Server 和专用 Worker 均为 0.2.0 构建 6，节点在线接单。随后 [Server 更新到构建 7](archive/server-build7.md)，Worker 沿用构建 6。未扩大共享授权，未用真实录像新增处理任务。原先 Worker 单独测试的样例、体积和结论保留在[节点对接说明](media-worker-node-draft.md)。
 
 ## 从管理页到第一份报告
 

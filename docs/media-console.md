@@ -1,6 +1,6 @@
 # NFM Media 控制台
 
-0.2.0 · 构建 8，2026-12-15。使用浏览器直接打开媒体机的 HTTPS 地址，输入运行 Worker 的 Linux 账号和系统密码。详见[部署记录](#构建-8-直连与登录)。对应[媒体机实施计划 W09](media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
+0.2.0 · 构建 8，2026-12-15。使用浏览器直接打开媒体机的 HTTPS 地址，输入运行 Worker 的 Linux 账号和系统密码。详见[部署记录](#构建-8-直连与登录)。对应[媒体机实施计划 W09](archive/media-worker-implementation-plan.md#w09-媒体机-web-管理页)。此页介绍 Worker 的本机控制台，全局调度见[媒体中心](media-center-build6.md)。控制台静态资源内嵌在同一个 Linux 程序中，无需单独运行 Node 服务。
 
 ## 从哪里开始
 

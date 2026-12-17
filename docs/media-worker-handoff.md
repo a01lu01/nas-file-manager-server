@@ -4,9 +4,11 @@
 
 ## 下一轮交接
 
+2026-12-17，线上专用媒体机（`192.168.2.120`）当前运行 `0.2.0` 构建 9（`nfm-media-worker.service` 为 `active`），已在 Server 升级至 `0.2.5 构建 1` 后确认重连（`media_node_connected managed=true build=9`）。桌面端（Windows / Mac）跨平台工作流正在独立推进（`docs/desktop-media-worker-implementation-plan.md` 与 `worker/`）。
+
 2026-12-15，专用 Worker 已升级到构建 8，控制台改为直接 HTTPS 访问，使用媒体机 Linux 服务账号登录。详见[部署记录](media-console.md#构建-8-直连与登录)。自动接单已恢复，后续核对实际密码登录、节点心跳和预设，再测试业务任务。
 
-2026-12-15，[Server 构建 7](server-build7.md) 与专用 Worker 构建 7 已上线。Worker 通过 Linux 60 项测试和[隔离联调](media-console.md#构建-7-验证记录)。现场恢复自动接单后，两次受管心跳和两份预设修订均已核对。构建 6 目录仍承载当前配置与工作区，须保留。详见[切换与回退记录](media-console.md#构建-7-现场切换记录)。后续优先核对实际业务任务，再验证跨机接替。
+2026-12-15，[Server 构建 7](archive/server-build7.md) 与专用 Worker 构建 7 已上线。Worker 通过 Linux 60 项测试和[隔离联调](media-console.md#构建-7-验证记录)。现场恢复自动接单后，两次受管心跳和两份预设修订均已核对。构建 6 目录仍承载当前配置与工作区，须保留。详见[切换与回退记录](media-console.md#构建-7-现场切换记录)。后续优先核对实际业务任务，再验证跨机接替。
 
 构建 6 的媒体机改动已完成隔离验证，默认沿用原直连协议。请先看[节点接入说明和实测](media-worker-node-draft.md)及[可供接口测试使用的样例](../worker/testdata/node-v1-draft.json)。现场已接入受管协议，见[联合部署记录](media-center-build6.md#现场切换记录)。
 
@@ -47,4 +49,4 @@ W05 已用群晖隔离实例和实际媒体机验证单视频稳定分享、核�
 
 ## 4. 当前进度入口
 
-详细媒体方案见[媒体实施计划](media-worker-implementation-plan.md)，服务端实际完成项见[实施记录](implementation-record.md)，当前 API 见[接口参考](api-reference.md)。
+详细媒体方案见[媒体实施计划](archive/media-worker-implementation-plan.md)，服务端实际完成项见[实施记录](implementation-record.md)，当前 API 见[接口参考](api-reference.md)。

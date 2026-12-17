@@ -58,6 +58,9 @@ func run() error {
 		key := "nfm." + os.Args[2] + "." + base64.RawURLEncoding.EncodeToString(secret[:])
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"principal_id": os.Args[2], "api_key": key, "key_sha256": config.KeyHash(key)})
 	}
+	if len(os.Args) > 1 && os.Args[1] == "repair-media-outputs" {
+		return server.RunMediaOutputRepair(context.Background(), os.Args[2:])
+	}
 	flags := flag.NewFlagSet("nfm-server", flag.ContinueOnError)
 	path := flags.String("config", "/etc/nfm/config.json", "configuration file")
 	check := flags.Bool("check-config", false, "validate configuration and exit")

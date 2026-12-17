@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ExternalLink, KeyRound, Plus, RefreshCw, Terminal } from 'lucide-react';
+import { Activity, BookOpen, ExternalLink, KeyRound, Plus, RefreshCw, Terminal } from 'lucide-react';
 import { post, reason, request } from './api';
 import { apiBaseURL, appPermissions, validApplicationID, type AppPermission } from './api-center-model';
+import { ApiCalls } from './ApiCalls';
 import { ApiGettingStarted, ApiReference, CopyValue, type ApiRoot } from './ApiGuide';
 import { apiCenterMessages } from './api-center-messages';
 import { Empty, ErrorMessage, Modal } from './components';
@@ -12,12 +13,13 @@ import type { Choice } from './api-flow';
 import { ApiMountPolicy } from './ApiMountPolicy';
 import { normalizeRegistry, grantIssue, grantOptions, reviewDraft, rights, rootTitle, type Registry, type Application, type Change } from './api-scope';
 interface Draft extends Application { existing: boolean }
-type Section = 'start' | 'reference' | 'apps';
+type Section = 'start' | 'reference' | 'apps' | 'calls';
 
 const sections = [
   { id: 'start', label: 'apiQuickStart', Icon: Terminal },
   { id: 'reference', label: 'apiReference', Icon: BookOpen },
   { id: 'apps', label: 'apiApplications', Icon: KeyRound },
+  { id: 'calls', label: 'apiCalls', Icon: Activity },
 ] as const;
 
 function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onRefresh, t }: {
@@ -260,7 +262,7 @@ export function ApiCenter({ language }: { language: Language }) {
       {sections.map(({ id, label, Icon }) => <button type="button" aria-current={section === id ? 'page' : undefined} key={id}
         onClick={() => { if (id !== section) { setSelection(undefined); setSection(id); } }}><Icon size={17} aria-hidden="true" />{t(label)}</button>)}
     </nav>
-    {loading && section !== 'apps' && <p role="status" className="api-help">{t('loading')}</p>}
+    {loading && section !== 'apps' && section !== 'calls' && <p role="status" className="api-help">{t('loading')}</p>}
     {loadError ? <div className="api-actions"><ErrorMessage code={loadError} t={t} />
       <button className="button" onClick={refresh} type="button" disabled={loading}>{t('retry')}</button></div> : null}
     {section === 'start' ? <ApiGettingStarted base={base} roots={roots} onApplications={() => setSection('apps')} onReference={value => { setSelection(value); setSection('reference'); }} t={t} /> : null}
@@ -270,6 +272,7 @@ export function ApiCenter({ language }: { language: Language }) {
       <ApplicationList registry={registry} loading={loading} busy={busy || !!loadError} onRefresh={refresh} onAdd={() => edit()}
         onEdit={edit} onRotate={app => { setSaveError(''); setNotice(''); setRotateId(app.id); }} t={t} />
     </> : null}
+    {section === 'calls' ? <ApiCalls applications={registry?.applications ?? []} t={t} language={language} /> : null}
     {draft ? <Modal title={t(draft.existing ? 'apiEditAccess' : 'apiAdd')} busy={busy} t={t} onClose={closeEditor}>
       <form className="api-editor" onSubmit={event => { event.preventDefault(); if (draftValid && !saveBlocked) void save(draft, draft.existing); }}>
         {changes.map(change => <div key={change.field} className="api-result">

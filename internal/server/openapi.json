@@ -1550,6 +1550,187 @@
         "x-nfm-audience": "administrator"
       }
     },
+    "/api/v1/admin/application-calls": {
+      "get": {
+        "summary": "List recent bounded in-memory application API calls and failure diagnostics",
+        "description": "Administrator only. Returns recent bounded in-memory application API call records without secrets, payloads, or raw file paths.",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "ok",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "from_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "through_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "calls": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "request_id": {
+                            "type": "string"
+                          },
+                          "timestamp_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "application_id": {
+                            "type": "string"
+                          },
+                          "auth_kind": {
+                            "type": "string"
+                          },
+                          "method": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "operation": {
+                            "type": "string"
+                          },
+                          "root_id": {
+                            "type": "string"
+                          },
+                          "stage": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "integer"
+                          },
+                          "outcome": {
+                            "type": "string"
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "error_code": {
+                            "type": "string"
+                          },
+                          "error_field": {
+                            "type": "string"
+                          },
+                          "permission_cause": {
+                            "type": "string"
+                          },
+                          "hint": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "request_id",
+                          "timestamp_ms",
+                          "method",
+                          "path",
+                          "operation",
+                          "status",
+                          "outcome",
+                          "duration_ms"
+                        ]
+                      }
+                    },
+                    "capacity": {
+                      "type": "integer"
+                    },
+                    "returned": {
+                      "type": "integer"
+                    },
+                    "total_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "capacity",
+                    "returned",
+                    "total_count"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nfm-audience": "administrator"
+      }
+    },
     "/api/v1/admin/applications": {
       "get": {
         "summary": "List delegated applications, permitted roots and current revision",

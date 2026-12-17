@@ -66,8 +66,16 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 	if !decode(w, r, &request) {
 		return
 	}
+	setCallRoot(r, request.RootID)
+	setCallStage(r, "authorize")
 	definition, exists := s.definition(request.RootID)
 	if auth.principal.Kind == "worker" || !exists || definition.ReadOnly || !permitted(auth.principal, request.RootID, kind) || !permitted(auth.principal, request.RootID, "jobs") {
+		perm := kind
+		if exists && !definition.ReadOnly && permitted(auth.principal, request.RootID, kind) && !permitted(auth.principal, request.RootID, "jobs") {
+			perm = "jobs"
+		}
+		cause, hint := s.classifyRootDeny(auth, request.RootID, perm)
+		setCallPermissionDeny(r, cause, hint)
 		fail(w, r, "permission_denied")
 		return
 	}

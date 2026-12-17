@@ -10,6 +10,8 @@ const entry = [
   "import { renderToStaticMarkup } from 'react-dom/server';",
   "import { ApiMountPolicy } from './src/ApiMountPolicy';",
   "export function mountEditor(language, props) { return renderToStaticMarkup(React.createElement(ApiMountPolicy, {...props, t: text(language)})); }",
+  "import { ApiCalls } from './src/ApiCalls';",
+  "export function callsView(language, props) { return renderToStaticMarkup(React.createElement(ApiCalls, {...props, language, t: text(language)})); }",
   "import { ApiBuilder } from './src/ApiBuilder';",
   "export function builder(language, props) { return renderToStaticMarkup(React.createElement(ApiBuilder, {...props, t: text(language)})); }",
   "import { ApiGettingStarted, ApiReference } from './src/ApiGuide';",
@@ -351,5 +353,59 @@ test('eight global choices, override rendering and operation dependencies', () =
     assert.equal((detail.match(/type="checkbox"/g) || []).length,16);
     assert.ok(detail.includes(loaded.text(lang)('apiBlocked')));
     assert.doesNotMatch(detail,/api(Global|Permission|Override|Restore|Blocked)/);
+  }
+});
+
+test('application call log view localizes stages, 403 causes and recovery hints cleanly', () => {
+  const sample = {
+    capacity: 2000,
+    returned: 2,
+    total_count: 2,
+    calls: [
+      {
+        request_id: 'req-chunk-403',
+        timestamp_ms: 1700000000000,
+        application_id: 'oa',
+        auth_kind: 'application',
+        method: 'PUT',
+        path: '/api/v1/uploads/{id}/content',
+        operation: 'upload_chunk',
+        root_id: 'oa-root',
+        stage: 'open_temp',
+        status: 403,
+        outcome: 'error',
+        duration_ms: 14,
+        error_code: 'permission_denied',
+        permission_cause: 'service_account_fs',
+        hint: 'check_temp_file_acl',
+      },
+      {
+        request_id: 'req-reg-201',
+        timestamp_ms: 1699999999000,
+        application_id: 'oa',
+        auth_kind: 'application',
+        method: 'POST',
+        path: '/api/v1/uploads',
+        operation: 'upload_register',
+        root_id: 'oa-root',
+        stage: 'readback',
+        status: 201,
+        outcome: 'ok',
+        duration_ms: 9,
+      },
+    ],
+  };
+  for (const lang of languages) {
+    const html = loaded.callsView(lang, {
+      applications: [{ id: 'oa', label: 'OA Portal', enabled: true, managed: true, grants: [] }],
+      initialData: sample,
+    });
+    const t = loaded.text(lang);
+    assert.ok(html.includes('req-chunk-403'));
+    assert.ok(html.includes(t('apiCallStage_open_temp')));
+    assert.ok(html.includes(t('apiCallCause_service_account_fs')));
+    assert.ok(html.includes(t('apiCallHint_check_temp_file_acl')));
+    assert.ok(html.includes(t('apiCallOp_upload_register')));
+    assert.doesNotMatch(html, /apiCall(?:Stage|Op|Cause|Hint|s)_/);
   }
 });

@@ -95,6 +95,7 @@ type Server struct {
 	coverCache        galleryCoverCache
 	watchPruned       atomic.Int64
 	shareUnfurls      *shareUnfurls
+	callLog           *appCallLog
 }
 
 func New(c config.Config, configPath string) (*Server, error) {
@@ -102,7 +103,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		return nil, err
 	}
 	c = c.Snapshot()
-	s := &Server{config: c, baseConfig: c, configPath: configPath, restartDir: "/run/nfm-restart", roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1)}
+	s := &Server{config: c, baseConfig: c, configPath: configPath, restartDir: "/run/nfm-restart", roots: map[string]*files.Root{}, delegates: map[string]*files.Root{}, mux: http.NewServeMux(), inspectionSlot: make(chan struct{}, 1), callLog: newAppCallLog(appCallLogCapacity)}
 	if c.MediaVerification != nil {
 		s.mediaReaders = make(chan struct{}, max(1, c.MediaVerification.MaxReadStreams))
 	}
@@ -270,6 +271,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/admin/settings", s.saveSettings)
 	s.mux.HandleFunc("POST /api/v1/admin/settings/restart", s.restartSettings)
 	s.mux.HandleFunc("GET /api/v1/admin/applications", s.listApplications)
+	s.mux.HandleFunc("GET /api/v1/admin/application-calls", s.listApplicationCalls)
 	s.mux.HandleFunc("POST /api/v1/admin/applications", s.saveApplication)
 	s.mux.HandleFunc("POST /api/v1/file-deletions", s.submitDeletion)
 	s.mux.HandleFunc("POST /api/v1/file-copies", s.submitCopy)
@@ -421,10 +423,12 @@ type requestIDKey struct{}
 type responseState struct {
 	http.ResponseWriter
 	started bool
+	status  int
 }
 
 func (w *responseState) WriteHeader(status int) {
 	w.started = true
+	w.status = status
 	w.ResponseWriter.WriteHeader(status)
 }
 func (w *responseState) Write(body []byte) (int, error) {
@@ -436,14 +440,18 @@ func (w *responseState) Write(body []byte) (int, error) {
 func (w *responseState) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	state := &responseState{ResponseWriter: w}
 	w = state
 	id := store.ID()
+	trace := &appCallTrace{}
 	w.Header().Set("X-Request-ID", id)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
-	r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+	ctxWithReq := context.WithValue(r.Context(), requestIDKey{}, id)
+	ctxWithTrace := context.WithValue(ctxWithReq, appCallTraceKey{}, trace)
+	r = r.WithContext(ctxWithTrace)
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
 		ctx, cancel := files.Deadline(r.Context())
 		defer cancel()
@@ -453,6 +461,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		controller.SetReadDeadline(deadline)
 		defer controller.SetReadDeadline(time.Time{})
 	}
+	defer func() {
+		s.recordAppCall(r, trace, id, started, state.status)
+	}()
 	defer func() {
 		if recover() != nil {
 			if state.started {
@@ -519,6 +530,7 @@ func failField(w http.ResponseWriter, r *http.Request, code, field, reason strin
 	if reason != "" {
 		detail["reason"] = reason
 	}
+	setCallError(r, code, field)
 	send(w, status, map[string]any{"error": detail, "request_id": r.Context().Value(requestIDKey{})})
 }
 
@@ -558,6 +570,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 		}
 	}
 	if !strings.HasPrefix(value, "Bearer ") || len(value) > 256 {
+		if value != "" || shouldRecordAnonymousAPICall(r) {
+			setCallAuth(r, "anonymous", "unknown", true)
+			setCallStage(r, "auth")
+		}
 		fail(w, r, "unauthorized")
 		return requestAuth{}, false
 	}
@@ -575,6 +591,8 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] != "nfm" || !config.ValidID(parts[1]) || len(parts[2]) < 32 {
+		setCallAuth(r, "application", "unknown", true)
+		setCallStage(r, "auth")
 		fail(w, r, "unauthorized")
 		return requestAuth{}, false
 	}
@@ -586,9 +604,16 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 	actual := sha256.Sum256([]byte(token))
 	match := subtle.ConstantTimeCompare(actual[:], expected)
 	if !ok || !principal.Enabled || match != 1 {
+		appID := "unknown"
+		if ok && principal.ID != "" {
+			appID = principal.ID
+		}
+		setCallAuth(r, "application", appID, true)
+		setCallStage(r, "auth")
 		fail(w, r, "unauthorized")
 		return requestAuth{}, false
 	}
+	setCallAuth(r, principal.Kind, principal.ID, principal.Kind == "application")
 	return requestAuth{principal: principal, hash: actual, name: principal.ID}, true
 }
 
@@ -627,7 +652,11 @@ func (s *Server) authorizedRoot(w http.ResponseWriter, r *http.Request, permissi
 		return nil, requestAuth{}, nil, false
 	}
 	id := r.URL.Query().Get("root")
+	setCallRoot(r, id)
+	setCallStage(r, "authorize")
 	if auth.principal.Kind == "worker" || !permitted(auth.principal, id, permission) {
+		cause, hint := s.classifyRootDeny(auth, id, permission)
+		setCallPermissionDeny(r, cause, hint)
 		fail(w, r, "permission_denied")
 		return nil, requestAuth{}, nil, false
 	}
@@ -637,6 +666,13 @@ func (s *Server) authorizedRoot(w http.ResponseWriter, r *http.Request, permissi
 	}
 	root, release, err := s.openRoot(r.Context(), auth.principal, id)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			cause, hint := s.classifyRootDeny(auth, id, permission)
+			if cause == "unknown" {
+				cause, hint = "service_account_fs", "check_service_account_acl"
+			}
+			setCallPermissionDeny(r, cause, hint)
+		}
 		fail(w, r, files.Code(err))
 		return nil, requestAuth{}, nil, false
 	}
@@ -788,8 +824,12 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
 	if s.isApplicationMount(root.Config.ID) {
 		include = func(child string, _ bool) bool { return safeWatchDirectory(child) }
 	}
+	setCallStage(r, "list")
 	items, more, err := root.ListMatching(ctx, name, r.URL.Query().Get("after"), limit, include, strings.Compare)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
@@ -828,8 +868,12 @@ func (s *Server) statFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	setCallStage(r, "stat")
 	info, err := root.Stat(name)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
@@ -858,8 +902,12 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	setCallStage(r, "read")
 	f, info, err := root.OpenRegular(name)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}

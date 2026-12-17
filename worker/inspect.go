@@ -3,14 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"math"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -27,26 +23,12 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 }
 
 func (c settings) runTool(ctx context.Context, directory, program string, limit int, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/taskset", append([]string{"-c", c.CPUList, program}, args...)...)
-	cmd.Dir = directory
-	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin", "TMPDIR=" + directory, "XDG_CACHE_HOME=" + directory}
-	cmd.Stdin, cmd.Stderr = nil, io.Discard
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	setToolGroup(cmd, c.toolGroup)
-	cmd.WaitDelay = 2 * time.Second
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
 	out := &boundedOutput{limit: limit}
-	cmd.Stdout = out
+	var stdout io.Writer = out
 	if c.progressSink != nil {
-		cmd.Stdout = c.progressSink
+		stdout = c.progressSink
 	}
-	if err := cmd.Run(); err != nil {
+	if err := c.runToolProcess(ctx, directory, program, stdout, args...); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}

@@ -68,9 +68,9 @@ func readSettings(path string) (settings, error) {
 		return c, err
 	}
 	cpus, ok := cpuCount(c.CPUList)
-	if !filepath.IsAbs(c.Mount) || c.Mount == "/" || filepath.Clean(c.Mount) != c.Mount ||
+	if !filepath.IsAbs(c.Mount) || invalidMountRoot(c.Mount) || filepath.Clean(c.Mount) != c.Mount ||
 		!filepath.IsAbs(c.Directory) || filepath.Clean(c.Directory) != c.Directory ||
-		!strings.HasPrefix(c.Directory, c.Mount+"/") || !filepath.IsAbs(c.FFprobe) ||
+		!pathWithin(c.Mount, c.Directory) || !filepath.IsAbs(c.FFprobe) ||
 		c.HEIFFmpeg != "" && !filepath.IsAbs(c.HEIFFmpeg) ||
 		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 ||
 		!ok || c.Threads < 1 || c.Threads > cpus || c.DecodeLimitS < 30 || c.DecodeLimitS > 24*60*60 ||
@@ -127,4 +127,13 @@ func cpuSet(spec string) (map[int]bool, bool) {
 		}
 	}
 	return seen, true
+}
+
+// pathWithin 判断 child 是否严格位于 parent 目录之下，同时兼容 POSIX "/" 与 Windows "\" 分隔符。
+func pathWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

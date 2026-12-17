@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -37,7 +36,7 @@ func localStamp(dir *os.Root, name string) (cacheStamp, error) {
 	if err != nil {
 		return cacheStamp{}, err
 	}
-	return cacheStamp{device(info), uint64(info.Sys().(*syscall.Stat_t).Ino), info.Size(), info.ModTime().UnixNano()}, nil
+	return fileStamp(f, info)
 }
 
 func (w *workArea) recordCacheReceipt(active activeCheck, report checkReport) error {
@@ -61,7 +60,7 @@ func (w *workArea) recordCacheReceipt(active activeCheck, report checkReport) er
 	}
 	for name, ev := range items {
 		stamp, err := localStamp(dir, name)
-		if err != nil || stamp.Device != device(w.mount) || stamp.Bytes != ev.SizeBytes || ev.SizeBytes <= 0 ||
+		if err != nil || stamp.Device != w.mountDevice() || stamp.Bytes != ev.SizeBytes || ev.SizeBytes <= 0 ||
 			!hexToken(ev.DiskSHA, 64) || ev.DiskSHA != ev.TransferSHA {
 			// Never turn a missing or ambiguous local cache into an acknowledged one.
 			return nil
@@ -115,7 +114,7 @@ func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Tim
 			return fs.SkipDir
 		}
 		info, err := e.Info()
-		if err != nil || !private(info, 0700) || device(info) != device(w.mount) {
+		if err != nil || !private(info, 0700) || !w.sameMountDevice(info) {
 			return fs.SkipDir
 		}
 		check, attempt, nested := strings.Cut(name, "/")
@@ -154,7 +153,7 @@ func (w *workArea) reapAttempt(instance, check, attempt string, cutoff int64) er
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil || prior != current || prior.Device != device(w.mount) {
+		if err != nil || prior != current || prior.Device != w.mountDevice() {
 			return nil
 		}
 		names = append(names, name)

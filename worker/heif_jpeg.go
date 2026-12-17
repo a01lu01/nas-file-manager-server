@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -117,7 +116,7 @@ func (c settings) convertHEIF(ctx context.Context, input, destination string, qu
 	if err != nil || sourceExt != ".heic" && sourceExt != ".heif" || outputExt != ".jpg" && outputExt != ".jpeg" {
 		return heifConversion{}, fault("heif_parameters_invalid")
 	}
-	source, err := os.OpenFile(input, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	source, err := openNoFollow(input, os.O_RDONLY, 0)
 	if err != nil {
 		return heifConversion{}, fault("sample_unavailable")
 	}

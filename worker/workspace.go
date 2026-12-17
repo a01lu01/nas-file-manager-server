@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -34,9 +33,8 @@ func openWorkArea(c settings) (*workArea, error) {
 	if err != nil || !mount.IsDir() {
 		return nil, fault("work_mount_missing")
 	}
-	parent, err := os.Stat(filepath.Dir(c.Mount))
-	if err != nil || (!c.Container && device(mount) == device(parent)) || (c.Container && !containerMount(c.Mount)) {
-		return nil, fault("work_mount_missing")
+	if err := verifyWorkMount(c, mount); err != nil {
+		return nil, err
 	}
 	directory, err := filepath.EvalSymlinks(c.Directory)
 	if err != nil || directory != c.Directory {
@@ -46,12 +44,13 @@ func openWorkArea(c settings) (*workArea, error) {
 	if err != nil {
 		return nil, fault("workspace_unavailable")
 	}
+	w := &workArea{root: root, mount: mount, c: c}
 	info, err := root.Stat(".")
-	if err != nil || !info.IsDir() || device(info) != device(mount) || !private(info, 0o700) {
+	if err != nil || !info.IsDir() || !w.sameMountDevice(info) || !private(info, 0o700) {
 		root.Close()
 		return nil, fault("workspace_permissions")
 	}
-	lock, err := root.OpenFile(".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	lock, err := openLockFile(root)
 	if err != nil {
 		root.Close()
 		return nil, fault("workspace_unavailable")
@@ -61,23 +60,19 @@ func openWorkArea(c settings) (*workArea, error) {
 		root.Close()
 		return nil, fault("workspace_permissions")
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockWorkFile(lock); err != nil {
 		lock.Close()
 		root.Close()
 		return nil, fault("workspace_busy")
 	}
-	return &workArea{root: root, lock: lock, mount: mount, c: c, library: loadLibrary(root, c)}, nil
+	w.lock = lock
+	w.library = loadLibrary(root, c)
+	return w, nil
 }
 
 func (w *workArea) close() {
 	w.lock.Close()
 	w.root.Close()
-}
-
-func device(info os.FileInfo) uint64 { return uint64(info.Sys().(*syscall.Stat_t).Dev) }
-
-func private(info os.FileInfo, perm os.FileMode) bool {
-	return info.Mode().Perm() == perm && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
 func (w *workArea) free() (int64, error) {
@@ -90,11 +85,7 @@ func (w *workArea) free() (int64, error) {
 	if pathErr != nil || descriptorErr != nil || !os.SameFile(pathInfo, dirInfo) {
 		return 0, fault("work_mount_changed")
 	}
-	var info syscall.Statfs_t
-	if err := syscall.Fstatfs(int(w.lock.Fd()), &info); err != nil {
-		return 0, fault("workspace_unavailable")
-	}
-	return int64(info.Bavail) * int64(info.Bsize), nil
+	return fsFreeBytes(w.lock, w.c.Directory)
 }
 
 func (w *workArea) used() (int64, error) {
@@ -116,7 +107,7 @@ func (w *workArea) used() (int64, error) {
 		if err != nil {
 			return err
 		}
-		if device(info) != device(w.mount) || (!info.IsDir() && !info.Mode().IsRegular()) {
+		if !w.sameMountDevice(info) || (!info.IsDir() && !info.Mode().IsRegular()) {
 			return fault("workspace_unexpected_file")
 		}
 		if !info.IsDir() {
@@ -157,24 +148,11 @@ func (w *workArea) attempt(task lease) (*os.Root, error) {
 		return nil, err
 	}
 	info, err := dir.Stat(".")
-	if err != nil || !private(info, 0o700) || device(info) != device(w.mount) {
+	if err != nil || !private(info, 0o700) || !w.sameMountDevice(info) {
 		dir.Close()
 		return nil, fault("workspace_permissions")
 	}
 	return dir, nil
-}
-
-func openRegular(root *os.Root, name string, flags int) (*os.File, error) {
-	f, err := root.OpenFile(name, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !private(info, 0o600) || info.Sys().(*syscall.Stat_t).Nlink != 1 {
-		f.Close()
-		return nil, fault("workspace_unexpected_file")
-	}
-	return f, nil
 }
 
 func readState(root *os.Root, name string, target any) (bool, error) {
@@ -218,10 +196,5 @@ func writeState(root *os.Root, name string, value any) error {
 	if err := root.Rename(temp, name); err != nil {
 		return err
 	}
-	dir, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return syncDir(root)
 }

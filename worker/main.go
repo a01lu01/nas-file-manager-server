@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"syscall"
 )
 
 const version = "0.2.0"
@@ -23,7 +22,7 @@ func nodeKey() (string, error) {
 }
 
 func readWorkerKey(path string) (string, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return "", fault("node_key_unavailable")
 	}
@@ -146,8 +145,8 @@ func command(ctx context.Context, args []string) (any, error) {
 }
 
 func main() {
-	syscall.Umask(0o077)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	initProcess()
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 	out, err := command(ctx, os.Args[1:])
 	if err != nil {

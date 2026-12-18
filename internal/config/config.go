@@ -32,6 +32,7 @@ type Config struct {
 	NAS               *NAS               `json:"nas,omitempty"`
 	ShareBaseURL      string             `json:"share_base_url,omitempty"`
 	PublicURL         string             `json:"public_url,omitempty"`
+	TrustedOrigins    []string           `json:"trusted_origins,omitempty"`
 	UploadDelegations []UploadDelegation `json:"upload_delegations,omitempty"`
 	UploadEvents      *UploadEvents      `json:"upload_events,omitempty"`
 	FileMonitoring    *FileMonitoring    `json:"file_monitoring,omitempty"`
@@ -162,6 +163,7 @@ type Principal struct {
 
 func (c Config) Snapshot() Config {
 	copy := c
+	copy.TrustedOrigins = slices.Clone(c.TrustedOrigins)
 	copy.ClientDiscovery = c.ClientDiscovery.snapshot()
 	copy.Roots = slices.Clone(c.Roots)
 	for i := range copy.Roots {
@@ -345,6 +347,11 @@ func (c Config) Validate() error {
 		u, err := url.Parse(c.PublicURL)
 		if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || u.Path != "" && !validBasePath.MatchString(u.Path) || u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
 			return errors.New("config_invalid_public_url")
+		}
+	}
+	for _, origin := range c.TrustedOrigins {
+		if !validTrustedOrigin(origin) {
+			return errors.New("config_invalid_trusted_origins")
 		}
 	}
 	if err := c.validateShareBaseURL(); err != nil {
@@ -588,6 +595,18 @@ func withinPrefix(parent, child string) bool {
 
 func validPrefix(value string) bool {
 	return value == "" || fs.ValidPath(value) && value != "." && len(value) <= 4096 && !strings.ContainsAny(value, "\\\x00")
+}
+
+// validTrustedOrigin 校验受信任来源是否为不含路径、查询串、凭据或通配符的合法 HTTP(S) Origin。
+func validTrustedOrigin(origin string) bool {
+	if origin == "" || strings.Contains(origin, "*") {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" || u.Hostname() == "" || u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	return origin == u.Scheme+"://"+u.Host
 }
 
 func within(parent, child string) bool {

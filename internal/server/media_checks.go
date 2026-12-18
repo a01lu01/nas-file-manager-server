@@ -65,6 +65,8 @@ func mediaCheckFailure(w http.ResponseWriter, r *http.Request, err error) {
 		code = "media_check_active"
 	case errors.Is(err, store.ErrMediaLeaseLost):
 		code = "media_check_lease_lost"
+	case errors.Is(err, store.ErrMediaCheckUnavailable):
+		code = "media_check_unavailable"
 	case errors.Is(err, store.ErrMediaReportInvalid):
 		code = "media_report_invalid"
 	case errors.Is(err, store.ErrMediaReportConflict):
@@ -307,11 +309,12 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		Profiles          []store.MediaEncodingProfile `json:"profiles,omitempty"`
 		Assessments       bool                         `json:"assessments,omitempty"`
 		AutomaticEncoding bool                         `json:"automatic_encoding,omitempty"`
+		PreferredCheckID  string                       `json:"preferred_check_id,omitempty"`
 	}
 	if !ok || !decode(w, r, &input) {
 		return
 	}
-	if len(input.Profiles) > 16 || slices.ContainsFunc(input.Profiles, func(p store.MediaEncodingProfile) bool { return !p.Valid() }) {
+	if len(input.Profiles) > 16 || slices.ContainsFunc(input.Profiles, func(p store.MediaEncodingProfile) bool { return !p.Valid() }) || (input.PreferredCheckID != "" && !validVideoToken(input.PreferredCheckID, 32)) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -335,7 +338,7 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 		input.AutomaticEncoding = input.AutomaticEncoding && grant.allow("automatic_encoding")
 	}
 	var scopes []store.MediaAssessmentScope
-	if input.Assessments {
+	if input.Assessments && input.PreferredCheckID == "" {
 		scopes = limitMediaScopes(s.mediaAssessmentScopes(worker, input.Profiles, input.AutomaticEncoding), budget)
 		modern := r.Header.Get("X-NFM-Video-Policy") == "1"
 		scopes = slices.DeleteFunc(scopes, func(v store.MediaAssessmentScope) bool {
@@ -352,33 +355,41 @@ func (s *Server) claimMediaCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	preferPeer := s.preferredInputs(worker.PrincipalID, now)
 	waiting := false
-	check, err := s.store.ClaimMediaCheck(r.Context(), worker.PrincipalID, limit,
-		now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli(), func(candidate store.MediaCheck) bool {
-			kind := candidate.Kind
-			if candidate.Inputs.Assessment != nil && kind == store.MediaKindEncode {
-				kind = "automatic_encoding"
-			}
-			if !s.withinMediaTask(candidate) || !grant.allow(kind) || !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
+	eligible := func(candidate store.MediaCheck) bool {
+		kind := candidate.Kind
+		if candidate.Inputs.Assessment != nil && kind == store.MediaKindEncode {
+			kind = "automatic_encoding"
+		}
+		if !s.withinMediaTask(candidate) || !grant.allow(kind) || !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
+			return false
+		}
+		if input.PreferredCheckID == "" && preferPeer(candidate) {
+			waiting = true
+			return false
+		}
+		if candidate.Inputs.Assessment != nil {
+			if a := candidate.Inputs.Assessment; r.Header.Get("X-NFM-Video-Policy") != "1" && (a.Early || a.Policy != nil && a.Policy.Criteria != (config.VideoCriteria{})) {
 				return false
 			}
-			if preferPeer(candidate) {
-				waiting = true
-				return false
-			}
-			if candidate.Inputs.Assessment != nil {
-				if a := candidate.Inputs.Assessment; r.Header.Get("X-NFM-Video-Policy") != "1" && (a.Early || a.Policy != nil && a.Policy.Criteria != (config.VideoCriteria{})) {
-					return false
-				}
-				return input.Assessments && slices.Contains(input.Profiles, candidate.Inputs.Profile) &&
-					(candidate.Kind != store.MediaKindEncode || input.AutomaticEncoding && s.mediaOutput != nil)
-			}
-			if candidate.Kind == store.MediaKindEncode && (s.mediaOutput == nil || !slices.Contains(input.Profiles, candidate.Inputs.Profile)) {
-				return false
-			}
-			_, allowed := s.mediaOwner(candidate)
-			return allowed
-		})
-	if err == nil && check.ID == "" && len(scopes) != 0 {
+			return (input.PreferredCheckID != "" || input.Assessments) && slices.Contains(input.Profiles, candidate.Inputs.Profile) &&
+				(candidate.Kind != store.MediaKindEncode || (input.PreferredCheckID != "" || input.AutomaticEncoding) && s.mediaOutput != nil)
+		}
+		if candidate.Kind == store.MediaKindEncode && (s.mediaOutput == nil || !slices.Contains(input.Profiles, candidate.Inputs.Profile)) {
+			return false
+		}
+		_, allowed := s.mediaOwner(candidate)
+		return allowed
+	}
+	var check store.MediaCheck
+	var err error
+	if input.PreferredCheckID != "" {
+		check, err = s.store.ClaimMediaCheckByID(r.Context(), worker.PrincipalID, limit, input.PreferredCheckID,
+			now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli(), eligible)
+	} else {
+		check, err = s.store.ClaimMediaCheck(r.Context(), worker.PrincipalID, limit,
+			now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli(), eligible)
+	}
+	if err == nil && check.ID == "" && input.PreferredCheckID == "" && len(scopes) != 0 {
 		check, err = s.store.ClaimNewMediaAssessment(r.Context(), worker.PrincipalID, limit, scopes,
 			now.UnixMilli(), now.Add(mediaLeaseDuration).UnixMilli())
 	}

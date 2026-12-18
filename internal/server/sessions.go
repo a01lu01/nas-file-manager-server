@@ -17,7 +17,22 @@ import (
 const sessionCookie = "nfm_session"
 
 func (s *Server) sameOrigin(r *http.Request) bool {
-	return sameOriginForAddress(r, s.config.PublicURL)
+	if sameOriginForAddress(r, s.config.PublicURL) {
+		return true
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	for _, trusted := range s.config.TrustedOrigins {
+		if origin == trusted {
+			return true
+		}
+	}
+	return false
 }
 
 func sameOriginForAddress(r *http.Request, address string) bool {
@@ -37,7 +52,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "capability_unavailable")
 		return
 	}
-	if !s.sameOrigin(r) || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+	if !s.sameOrigin(r) {
+		fail(w, r, "origin_not_allowed")
+		return
+	}
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -69,14 +88,39 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "permission_denied")
 		return
 	}
-	http.SetCookie(w, s.cookie(token, session.Expires))
+	http.SetCookie(w, s.cookieForRequest(r, token, session.Expires))
 	s.wakeJobs()
 	s.wakeAutomaticVideoReplacements()
 	send(w, http.StatusOK, map[string]any{"username": session.Name, "expires_ms": session.Expires.UnixMilli(), "settings": s.settingsUser(session.Name)})
 }
 
 func (s *Server) cookie(token string, expiry time.Time) *http.Cookie {
+	return s.buildSessionCookie(strings.HasPrefix(s.config.PublicURL, "https://"), token, expiry)
+}
+
+// cookieForRequest 依据实际请求协议（反代头 / TLS / Origin）动态决定 Cookie.Secure，兼容 HTTPS 反代与局域网 HTTP 直连。
+func (s *Server) cookieForRequest(r *http.Request, token string, expiry time.Time) *http.Cookie {
 	secure := strings.HasPrefix(s.config.PublicURL, "https://")
+	if r != nil {
+		if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+			if idx := strings.IndexByte(proto, ','); idx >= 0 {
+				proto = strings.TrimSpace(proto[:idx])
+			}
+			secure = strings.EqualFold(proto, "https")
+		} else if r.TLS != nil {
+			secure = true
+		} else if origin := r.Header.Get("Origin"); strings.HasPrefix(origin, "http://") {
+			secure = false
+		} else if strings.HasPrefix(origin, "https://") {
+			secure = true
+		} else if r.URL != nil && r.URL.Scheme != "" {
+			secure = strings.EqualFold(r.URL.Scheme, "https")
+		}
+	}
+	return s.buildSessionCookie(secure, token, expiry)
+}
+
+func (s *Server) buildSessionCookie(secure bool, token string, expiry time.Time) *http.Cookie {
 	public, _ := url.Parse(s.config.PublicURL)
 	path := "/"
 	if public != nil && public.Path != "" {
@@ -90,14 +134,18 @@ func (s *Server) cookie(token string, expiry time.Time) *http.Cookie {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOrigin(r) || r.Header.Get("X-NFM-Request") != "1" {
+	if !s.sameOrigin(r) {
+		fail(w, r, "origin_not_allowed")
+		return
+	}
+	if r.Header.Get("X-NFM-Request") != "1" {
 		fail(w, r, "permission_denied")
 		return
 	}
 	if cookie, err := r.Cookie(sessionCookie); err == nil && s.nas != nil {
 		s.nas.Logout(cookie.Value)
 	}
-	http.SetCookie(w, s.cookie("", time.Unix(1, 0)))
+	http.SetCookie(w, s.cookieForRequest(r, "", time.Unix(1, 0)))
 	send(w, http.StatusOK, map[string]bool{"logged_out": true})
 }
 

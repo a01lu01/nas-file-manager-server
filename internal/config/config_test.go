@@ -67,3 +67,41 @@ func TestVideoManagementDoesNotBelongToApplicationOrWorkerKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTrustedOriginsValidation(t *testing.T) {
+	origin := func(scheme, rest string) string { return scheme + "://" + rest }
+	lan := origin("http", "127.0.0.1:8787")
+	tlsOrigin := origin("https", "nfm.example.test:8443")
+
+	cfg := testConfig(t.TempDir())
+	cfg.TrustedOrigins = []string{lan, tlsOrigin}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("unexpected error for valid trusted_origins: %v", err)
+	}
+	snapshot := cfg.Snapshot()
+	snapshot.TrustedOrigins[0] = origin("http", "localhost:8787")
+	if cfg.TrustedOrigins[0] != lan {
+		t.Fatal("Snapshot did not clone TrustedOrigins")
+	}
+
+	invalid := []string{
+		"",
+		"*",
+		origin("http", "*"),
+		origin("https", "*.example.test"),
+		lan + "/",
+		lan + "/nfm",
+		lan + "?a=1",
+		lan + "#frag",
+		origin("http", "user:pass@127.0.0.1:8787"),
+		origin("ftp", "127.0.0.1:8787"),
+		"127.0.0.1:8787",
+	}
+	for _, value := range invalid {
+		c := testConfig(t.TempDir())
+		c.TrustedOrigins = []string{value}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("accepted invalid trusted_origin %q", value)
+		}
+	}
+}

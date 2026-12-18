@@ -82,9 +82,10 @@ type nodeReport struct {
 	Tool          string                        `json:"ffmpeg"`
 	Encoders      []string                      `json:"encoders"`
 	Decoders      []string                      `json:"decoders"`
-	HEIF          bool                          `json:"heif"`
-	NVENC         bool                          `json:"nvenc"`
-	GPUWindow     int64                         `json:"gpu_window_seconds"`
+	HEIF             bool                          `json:"heif"`
+	NVENC            bool                          `json:"nvenc"`
+	HardwareBackends []string                      `json:"hardware_backends,omitempty"`
+	GPUWindow        int64                         `json:"gpu_window_seconds"`
 	Profiles      []config.MediaEncodingProfile `json:"profiles"`
 	Rejected      []config.MediaEncodingProfile `json:"rejected,omitempty"`
 	Warnings      []string                      `json:"warnings,omitempty"`
@@ -116,7 +117,7 @@ type nodePreset struct {
 
 func (p *nodePreset) normalize() bool {
 	v := p.Settings
-	if v.CRF == nil || *v.CRF < 0 || *v.CRF > 51 || v.Threads < 1 || v.Threads > 512 || v.MaxShortEdge < 0 || v.MaxShortEdge > 8192 || v.MaxShortEdge%2 != 0 || v.MaxFPS < 0 || v.MaxFPS > 240 || v.KeyframeSeconds < 0 || v.KeyframeSeconds > 60 || (v.Encoder != "libx264" && v.Encoder != "libx265") || !slices.Contains(strings.Fields("ultrafast superfast veryfast faster fast medium slow slower veryslow placebo"), v.Preset) {
+	if v.CRF == nil || *v.CRF < 0 || *v.CRF > 51 || v.Threads < 0 || v.Threads > 512 || v.MaxShortEdge < 0 || v.MaxShortEdge > 8192 || v.MaxShortEdge%2 != 0 || v.MaxFPS < 0 || v.MaxFPS > 240 || v.KeyframeSeconds < 0 || v.KeyframeSeconds > 60 || (v.Encoder != "libx264" && v.Encoder != "libx265") || !slices.Contains(strings.Fields("ultrafast superfast veryfast faster fast medium slow slower veryslow placebo"), v.Preset) {
 		return false
 	}
 	b, _ := json.Marshal(v)
@@ -293,7 +294,7 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	if len(b.Encoders) > 32 || len(b.Decoders) > 32 || len(b.Warnings) > 32 || !validInstallation(b.Installation) || b.Slots < 1 || b.Slots > 2 || b.FreeSlots < 0 || b.FreeSlots > b.Slots || len(b.Running) > 4 || len(b.Name) > 160 || len(b.Profiles) > 16 || len(b.Rejected) > 16 || !slices.Contains([]string{"paused", "auto", "manual"}, b.Intake) || len(b.Resources.Adapters) > 32 || slices.ContainsFunc(b.Profiles, func(p config.MediaEncodingProfile) bool { return !p.Valid() }) {
+	if len(b.Encoders) > 32 || len(b.Decoders) > 32 || len(b.Warnings) > 32 || len(b.HardwareBackends) > 8 || slices.ContainsFunc(b.HardwareBackends, func(name string) bool { return !slices.Contains([]string{"nvenc", "amf", "qsv"}, name) }) || !validInstallation(b.Installation) || b.Slots < 1 || b.Slots > 2 || b.FreeSlots < 0 || b.FreeSlots > b.Slots || len(b.Running) > 4 || len(b.Name) > 160 || len(b.Profiles) > 16 || len(b.Rejected) > 16 || !slices.Contains([]string{"paused", "auto", "manual"}, b.Intake) || len(b.Resources.Adapters) > 32 || slices.ContainsFunc(b.Profiles, func(p config.MediaEncodingProfile) bool { return !p.Valid() }) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -402,8 +403,16 @@ func (g nodeGrant) dispatch(ctx context.Context, s *Server, check store.MediaChe
 	}
 	if check.Kind == store.MediaKindEncode {
 		backends := []string{"cpu"}
-		if g.policy.GPU && g.snapshot.Report.NVENC && g.snapshot.Report.GPUWindow > 0 {
-			backends = append(backends, "nvdec-nvenc")
+		if g.policy.GPU && g.snapshot.Report.GPUWindow > 0 {
+			if g.snapshot.Report.NVENC || slices.Contains(g.snapshot.Report.HardwareBackends, "nvenc") {
+				backends = append(backends, "nvdec-nvenc")
+			}
+			if slices.Contains(g.snapshot.Report.HardwareBackends, "amf") {
+				backends = append(backends, "amf")
+			}
+			if slices.Contains(g.snapshot.Report.HardwareBackends, "qsv") {
+				backends = append(backends, "qsv")
+			}
 		}
 		out["backends"] = backends
 		if reuse := s.store.MediaReuse(ctx, check); reuse != nil {
@@ -412,6 +421,88 @@ func (g nodeGrant) dispatch(ctx context.Context, s *Server, check store.MediaChe
 	}
 	return out
 }
+
+// mediaQueueSummary 返回当前节点有权领取且预设匹配的只读排队摘要，严禁返回文件名或 NAS 路径。
+func (s *Server) mediaQueueSummary(w http.ResponseWriter, r *http.Request) {
+	_, worker, ok := s.mediaWorkerAccess(w, r)
+	if !ok {
+		return
+	}
+	if worker.NodeProtocol != "managed" {
+		fail(w, r, "permission_denied")
+		return
+	}
+	now := time.Now()
+	s.fleet.mu.Lock()
+	c := s.fleet.registry.Load()
+	p := c.Policies[worker.PrincipalID]
+	n, seen := s.fleet.last[worker.PrincipalID]
+	s.fleet.mu.Unlock()
+	b := n.Report
+	if !seen || p.State != "ready" || p.ID != b.NodeID || p.Mode != b.Protocol || now.UnixMilli() >= n.At+int64(n.TTL)*1000 || len(worker.RootIDs) == 0 || len(p.Allow) == 0 {
+		send(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	grant := nodeGrant{policy: p, snapshot: n, profiles: c.Presets}
+	budget := int64(-1)
+	if b.Budget != nil {
+		budget = *b.Budget
+	}
+	if headerBudget, valid := workerBudget(r); valid && headerBudget >= 0 {
+		if budget < 0 || headerBudget < budget {
+			budget = headerBudget
+		}
+	}
+	checks, err := s.store.ListClaimableMediaChecks(r.Context(), now.UnixMilli(), func(candidate store.MediaCheck) bool {
+		kind := candidate.Kind
+		if candidate.Inputs.Assessment != nil && kind == store.MediaKindEncode {
+			kind = "automatic_encoding"
+		}
+		if !s.withinMediaTask(candidate) || !grant.allow(kind) || !slices.Contains(worker.RootIDs, candidate.RootID) || !fitsMediaBudget(candidate, budget) {
+			return false
+		}
+		if candidate.Kind == store.MediaKindEncode && (s.mediaOutput == nil || grant.profile(candidate.Inputs.Profile) == nil) {
+			return false
+		}
+		if candidate.Inputs.Assessment != nil {
+			return grant.allow("assessment") && grant.profile(candidate.Inputs.Profile) != nil
+		}
+		_, allowed := s.mediaOwner(candidate)
+		return allowed
+	}, 50)
+	if err != nil {
+		mediaCheckFailure(w, r, err)
+		return
+	}
+	type queueSummaryItem struct {
+		ID                  string                     `json:"id"`
+		Kind                string                     `json:"kind"`
+		SourceSizeBytes     int64                      `json:"source_size_bytes"`
+		Profile             store.MediaEncodingProfile `json:"profile,omitzero"`
+		LocalReuseAvailable bool                       `json:"local_reuse_available"`
+		CreatedMS           int64                      `json:"created_ms"`
+	}
+	items := make([]queueSummaryItem, 0, len(checks))
+	for _, check := range checks {
+		kind := check.Kind
+		if check.Inputs.Assessment != nil && kind == store.MediaKindEncode {
+			kind = "automatic_encoding"
+		}
+		probe := check
+		probe.WorkerID = worker.PrincipalID
+		reusable := check.Kind == store.MediaKindEncode && s.store.MediaReuse(r.Context(), probe) != nil
+		items = append(items, queueSummaryItem{
+			ID:                  check.ID,
+			Kind:                kind,
+			SourceSizeBytes:     check.Inputs.Source.SizeBytes,
+			Profile:             check.Inputs.Profile,
+			LocalReuseAvailable: reusable,
+			CreatedMS:           check.CreatedMS,
+		})
+	}
+	send(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (s *Server) yieldMediaCheck(w http.ResponseWriter, r *http.Request) {
 	_, worker, ok := s.mediaWorkerAccess(w, r)
 	if !ok {
@@ -428,13 +519,28 @@ func (s *Server) yieldMediaCheck(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
-	if !validInstallation(v.Attempt) || len(v.Reason) == 0 || len(v.Reason) > 80 {
+	if !validInstallation(v.Attempt) || len(v.Reason) > 80 {
 		fail(w, r, "invalid_request")
 		return
 	}
-	if err := s.store.YieldMediaCheck(r.Context(), r.PathValue("id"), worker.PrincipalID, v.Attempt, time.Now().UnixMilli()); err != nil {
-		mediaCheckFailure(w, r, err)
-		return
+	now := time.Now().UnixMilli()
+	switch v.Reason {
+	case "source_changed", "not_found", "precondition_failed":
+		if err := s.store.InvalidateMediaCheckSource(r.Context(), r.PathValue("id"), worker.PrincipalID, v.Attempt, v.Reason, now); err != nil {
+			mediaCheckFailure(w, r, err)
+			return
+		}
+	case "host_busy", "system_sleep", "user_paused":
+		if err := s.store.YieldMediaCheckWithReason(r.Context(), r.PathValue("id"), worker.PrincipalID, v.Attempt, v.Reason, now); err != nil {
+			mediaCheckFailure(w, r, err)
+			return
+		}
+	default:
+		// 兼容旧版客户端不传 reason 或传自定义预检原因的既有语义
+		if err := s.store.YieldMediaCheckWithReason(r.Context(), r.PathValue("id"), worker.PrincipalID, v.Attempt, "", now); err != nil {
+			mediaCheckFailure(w, r, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -128,7 +128,7 @@ func (s *Server) mediaCenter(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "storage_failure")
 		return
 	}
-	send(w, 200, map[string]any{"effective_rules": active, "rules": rules, "assess_manual": assess, "needs_restart": config.KeyHash(raw) != s.settingsRevision, "has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": roots, "watch_prefixes": prefixes, "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
+	send(w, 200, map[string]any{"server_instance": s.store.InstanceID, "public_url": s.config.PublicURL, "effective_rules": active, "rules": rules, "assess_manual": assess, "needs_restart": config.KeyHash(raw) != s.settingsRevision, "has_rules": hasRules, "revision": c.Revision, "nodes": nodes, "tasks": tasks, "presets": c.Presets, "roots": roots, "watch_prefixes": prefixes, "transfers": s.mediaLimit(), "max_transfers": cap(s.mediaReaders), "active_transfers": len(s.mediaReaders), "output_enabled": s.mediaOutput != nil})
 }
 
 type mediaChange struct {
@@ -226,6 +226,9 @@ func (s *Server) applyMediaChange(r *http.Request, in mediaChange) (map[string]s
 		if in.Op != "rotate" {
 			p := in.Policy
 
+			if in.Op == "register" && p.Mode == "" {
+				p.Mode = "managed"
+			}
 			if in.Op == "policy" {
 				p.Mode = old.Mode
 			}
@@ -260,7 +263,7 @@ func (s *Server) applyMediaChange(r *http.Request, in mediaChange) (map[string]s
 	if in.Op == "rotate" {
 		delete(f.last, in.ID)
 	}
-	return map[string]string{"revision": c.Revision, "id": in.ID, "key": key}, ""
+	return map[string]string{"revision": c.Revision, "id": in.ID, "key": key, "server_instance": s.store.InstanceID, "public_url": s.config.PublicURL, "label": c.Policies[in.ID].Label}, ""
 }
 func (s *Server) mediaLimit() int {
 	if c := s.fleet.registry.Load(); c != nil && c.Transfers > 0 {

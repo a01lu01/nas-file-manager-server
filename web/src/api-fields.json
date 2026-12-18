@@ -25,6 +25,58 @@
    []
   ]
  ],
+ "GET files/media-encode/options": [
+  [
+   "root",
+   "query",
+   false,
+   []
+  ]
+ ],
+ "POST files/media-encode": [
+  [
+   "Idempotency-Key",
+   "header",
+   true,
+   []
+  ],
+  [
+   "root_id",
+   "body",
+   true,
+   []
+  ],
+  [
+   "path",
+   "body",
+   true,
+   []
+  ],
+  [
+   "version",
+   "body",
+   true,
+   []
+  ],
+  [
+   "profile",
+   "body",
+   true,
+   []
+  ],
+  [
+   "profile.name",
+   "body",
+   true,
+   []
+  ],
+  [
+   "profile.revision",
+   "body",
+   true,
+   []
+  ]
+ ],
  "POST file-moves": [
   [
    "Idempotency-Key",

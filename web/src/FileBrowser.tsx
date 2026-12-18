@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Cpu,
   Download,
   Eye,
   File,
@@ -60,6 +61,7 @@ import {
   classifyEntry,
   filterAndSortEntries,
   isInlinePreviewable,
+  isMediaDispatchCandidate,
   listVolumeSharedFolders,
   summarizeEntries,
   truncateMiddleName,
@@ -67,6 +69,7 @@ import {
   type FileCategory,
 } from './files/file-model';
 import { FilePreviewModal } from './files/FilePreviewModal';
+import { MediaDispatchModal } from './files/MediaDispatchModal';
 import './files/files.css';
 
 interface UploadBatch { root: string; directory: string; sources: UploadSource[] }
@@ -139,7 +142,7 @@ export function FileBrowser({
   const [mappings, setMappings] = useState<Record<string, FileVideoBinding>>({});
   const [shareTarget, setShareTarget] = useState<ShareTarget>();
   const [previewItem, setPreviewItem] = useState<Entry>();
-  const [conversion, setConversion] = useState<{ root: string; name: string; path: string; version: string; key: string }>();
+  const [mediaDispatchEntries, setMediaDispatchEntries] = useState<Entry[]>();
   const sharing = root?.video_sharing === true;
   const publishing = sharing && root?.video_publishing === true;
   const [after, setAfter] = useState('');
@@ -191,6 +194,7 @@ export function FileBrowser({
     setMappings({});
     setShareTarget(undefined);
     setPreviewItem(undefined);
+    setMediaDispatchEntries(undefined);
     setSelected([]);
     setFilter('');
     setCategory('all');
@@ -236,6 +240,7 @@ export function FileBrowser({
     setMappings({});
     setShareTarget(undefined);
     setPreviewItem(undefined);
+    setMediaDispatchEntries(undefined);
     setSelected([]);
     setFilter('');
     setCategory('all');
@@ -283,24 +288,9 @@ export function FileBrowser({
     }
   }
 
-  async function convertHEIF() {
-    if (!conversion || busy) return;
-    setBusy(true);
+  function openMediaDispatch(entries: Entry[]) {
     setError('');
-    try {
-      const task = await post<{ state: string }>('files/heif-export', { root_id: conversion.root, path: conversion.path, version: conversion.version }, undefined, conversion.key);
-      setConversion(undefined);
-      if (task.state === 'failed' || task.state === 'attempts_exhausted') {
-        setNotice('');
-        setError('heifFailed');
-      } else {
-        setNotice(task.state === 'queued' ? 'heifQueued' : 'heifRecorded');
-      }
-    } catch (failure) {
-      setError(reason(failure));
-    } finally {
-      setBusy(false);
-    }
+    setMediaDispatchEntries(entries);
   }
 
   function editShare(item?: Entry) {
@@ -319,6 +309,9 @@ export function FileBrowser({
   function openModal(value: typeof modal) { setError(''); operationKey.current = crypto.randomUUID(); setModal(value); }
   function sortBy(value: typeof sort) { if (value === sort) setAscending(current => !current); else { setSort(value); setAscending(true); } }
   const can = (permission: string) => !!root && !root.read_only && root.permissions.includes(permission);
+  const canDispatchVideo = Boolean(root?.capabilities?.includes('media.verification.manage'));
+  const canDispatchHeif = Boolean(root?.capabilities?.includes('media.heif_export'));
+  const canDispatchMedia = canDispatchVideo || canDispatchHeif;
   const chosen = items.filter(item => selected.includes(item.name));
   const selectedTotalBytes = chosen.reduce((sum, item) => sum + (item.directory ? 0 : item.size), 0);
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }), [language]);
@@ -737,6 +730,9 @@ export function FileBrowser({
           <button type="button" className="button" disabled={!can('upload')} onClick={() => openModal('folder')}>
             <FolderPlus size={15} />{t('newFolder')}
           </button>
+          {canDispatchMedia ? <button type="button" className="button" disabled={busy || !items.length} onClick={() => openMediaDispatch(items)}>
+            <Cpu size={15} />{t('mediaDispatchAction')}
+          </button> : null}
           {sharing ? <button type="button" className="button" disabled={busy} onClick={() => editShare()}>
             <Share2 size={15} />{t('file_share_this_folder')}
           </button> : null}
@@ -753,6 +749,9 @@ export function FileBrowser({
         <span>{t('filesSelectedSummary', { count: selected.length, size: bytes(selectedTotalBytes) })}</span>
         <div className="files-batch-actions">
           <button type="button" className="text-button" disabled={busy} onClick={() => setSelected([])}>{t('clearSelection')}</button>
+          {canDispatchMedia ? <button type="button" className="button" disabled={busy} onClick={() => openMediaDispatch(chosen)}>
+            <Cpu size={14} />{t('mediaDispatchAction')}
+          </button> : null}
           <button type="button" className="button" disabled={busy || !can('copy') || !can('jobs')} onClick={() => openModal('copy')}>
             <Copy size={14} />{t('copy')}
           </button>
@@ -791,6 +790,7 @@ export function FileBrowser({
                 const kind = classifyEntry(item);
                 const previewable = isInlinePreviewable(item);
                 const canDownload = !item.directory && root.permissions.includes('read');
+                const mediaCandidate = isMediaDispatchCandidate(item, { canVideo: canDispatchVideo, canHeif: canDispatchHeif });
                 return <tr key={item.name} className={selected.includes(item.name) ? 'is-selected' : ''}>
                   <td className="files-checkbox-col">{selectionInput(item)}</td>
                   <td data-label={t('name')}>
@@ -803,7 +803,7 @@ export function FileBrowser({
                   <td data-label={t('size')} className="files-num-cell">{item.directory ? '—' : bytes(item.size)}</td>
                   <td data-label={t('date')} className="files-time-cell files-col-center">{dateFormat.format(item.modified_ms)}</td>
                   <td data-label={t('filesColActions')} className="files-actions-cell files-col-center">
-                    <div className="files-row-actions">
+                    <div className={`files-row-actions${canDispatchMedia ? ' has-media' : ''}`}>
                       <button
                         type="button"
                         className="button"
@@ -814,6 +814,16 @@ export function FileBrowser({
                         <Eye size={13} />
                         {t('filesActionPreview')}
                       </button>
+                      {canDispatchMedia ? <button
+                        type="button"
+                        className="button"
+                        title={t('mediaDispatchAction')}
+                        disabled={!mediaCandidate}
+                        onClick={() => mediaCandidate && openMediaDispatch([item])}
+                      >
+                        <Cpu size={13} />
+                        {t('mediaDispatchShort')}
+                      </button> : null}
                       <button
                         type="button"
                         className="button"
@@ -870,6 +880,9 @@ export function FileBrowser({
                     {!item.directory ? <button type="button" className="icon-button" title={t('filesActionPreview')} aria-label={t('filesActionPreview')} onClick={() => setPreviewItem(item)}>
                       <Eye size={15} />
                     </button> : null}
+                    {isMediaDispatchCandidate(item, { canVideo: canDispatchVideo, canHeif: canDispatchHeif }) ? <button type="button" className="icon-button" title={t('mediaDispatchAction')} aria-label={t('mediaDispatchAction')} onClick={() => openMediaDispatch([item])}>
+                      <Cpu size={15} />
+                    </button> : null}
                     {sharing ? <button type="button" className="icon-button" title={t('file_share')} aria-label={t('file_share_named', { name: item.name })} onClick={() => editShare(item)}>
                       <Share2 size={15} />
                     </button> : null}
@@ -920,24 +933,24 @@ export function FileBrowser({
       canRead={root.permissions.includes('read')}
       onNavigate={setPreviewItem}
       onShare={entry => { setPreviewItem(undefined); editShare(entry); }}
-      onConvert={root.capabilities?.includes('media.heif_export') && /\.(?:heic|heif)$/i.test(previewItem.name) ? entry => {
+      onDispatchMedia={isMediaDispatchCandidate(previewItem, { canVideo: canDispatchVideo, canHeif: canDispatchHeif }) ? entry => {
         setPreviewItem(undefined);
-        setError('');
-        setConversion({ root: rootID, name: entry.name, path: join(path, entry.name), version: entry.version, key: crypto.randomUUID() });
+        openMediaDispatch([entry]);
       } : undefined}
       onClose={() => setPreviewItem(undefined)}
       t={t}
       language={language}
     /> : null}
-    {conversion ? <Modal title={t('heifExport')} t={t} busy={busy} onClose={() => setConversion(undefined)}>
-      <p className="video-path">{conversion.name}</p>
-      <p className="modal-description">{t('heifExportHint')}</p>
-      {error ? <ErrorMessage code={error} t={t} /> : null}
-      <div className="modal-actions">
-        <button className="button" type="button" disabled={busy} onClick={() => setConversion(undefined)}>{t('cancel')}</button>
-        <button className="primary" type="button" disabled={busy} onClick={() => void convertHEIF()}>{t(busy ? 'busy' : 'heifExport')}</button>
-      </div>
-    </Modal> : null}
+    {mediaDispatchEntries ? <MediaDispatchModal
+      rootID={rootID}
+      path={path}
+      entries={mediaDispatchEntries}
+      canVideo={canDispatchVideo}
+      canHeif={canDispatchHeif}
+      onClose={() => setMediaDispatchEntries(undefined)}
+      onCompleted={() => {}}
+      t={t}
+    /> : null}
     {shareTarget ? <FileShareDialog target={shareTarget} t={t} language={language} onClose={() => setShareTarget(undefined)} onChanged={refresh} /> : null}
     {modal === 'folder' ? <Modal title={t('newFolder')} t={t} busy={busy} onClose={() => setModal('')}><form onSubmit={makeFolder}><label className="field">{t('folderName')}<input required autoComplete="off" value={folderName} maxLength={255} onChange={event => setFolderName(event.target.value)} /></label>{error ? <ErrorMessage code={error} t={t} /> : null}<div className="modal-actions"><button type="button" className="button" disabled={busy} onClick={() => setModal('')}>{t('cancel')}</button><button className="primary" disabled={busy}>{t(busy ? 'busy' : 'create')}</button></div></form></Modal> : null}
     {modal === 'delete' ? <Modal title={t('deleteTitle')} t={t} busy={busy} onClose={() => setModal('')}><p className="modal-description">{t('deleteHint')}</p><ul className="name-list">{chosen.map(item => <li key={item.name}>{item.name}</li>)}</ul><div className="modal-actions"><button className="button" disabled={busy} onClick={() => setModal('')}>{t('cancel')}</button><button className="danger" disabled={busy} onClick={() => submit('delete')}>{t(busy ? 'busy' : 'delete')}</button></div></Modal> : null}

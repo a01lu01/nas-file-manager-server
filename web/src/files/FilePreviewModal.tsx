@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Cpu,
   Download,
   ExternalLink,
   File,
@@ -41,7 +42,7 @@ export function FilePreviewModal({
   canRead,
   onNavigate,
   onShare,
-  onConvert,
+  onDispatchMedia,
   onClose,
   t,
   language,
@@ -54,7 +55,7 @@ export function FilePreviewModal({
   canRead: boolean;
   onNavigate: (next: Entry) => void;
   onShare: (target: Entry) => void;
-  onConvert?: (target: Entry) => void;
+  onDispatchMedia?: (target: Entry) => void;
   onClose: () => void;
   t: Translate;
   language: Language;
@@ -175,9 +176,9 @@ export function FilePreviewModal({
             <Share2 size={14} />
             {t('filesActionShare')}
           </button> : null}
-          {onConvert ? <button type="button" className="button" onClick={() => onConvert(item)}>
-            <Image size={14} />
-            {t('heifExport')}
+          {onDispatchMedia ? <button type="button" className="button" onClick={() => onDispatchMedia(item)}>
+            <Cpu size={14} />
+            {t('mediaDispatchAction')}
           </button> : null}
           {canRead ? <>
             <a className="button" href={url} target="_blank" rel="noreferrer">

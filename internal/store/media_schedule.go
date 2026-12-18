@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 )
+
+var ErrMediaCheckUnavailable = errors.New("media_check_unavailable")
 
 // Keep attempts across renewals and restarts. Do not duplicate progress ticks,
 // file paths, heartbeat samples, payloads or media digests in the history.
@@ -26,12 +29,64 @@ func (s *Store) ensureMediaSchedule() error {
 }
 
 func (s *Store) YieldMediaCheck(ctx context.Context, id, worker, attempt string, now int64) error {
-	// A released lease consumes one bounded attempt. Once output reservation
-	// begins it is no longer safe to abandon this attempt via preflight yield.
-	result, err := s.db.ExecContext(ctx, `UPDATE media_checks SET state=CASE WHEN attempts>=? THEN 'attempts_exhausted' ELSE 'queued' END,
+	return s.YieldMediaCheckWithReason(ctx, id, worker, attempt, "", now)
+}
+
+// YieldMediaCheckWithReason 允许持有有效租约且尚未进入 output 预留阶段的节点归还任务。
+// 携带主动让出原因（host_busy/system_sleep/user_paused）时放开 reading=0 限制且不消耗 attempts 重试次数；
+// 不传 reason 的旧调用保持原有预检让出语义。
+func (s *Store) YieldMediaCheckWithReason(ctx context.Context, id, worker, attempt, reason string, now int64) error {
+	switch reason {
+	case "host_busy", "system_sleep", "user_paused":
+		result, err := s.db.ExecContext(ctx, `UPDATE media_checks SET state='queued',
+ attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END,
+ worker_id='',attempt_id='',lease_expires_ms=0,updated_ms=? WHERE `+activeMediaLease+`
+ AND NOT EXISTS(SELECT 1 FROM media_outputs o WHERE o.task_id=media_checks.id AND o.attempt_id=media_checks.attempt_id)`, now, id, worker, attempt, now)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return ErrMediaLeaseLost
+		}
+		return nil
+	case "":
+		result, err := s.db.ExecContext(ctx, `UPDATE media_checks SET state=CASE WHEN attempts>=? THEN 'attempts_exhausted' ELSE 'queued' END,
  worker_id='',attempt_id='',lease_expires_ms=0,updated_ms=? WHERE `+activeMediaLease+`
  AND EXISTS(SELECT 1 FROM media_attempts a WHERE a.attempt=media_checks.attempt_id AND a.reading=0)
  AND NOT EXISTS(SELECT 1 FROM media_outputs o WHERE o.task_id=media_checks.id AND o.attempt_id=media_checks.attempt_id)`, MaxMediaAttempts, now, id, worker, attempt, now)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return ErrMediaLeaseLost
+		}
+		return nil
+	default:
+		return ErrConflict
+	}
+}
+
+// InvalidateMediaCheckSource 在源片永久失配或缺失时终止租约并标记任务为 invalidated，记录失败原因码。
+func (s *Store) InvalidateMediaCheckSource(ctx context.Context, id, worker, attempt, failureCode string, now int64) error {
+	if failureCode == "" {
+		failureCode = "source_changed"
+	}
+	record := MediaReportRecord{
+		Evidence: MediaReport{
+			SchemaVersion: 1,
+			FailedInput:   "source",
+			FailureCode:   failureCode,
+		},
+		Outcome:      "input_failed",
+		Observations: []string{failureCode},
+		ReceivedMS:   now,
+	}
+	payload, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE media_checks SET state='invalidated',report_json=?,lease_expires_ms=0,updated_ms=? WHERE `+activeMediaLease+`
+ AND NOT EXISTS(SELECT 1 FROM media_outputs o WHERE o.task_id=media_checks.id AND o.attempt_id=media_checks.attempt_id AND o.state='verified')`, payload, now, id, worker, attempt, now)
 	if err != nil {
 		return err
 	}
@@ -39,6 +94,86 @@ func (s *Store) YieldMediaCheck(ctx context.Context, id, worker, attempt string,
 		return ErrMediaLeaseLost
 	}
 	return nil
+}
+
+// ListClaimableMediaChecks 按调度优先级返回当前可领取的排队任务列表（供手动挡只读队列摘要使用）。
+func (s *Store) ListClaimableMediaChecks(ctx context.Context, now int64, eligible func(MediaCheck) bool, limit int) ([]MediaCheck, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err = settleMediaChecks(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+mediaCheckColumns+
+		" FROM media_checks WHERE state='queued' OR (state='leased' AND lease_expires_ms<=?) ORDER BY COALESCE((SELECT priority FROM media_priorities WHERE task_id=media_checks.id),0) DESC,kind='assessment',sequence", now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaCheck
+	for rows.Next() {
+		row, err := scanMediaCheck(rows)
+		if err != nil {
+			return nil, err
+		}
+		if eligible(row) {
+			out = append(out, row)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return out, tx.Commit()
+}
+
+// ClaimMediaCheckByID 原子领取指定的排队任务；若目标任务已被他机领取、失效或不满足资格则返回 ErrMediaCheckUnavailable。
+func (s *Store) ClaimMediaCheckByID(ctx context.Context, worker string, maxLeases int, preferredID string, now, until int64, eligible func(MediaCheck) bool) (MediaCheck, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return MediaCheck{}, err
+	}
+	defer tx.Rollback()
+	if err = settleMediaChecks(ctx, tx, now); err != nil {
+		return MediaCheck{}, err
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM media_checks WHERE state='leased' AND worker_id=? AND lease_expires_ms>?", worker, now).Scan(&count); err != nil {
+		return MediaCheck{}, err
+	}
+	if count >= maxLeases {
+		return MediaCheck{}, tx.Commit()
+	}
+	check, err := scanMediaCheck(tx.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+
+		" FROM media_checks WHERE id=? AND (state='queued' OR (state='leased' AND lease_expires_ms<=?))", preferredID, now))
+	if errors.Is(err, ErrNotFound) {
+		return MediaCheck{}, ErrMediaCheckUnavailable
+	}
+	if err != nil {
+		return MediaCheck{}, err
+	}
+	if !eligible(check) {
+		return MediaCheck{}, ErrMediaCheckUnavailable
+	}
+	check.State, check.WorkerID, check.AttemptID = "leased", worker, ID()
+	check.Attempts++
+	check.LeaseExpiresMS, check.UpdatedMS = until, now
+	_, err = tx.ExecContext(ctx, `UPDATE media_checks SET state='leased',worker_id=?,attempt_id=?,lease_expires_ms=?,attempts=?,updated_ms=? WHERE id=?`,
+		worker, check.AttemptID, until, check.Attempts, now, check.ID)
+	if err != nil {
+		return MediaCheck{}, err
+	}
+	return check, tx.Commit()
 }
 
 func (s *Store) MediaReuse(ctx context.Context, current MediaCheck) map[string]string {
@@ -80,20 +215,21 @@ type MediaAttempt struct {
 	State   string `json:"state"`
 }
 type MediaSummary struct {
-	Backend  string               `json:"execution_backend,omitempty"`
-	ID       string               `json:"id"`
-	Root     string               `json:"root"`
-	Video    string               `json:"video_id"`
-	Worker   string               `json:"worker"`
-	State    string               `json:"state"`
-	Kind     string               `json:"kind"`
-	Profile  MediaEncodingProfile `json:"profile,omitzero"`
-	Priority int                  `json:"priority"`
-	Created  int64                `json:"created_ms"`
-	Updated  int64                `json:"updated_ms"`
-	Output   string               `json:"output"`
-	Result   string               `json:"outcome"`
-	Attempts []MediaAttempt       `json:"attempts"`
+	Backend     string               `json:"execution_backend,omitempty"`
+	ID          string               `json:"id"`
+	Root        string               `json:"root"`
+	Video       string               `json:"video_id"`
+	Worker      string               `json:"worker"`
+	State       string               `json:"state"`
+	Kind        string               `json:"kind"`
+	Profile     MediaEncodingProfile `json:"profile,omitzero"`
+	Priority    int                  `json:"priority"`
+	Created     int64                `json:"created_ms"`
+	Updated     int64                `json:"updated_ms"`
+	Output      string               `json:"output"`
+	Result      string               `json:"outcome"`
+	FailureCode string               `json:"failure_code,omitempty"`
+	Attempts    []MediaAttempt       `json:"attempts"`
 }
 
 func (s *Store) MediaQueue(ctx context.Context, filter string) ([]MediaSummary, error) {
@@ -109,7 +245,8 @@ func (s *Store) MediaQueue(ctx context.Context, filter string) ([]MediaSummary, 
  coalesce((SELECT state FROM media_outputs WHERE task_id=m.id AND attempt_id=m.attempt_id),''),
  coalesce(json_extract(inputs_json,'$.profile.name'),''),coalesce(json_extract(inputs_json,'$.profile.revision'),''),
  coalesce(json_extract(nullif(report_json,''),'$.outcome'),''),
- coalesce(json_extract(nullif(report_json,''),'$.evidence.execution_backend'),'')
+ coalesce(json_extract(nullif(report_json,''),'$.evidence.execution_backend'),''),
+ coalesce(json_extract(nullif(report_json,''),'$.evidence.failure_code'),'')
  FROM media_checks m`+where+` ORDER BY state IN ('leased','queued') DESC,sequence DESC LIMIT 250`, params...)
 	if err != nil {
 		return nil, err
@@ -118,7 +255,7 @@ func (s *Store) MediaQueue(ctx context.Context, filter string) ([]MediaSummary, 
 	out := []MediaSummary{}
 	for rows.Next() {
 		var q MediaSummary
-		if err := rows.Scan(&q.ID, &q.Root, &q.Video, &q.Worker, &q.State, &q.Kind, &q.Created, &q.Updated, &q.Priority, &q.Output, &q.Profile.Name, &q.Profile.Revision, &q.Result, &q.Backend); err != nil {
+		if err := rows.Scan(&q.ID, &q.Root, &q.Video, &q.Worker, &q.State, &q.Kind, &q.Created, &q.Updated, &q.Priority, &q.Output, &q.Profile.Name, &q.Profile.Revision, &q.Result, &q.Backend, &q.FailureCode); err != nil {
 			return nil, err
 		}
 		out = append(out, q)

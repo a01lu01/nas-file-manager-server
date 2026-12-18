@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
 func nodeFixture(t *testing.T) (*fixture, nodeReport, nodePreset) {
@@ -176,4 +177,71 @@ func TestManagedNodeDashboardPacing(t *testing.T) {
 	report(10)
 	h.Running = nil
 	report(30)
+}
+
+func TestMultiHardwareBackendsAndNoThreadPreset(t *testing.T) {
+	f, h, _ := nodeFixture(t)
+
+	// 无 threads 预设可正常校验并保存
+	crf := 24
+	noThread := nodePreset{
+		MediaEncodingProfile: config.MediaEncodingProfile{Name: "web-no-threads"},
+		Settings:             encodingProfile{Encoder: "libx264", Preset: "medium", CRF: &crf},
+	}
+	if !noThread.normalize() || noThread.Revision == "" {
+		t.Fatal("failed to normalize preset without threads")
+	}
+	nodeCall(t, f, centerURL, f.adminKey, mediaChange{Op: "preset", Revision: "initial", Profile: noThread}, 200, nil)
+
+	// 非法硬件后端应被心跳拒绝
+	bad := h
+	bad.HardwareBackends = []string{"invalid_gpu"}
+	nodeCall(t, f, nodeURL, f.workerKey, bad, 400, nil)
+
+	// 注册新节点不传 mode 时默认受管模式，并返回配对码所需的实例与节点元数据
+	regRev := f.app.fleet.registry.Load().Revision
+	var issued map[string]string
+	body := nodeCall(t, f, centerURL, f.adminKey, mediaChange{
+		Op:       "register",
+		Revision: regRev,
+		Policy:   nodePolicy{Label: "Win-Studio", State: "ready", Roots: []string{"test"}, Allow: []string{"encoding"}, GPU: true},
+	}, 200, nil)
+	if err := json.Unmarshal(body, &issued); err != nil {
+		t.Fatal(err)
+	}
+	if issued["server_instance"] != f.app.store.InstanceID || issued["id"] == "" || issued["key"] == "" || issued["label"] != "Win-Studio" {
+		t.Fatalf("unexpected pairing metadata: %+v", issued)
+	}
+	savedPolicy := f.app.fleet.registry.Load().Policies[issued["id"]]
+	if savedPolicy.Mode != "managed" {
+		t.Fatalf("expected default mode managed, got %q", savedPolicy.Mode)
+	}
+
+	// 多硬件后端协商（amf + qsv，不含 nvenc）
+	h.NVENC = false
+	h.HardwareBackends = []string{"amf", "qsv"}
+	h.GPUWindow = 3600
+	h.Profiles = append(h.Profiles, noThread.MediaEncodingProfile)
+	var reply nodeReply
+	if err := json.Unmarshal(nodeCall(t, f, nodeURL, issued["key"], h, 200, nil), &reply); err != nil {
+		t.Fatal(err)
+	}
+	worker, ok := f.app.configuredWorker(issued["id"])
+	if !ok {
+		t.Fatal("registered worker missing")
+	}
+	grant, ok := f.app.admission(worker, time.Now())
+	if !ok {
+		t.Fatal("registered worker not admitted")
+	}
+	disp := grant.dispatch(t.Context(), f.app, store.MediaCheck{
+		ID:     "chk1",
+		RootID: "test",
+		Kind:   store.MediaKindEncode,
+		Inputs: store.MediaCheckInputs{Profile: noThread.MediaEncodingProfile},
+	})
+	backends, _ := disp["backends"].([]string)
+	if len(backends) != 3 || backends[0] != "cpu" || backends[1] != "amf" || backends[2] != "qsv" {
+		t.Fatalf("unexpected negotiated backends: %v", backends)
+	}
 }

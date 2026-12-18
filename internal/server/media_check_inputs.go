@@ -43,10 +43,11 @@ func (s *Server) openBoundMediaInput(ctx context.Context, root *files.Root, asse
 	}
 	parentPath := path.Dir(name)
 	watched, watching := s.monitor.Directory(asset.RootID, asset.RootRevision, asset.ParentIdentity)
-	if root.Revision != asset.ReadRevision || (watching && watched != parentPath) || (requireWatch && !watching) {
+	readBound := s.readBoundVideo(asset)
+	needWatch := requireWatch && !(s.monitor.OnDemand(asset.RootID) && readBound)
+	if root.Revision != asset.ReadRevision || (watching && watched != parentPath) || (needWatch && !watching) {
 		return nil, "source_changed"
 	}
-	readBound := s.readBoundVideo(asset)
 	if !watching && !readBound {
 		current, err := s.currentVideoObject(root, asset, parentPath)
 		if err != nil || !current.Directory || current.Identity != asset.ParentIdentity {
@@ -132,6 +133,10 @@ func (s *Server) readMediaCheckInput(w http.ResponseWriter, r *http.Request) {
 	defer slot()
 	file, release, code := s.openLeasedMediaInput(ctx, check, asset)
 	if code != "" {
+		// 源片永久失配或缺失时主动终止租约并标记为 invalidated，防止队列死循环重试
+		if input == "source" && (code == "source_changed" || code == "not_found") {
+			_ = s.store.InvalidateMediaCheckSource(ctx, id, worker.PrincipalID, attempt, code, time.Now().UnixMilli())
+		}
 		fail(w, r, code)
 		return
 	}

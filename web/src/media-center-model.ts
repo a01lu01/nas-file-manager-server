@@ -79,6 +79,7 @@ type Sample = {
   intake: string;
   encoders?: string[];
   nvenc: boolean;
+  hardware_backends?: ('nvenc' | 'amf' | 'qsv')[];
 };
 export type NodeInfo = {
   principal: string;
@@ -90,7 +91,8 @@ export type NodeInfo = {
   snapshot?: { received_ms: number; report: Sample };
 };
 export type Task = {
-  execution_backend?: 'cpu' | 'nvdec-nvenc';
+  execution_backend?: 'cpu' | 'nvdec-nvenc' | 'amf' | 'qsv';
+  failure_code?: string;
   id: string;
   root: string;
   video_id: string;
@@ -105,28 +107,72 @@ export type Task = {
   outcome: string;
   attempts?: { id: string; started_ms: number; ended_ms: number; worker: string; state: string }[];
 };
-export const defaults = {
+export interface PresetSettings {
+  encoder: string;
+  preset: string;
+  threads?: number;
+  crf: number;
+  max_short_edge: number;
+  max_fps: number;
+  keyframe_interval_seconds: number;
+}
+export const defaults: Omit<PresetSettings, 'threads'> = {
   encoder: 'libx264',
   preset: 'fast',
-  threads: 2,
   crf: 27,
   max_short_edge: 1080,
   max_fps: 30,
   keyframe_interval_seconds: 2,
 };
-export type Preset = ProfileRef & { settings: typeof defaults };
-export function editablePreset(initial?: Preset) {
+export type Preset = ProfileRef & { settings: PresetSettings };
+export function editablePreset(initial?: Preset): Omit<PresetSettings, 'threads'> {
   if (!initial) return { ...defaults };
-  // Zero-valued optional constraints are omitted on the wire.
+  // 零值可选约束在线上序列化时会被省略；旧预设中的 threads 不再在表单中暴露。
   const s = initial.settings;
   return {
-    ...s,
+    encoder: s.encoder,
+    preset: s.preset,
+    crf: s.crf,
     max_fps: s.max_fps ?? 0,
     max_short_edge: s.max_short_edge ?? 0,
     keyframe_interval_seconds: s.keyframe_interval_seconds ?? 0,
   };
 }
+export interface PairingPayload {
+  url: string;
+  instance_id: string;
+  node_id: string;
+  key: string;
+  label: string;
+}
+/** 生成桌面端 NFM Media Worker 一键配对码（nfm-worker://pair?v=1&data=<base64url(JSON)>）。 */
+export function buildPairingCode(payload: PairingPayload): string {
+  const normalized: PairingPayload = {
+    url: payload.url.trim().replace(/\/+$/, ''),
+    instance_id: payload.instance_id.trim(),
+    node_id: payload.node_id.trim(),
+    key: payload.key.trim(),
+    label: payload.label.trim() || payload.node_id.trim(),
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(normalized));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `nfm-worker://pair?v=1&data=${encoded}`;
+}
+/** 格式化任务实际执行后端（兼容 CPU、NVIDIA NVENC、AMD AMF、Intel QSV）。 */
+export function formatExecutionBackend(backend?: string): string | null {
+  if (backend === 'cpu') return 'CPU';
+  if (backend === 'nvdec-nvenc') return 'GPU · NVDEC / NVENC';
+  if (backend === 'amf') return 'GPU · AMD AMF';
+  if (backend === 'qsv') return 'GPU · Intel QSV';
+  return null;
+}
 export type Dashboard = {
+  server_instance?: string;
+  public_url?: string;
   rules?: Record<string, MediaRule>;
   effective_rules?: Record<string, {rule:MediaRule;manual:boolean;history:boolean;early:boolean}[]>;
   assess_manual?: Record<string, boolean>;

@@ -32,10 +32,12 @@ const loaded = await import('data:text/javascript;base64,' + Buffer.from(built.o
 const {
   activeVolumes,
   classifyEntry,
+  classifyMediaDispatchEntries,
   countVolumeFolders,
   filterAndSortEntries,
   initialSelectedVolume,
   isInlinePreviewable,
+  isMediaDispatchCandidate,
   listVolumeSharedFolders,
   matchesCategory,
   renderFiles,
@@ -172,4 +174,78 @@ test('a mapped subdirectory opens its real folder and keeps virtual breadcrumbs'
   assert.deepEqual(loaded.volumeLocation(volume, '公开课/英语'), {rootID: 'teaching', relative: '课程/英语'});
   assert.deepEqual(loaded.volumeLocation(volume, '公开课/美术/班级 A'), {rootID: 'teaching', relative: '课程/美术/班级 A'});
   assert.equal(loaded.volumeLocation(volume, '公开课/英语2'), undefined);
+});
+
+test('media dispatch classifies videos, HEIF images, and skipped entries accurately', () => {
+  const entries = [
+    { name: 'Folder', directory: true, size: 0, modified_ms: 100, version: 'v1' },
+    { name: 'clip.mp4', directory: false, size: 8000, modified_ms: 200, version: 'v1' },
+    { name: 'raw.MOV', directory: false, size: 9000, modified_ms: 210, version: 'v2' },
+    { name: 'photo.heic', directory: false, size: 1200, modified_ms: 300, version: 'v3' },
+    { name: 'readme.txt', directory: false, size: 400, modified_ms: 400, version: 'v4' },
+  ];
+
+  assert.equal(isMediaDispatchCandidate(entries[0], { canVideo: true, canHeif: true }), false);
+  assert.equal(isMediaDispatchCandidate(entries[1], { canVideo: true, canHeif: false }), true);
+  assert.equal(isMediaDispatchCandidate(entries[1], { canVideo: false, canHeif: true }), false);
+  assert.equal(isMediaDispatchCandidate(entries[3], { canVideo: false, canHeif: true }), true);
+  assert.equal(isMediaDispatchCandidate(entries[4], { canVideo: true, canHeif: true }), false);
+
+  const result = classifyMediaDispatchEntries(entries, {
+    canVideo: true,
+    canHeif: true,
+    outputEnabled: true,
+    hasPresets: true,
+  });
+  assert.equal(result.videos.length, 2);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.dispatchable.length, 3);
+  assert.equal(result.skipped.length, 2);
+  assert.equal(result.skipped[0].reason, 'folder');
+  assert.equal(result.skipped[1].reason, 'unsupported');
+
+  const noOutput = classifyMediaDispatchEntries(entries, {
+    canVideo: true,
+    canHeif: true,
+    outputEnabled: false,
+    hasPresets: true,
+  });
+  assert.equal(noOutput.videos.length, 0);
+  assert.equal(noOutput.images.length, 1);
+  assert.ok(noOutput.skipped.some(item => item.entry.name === 'clip.mp4' && item.reason === 'output_disabled'));
+});
+
+test('media dispatch and LAN origin error keys are localized in three languages', () => {
+  const keys = [
+    'mediaDispatchTitle',
+    'mediaDispatchAction',
+    'mediaDispatchShort',
+    'mediaDispatchHint',
+    'mediaDispatchVideoCount',
+    'mediaDispatchImageCount',
+    'mediaDispatchSkippedCount',
+    'mediaDispatchEligible',
+    'mediaDispatchKindVideo',
+    'mediaDispatchKindHeif',
+    'mediaDispatchBatchLimit',
+    'mediaDispatchEmpty',
+    'mediaDispatchSkippedList',
+    'mediaDispatchSubmit',
+    'mediaDispatchSummary',
+    'mediaDispatchQueued',
+    'mediaDispatchSkipFolder',
+    'mediaDispatchSkipUnsupported',
+    'mediaDispatchSkipNoVideoPerm',
+    'mediaDispatchSkipNoHeifPerm',
+    'mediaDispatchSkipOutputDisabled',
+    'mediaDispatchSkipNoPresets',
+    'origin_not_allowed',
+    'media_check_unavailable',
+  ];
+  for (const language of languages) {
+    const t = translator(language);
+    for (const key of keys) {
+      assert.notEqual(t(key, { count: 2, max: 30, ok: 2, failed: 0 }), t('storage_failure'), `${language} missing ${key}`);
+    }
+  }
 });

@@ -578,6 +578,31 @@
   min-width: 196px;
 }
 
+.files-row-actions.has-media {
+  grid-template-columns: repeat(4, minmax(60px, 1fr));
+  min-width: 262px;
+}
+
+.files-dispatch-stats,
+.files-dispatch-header,
+.files-dispatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.files-dispatch-header,
+.files-dispatch-row {
+  justify-content: space-between;
+}
+
+.files-dispatch-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .files-row-actions .button {
   width: 100%;
   justify-content: center;

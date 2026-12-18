@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, type ReactNode } from 'react';
 import {
   Activity,
   Clock3,
+  Copy,
   Cpu,
   Settings2,
   Layers3,
@@ -17,10 +18,12 @@ import {
 } from 'lucide-react';
 import { MediaStorage, HistoryRun } from './MediaStorage';
 import type { Translate } from './i18n';
-import { bytes, request, post, reason, query, type Root, type VideoMapping } from './api';
-import { CardHeading, StatusBadge, ListSearch, OptionSwitch } from './admin-ui';
+import { bytes, request, post, reason, query, type Root } from './api';
+import { CardHeading, StatusBadge, OptionSwitch } from './admin-ui';
 import { Modal, ErrorMessage, Empty } from './components';
 import {
+  buildPairingCode,
+  formatExecutionBackend,
   nodeName,
   nodeState,
   kinds,
@@ -76,23 +79,26 @@ function NodeForm({
   save,
   confirm,
 }: EditorProps & { confirm: Confirm; node?: NodeInfo; all: string[]; rootName: (id: string) => string }) {
+  const roots = node?.allowed_roots ?? all;
   const [p, set] = useState<Policy>(
     node?.policy ?? {
       state: 'paused',
       mode: 'managed',
-      roots: [],
+      roots: [...all],
       allow: ['verification', 'encoding'],
       gpu: false,
     },
   );
   const patch = (v: Partial<Policy>) => set((old) => ({ ...old, ...v }));
-  const roots = node?.allowed_roots ?? all;
+  const allRootsSelected = roots.length > 0 && roots.every((r) => p.roots.includes(r));
   return (
     <form
       className="mc-form"
       onSubmit={(e) => {
         e.preventDefault();
-        const submit = () => void save({ op: node ? 'policy' : 'register', id: node?.principal, policy: p });
+        const payload: Policy = node ? p : { ...p, mode: 'managed' };
+        const submit = () =>
+          void save({ op: node ? 'policy' : 'register', id: node?.principal, policy: payload });
         if (node && p.state === 'disabled' && node.policy.state !== 'disabled') {
           confirm(t('mcDisableNode'), nodeName(node), submit);
           return;
@@ -104,25 +110,28 @@ function NodeForm({
         <span>{t('mcLabel')}</span>
         <input maxLength={40} value={p.label ?? ''} onChange={(e) => patch({ label: e.target.value })} />
       </label>
-      <div className="mc-inline">
-        <label className="settings-field">
-          <span>{t('mcMode')}</span>
-          <select disabled={!!node} value={p.mode} onChange={(e) => patch({ mode: e.target.value })}>
-            <option value="managed">{t('mcManaged')}</option>
-            <option value="observe">{t('mcObserve')}</option>
-          </select>
-        </label>
-        <label className="settings-field">
-          <span>{t('mcAction')}</span>
-          <select value={p.state} onChange={(e) => patch({ state: e.target.value })}>
-            <option value="paused">{t('mcPaused')}</option>
-            <option value="ready">{t('mcReady')}</option>
-            <option value="disabled">{t('mcDisabled')}</option>
-          </select>
-        </label>
-      </div>
+      <label className="settings-field">
+        <span>{t('mcNodeState')}</span>
+        <select value={p.state} onChange={(e) => patch({ state: e.target.value })}>
+          <option value="paused">{t('mcPaused')}</option>
+          <option value="ready">{t('mcReady')}</option>
+          <option value="disabled">{t('mcDisabled')}</option>
+        </select>
+      </label>
       <fieldset>
         <legend>{t('mcRoots')}</legend>
+        {roots.length > 1 && (
+          <div>
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => patch({ roots: allRootsSelected ? [] : [...roots] })}
+            >
+              {t(allRootsSelected ? 'mcClearAllRoots' : 'mcSelectAllRoots')}
+            </button>
+          </div>
+        )}
         {roots.map((r) => (
           <label key={r}>
             <input
@@ -149,7 +158,7 @@ function NodeForm({
           </label>
         ))}
       </fieldset>
-      {p.mode === 'managed' && (
+      {(!node || p.mode === 'managed') && (
         <OptionSwitch label={t('mcGPU')} checked={p.gpu} disabled={busy} change={(gpu) => patch({ gpu })} />
       )}
       {actions(t, close, busy || p.roots.length === 0 || p.roots.length > 160)}
@@ -198,7 +207,6 @@ function PresetForm({ t, busy, save, close, initial }: EditorProps & { initial?:
         {(
           [
             ['crf', 'CRF', 51],
-            ['threads', 'mcThreads', 512],
             ['max_short_edge', 'mcShort', 8192],
             ['max_fps', 'mcFPS', 240],
             ['keyframe_interval_seconds', 'mcInterval', 60],
@@ -209,7 +217,7 @@ function PresetForm({ t, busy, save, close, initial }: EditorProps & { initial?:
             <input
               required
               type="number"
-              min={key === 'threads' ? 1 : 0}
+              min={0}
               max={max}
               step={key === 'max_short_edge' ? 2 : 1}
               value={p[key]}
@@ -220,115 +228,6 @@ function PresetForm({ t, busy, save, close, initial }: EditorProps & { initial?:
       </div>
       <p>{t('mcPresetNote')}</p>
       {actions(t, close, busy, 'mcAddPreset')}
-    </form>
-  );
-}
-function DispatchForm({
-  t,
-  roots,
-  d,
-  close,
-  busy,
-  submit,
-}: {
-  t: Translate;
-  roots: Root[];
-  d: Dashboard;
-  busy: boolean;
-  close: () => void;
-  submit: (v: VideoMapping, p: Preset, key: string) => void;
-}) {
-  const choices = roots.filter(
-    (r) => r.capabilities?.includes('media.verification.manage') && d.roots.includes(r.id),
-  );
-  const [root, pick] = useState(choices[0]?.id ?? '');
-  const prefix = d.watch_prefixes?.[root];
-  const [term, search] = useState('');
-  const [selection, choose] = useState('');
-  const [videos, setList] = useState<VideoMapping[]>([]);
-  const [index, setIndex] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, err] = useState('');
-  const [token] = useState(() => crypto.randomUUID());
-  useEffect(() => {
-    if (!root) return;
-    const ctrl = new AbortController();
-    setLoading(true);
-    setList([]);
-    choose('');
-    err('');
-    const timer = setTimeout(() => {
-      request<{ videos: VideoMapping[] }>('videos?' + query({ root, q: term.trim() }), {
-        signal: ctrl.signal,
-      })
-        .then((v) => {
-          if (ctrl.signal.aborted) return;
-          setList(
-            v.videos.filter(
-              (item) => item.state === 'tracked' && item.path && (!prefix || item.path.startsWith(prefix + '/')),
-            ),
-          );
-        })
-        .catch((e) => {
-          if (!ctrl.signal.aborted) err(reason(e));
-        })
-        .finally(() => {
-          if (!ctrl.signal.aborted) setLoading(false);
-        });
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [root, term, prefix]);
-  const video = videos.find((x) => x.id === selection && x.root_id === root);
-  return (
-    <form
-      className="mc-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (video) submit(video, d.presets[index], token + '-' + video.id + '-' + index);
-      }}
-    >
-      <label className="settings-field">
-        <span>{t('mcRoots')}</span>
-        <select aria-label={t('mcRoots')} value={root} onChange={(e) => pick(e.target.value)}>
-          {choices.map((r) => (
-            <option value={r.id} key={r.id}>
-              {scopeLabel(r.label || r.id, d.watch_prefixes?.[r.id])}
-            </option>
-          ))}
-        </select>
-      </label>
-      <ListSearch label={t('mcSearch')} value={term} change={search} />
-      {error ? (
-        <ErrorMessage t={t} code={error} />
-      ) : loading ? (
-        <p>{t('loading')}</p>
-      ) : !videos.length ? (
-        <p>{t('mcEmpty')}</p>
-      ) : (
-        <div className="mc-list">
-          {videos.map((v) => (
-            <label className="mc-check" key={v.id}>
-              <input type="radio" name="video" checked={selection === v.id} onChange={() => choose(v.id)} />
-              {v.path}
-            </label>
-          ))}
-        </div>
-      )}
-      <label className="settings-field">
-        <span>{t('mcPreset')}</span>
-        <select value={index} onChange={(e) => setIndex(Number(e.target.value))}>
-          {d.presets.map((p, i) => (
-            <option key={i} value={i}>
-              {profile(p)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p>{t('mcStaged')}</p>
-      {actions(t, close, busy || !video || !d.presets[index], 'mcStart')}
     </form>
   );
 }
@@ -475,7 +374,7 @@ function Resources({
           <Fact title={t('mcSlots')}>
             {online ? b.free_slots : '—'} / {b.slots}
           </Fact>
-          <Fact title={t('mcAction')}>
+          <Fact title={t('mcLocalIntake')}>
             {t(b.intake === 'auto' ? 'mcAutoLocal' : b.intake === 'manual' ? 'mcManualLocal' : 'mcPaused')}
           </Fact>
           <Fact title={t('mcBudget')}>{size(b.work_available_bytes)}</Fact>
@@ -518,6 +417,11 @@ export function NodePanel({
         <div className="mc-badges">
           {n.online && <StatusBadge tone="active">{t('mcOnline')}</StatusBadge>}
           <StatusBadge tone={tone}>{t(state)}</StatusBadge>
+          {n.policy.mode !== 'managed' && (
+            <StatusBadge tone="warn">
+              {t(n.policy.mode === 'observe' ? 'mcObserve' : 'mcLegacy')}
+            </StatusBadge>
+          )}
           {!!b?.rejected?.length && (
             <StatusBadge tone="warn">
               {t('mcRejected')} · {b.rejected.length}
@@ -559,15 +463,11 @@ export function NodePanel({
             {n.principal}
             {b?.version && b.build ? ' · ' + b.version + ' (' + b.build + ')' : ''}
           </Fact>
-          <Fact title={t('mcMode')}>
-            {t(
-              n.policy.mode === 'managed'
-                ? 'mcManaged'
-                : n.policy.mode === 'observe'
-                  ? 'mcObserve'
-                  : 'mcLegacy',
-            )}
-          </Fact>
+          {n.policy.mode !== 'managed' && (
+            <Fact title={t('mcMode')}>
+              {t(n.policy.mode === 'observe' ? 'mcObserve' : 'mcLegacy')}
+            </Fact>
+          )}
           {b && <Fact title={t('mcLastSample')}>{date(b.system.sampledAt)}</Fact>}
           {!!b?.profiles?.length && <Fact title={t('mcCurrent')}>{b.profiles.map(profile).join(', ')}</Fact>}
           {!!b?.rejected?.length && <Fact title={t('mcRejected')}>{b.rejected.map(profile).join(', ')}</Fact>}
@@ -811,10 +711,17 @@ export function TaskList({
 }
 
 type Edit = {
-  action: 'register' | 'policy' | 'preset' | 'dispatch' | 'detail';
+  action: 'register' | 'policy' | 'preset' | 'detail';
   node?: NodeInfo;
   item?: Preset;
   id?: string;
+};
+type IssuedSecret = {
+  key: string;
+  node_id: string;
+  label: string;
+  server_instance: string;
+  public_url: string;
 };
 export default function MediaCenter({
   t,
@@ -833,7 +740,8 @@ export default function MediaCenter({
   const [form, show] = useState<Edit | undefined>(
     initialID ? { action: 'detail', id: initialID } : undefined,
   );
-  const [secret, reveal] = useState('');
+  const [secret, reveal] = useState<IssuedSecret>();
+  const [copiedField, setCopiedField] = useState<'pair' | 'key' | ''>('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, refresh] = useState(0);
@@ -846,11 +754,20 @@ export default function MediaCenter({
   const close = () => {
     if (!gate.current) {
       show(undefined);
-      reveal('');
+      reveal(undefined);
+      setCopiedField('');
       setDetail(undefined);
       setError('');
     }
   };
+  async function copySecretText(field: 'pair' | 'key', value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+    } catch {
+      setCopiedField('');
+    }
+  }
   useEffect(() => {
     if (approval || secret || busy || (form && form.action !== 'detail')) return;
     const ctrl = new AbortController();
@@ -888,35 +805,39 @@ export default function MediaCenter({
       window.clearTimeout(timer);
     };
   }, [reload, form, busy, secret, tab, approval]);
-  async function update(
-    command: Record<string, unknown>,
-    dispatch?: { v: VideoMapping; p: Preset; key: string },
-  ) {
+  async function update(command: Record<string, unknown>) {
     if (!d || gate.current) return;
     gate.current = true;
     setBusy(true);
     setError('');
     announce('');
     try {
-      if (dispatch) {
-        const { v, p, key } = dispatch;
-        await post(
-          'videos/' + encodeURIComponent(v.id) + '/encoding/checks',
-          {
-            root_id: v.root_id,
-            mapping_revision: v.mapping_revision,
-            profile: { name: p.name, revision: p.revision },
-          },
-          undefined,
-          key,
-        );
-        view(1);
-        announce('mcQueuedOK');
-      } else {
-        const result = await post<{ key?: string }>(endpoint, { ...command, revision: d.revision });
-        if (result.key) reveal(result.key);
-        announce('mcApplied');
+      const result = await post<{
+        key?: string;
+        id?: string;
+        label?: string;
+        server_instance?: string;
+        public_url?: string;
+      }>(endpoint, { ...command, revision: d.revision });
+      if (result.key) {
+        const nodeID = result.id || (typeof command.id === 'string' ? command.id : '');
+        const policyLabel =
+          typeof command.policy === 'object' && command.policy !== null
+            ? (command.policy as Policy).label
+            : undefined;
+        reveal({
+          key: result.key,
+          node_id: nodeID,
+          label: result.label || policyLabel || nodeID,
+          server_instance: result.server_instance || d.server_instance || '',
+          public_url:
+            result.public_url ||
+            d.public_url ||
+            (typeof window !== 'undefined' ? window.location.origin : ''),
+        });
+        setCopiedField('');
       }
+      announce('mcApplied');
       show(undefined);
       refresh((x) => x + 1);
     } catch (e) {
@@ -948,14 +869,15 @@ export default function MediaCenter({
             <p>
               {t('mcResult')} · {detail.output ? t(phases[detail.output] ?? 'mcUnknown') : '—'}
             </p>
+            {detail.failure_code && (
+              <p>
+                {t('mcFailureReason')} · {t(detail.failure_code)}
+              </p>
+            )}
             {(detail.kind === 'encoding' || detail.kind === 'automatic_encoding') && (
               <p>
                 {t('mcActualBackend')} ·{' '}
-                {detail.execution_backend === 'cpu'
-                  ? 'CPU'
-                  : detail.execution_backend === 'nvdec-nvenc'
-                    ? 'GPU · NVDEC / NVENC'
-                    : t('mcUnknown')}
+                {formatExecutionBackend(detail.execution_backend) ?? t('mcUnknown')}
               </p>
             )}
             <strong>{t('mcAttempts')}</strong>
@@ -986,10 +908,15 @@ export default function MediaCenter({
       </>
     );
   const editor = { t, close, busy, save: update, confirm };
-  const canStart =
-    d.output_enabled &&
-    d.presets.length > 0 &&
-    roots.some((r) => d.roots.includes(r.id) && r.capabilities?.includes('media.verification.manage'));
+  const pairingCode = secret
+    ? buildPairingCode({
+        url: secret.public_url,
+        instance_id: secret.server_instance,
+        node_id: secret.node_id,
+        key: secret.key,
+        label: secret.label,
+      })
+    : '';
   return (
     <div className="mc tasks-page">
       <MediaOverview t={t} d={d} tab={tab} busy={busy} refresh={() => refresh((x) => x + 1)} />
@@ -1020,16 +947,6 @@ export default function MediaCenter({
             {t('mcNew')}
           </button>
         )}
-        {tab === 1 && (
-          <button
-            className="primary"
-            disabled={busy || !canStart}
-            onClick={() => show({ action: 'dispatch' })}
-          >
-            <Plus size={16} />
-            {t('mcStart')}
-          </button>
-        )}
       </div>
       {!form && problem}
       {notice && !form && !error && (
@@ -1049,9 +966,6 @@ export default function MediaCenter({
             confirm(t('mcRotate'), nodeName(node), () => void update({ op: 'rotate', id: node.principal }))
           }
         />
-      )}
-      {tab === 1 && !canStart && !!d.roots.length && (
-        <p className="settings-inline-hint">{!d.presets.length ? t('mcNoPresets') : t('mcNoRoots')}</p>
       )}
       {(tab === 1 || tab === 2) && (
         <TaskList
@@ -1129,9 +1043,8 @@ export default function MediaCenter({
                     <span className="settings-count-pill">{p.revision.slice(0, 10)}</span>
                   </strong>
                   <span>
-                    {p.settings.encoder} · {p.settings.preset} · CRF {p.settings.crf} · {p.settings.threads}{' '}
-                    {t('mcThreads')}{' '}
-                    {p.settings.max_short_edge ? ' · ' + p.settings.max_short_edge + ' px' : ''}{' '}
+                    {p.settings.encoder} · {p.settings.preset} · CRF {p.settings.crf}
+                    {p.settings.max_short_edge ? ' · ' + p.settings.max_short_edge + ' px' : ''}
                     {p.settings.max_fps ? ' · ' + p.settings.max_fps + ' fps' : ''}
                   </span>
                   <ChevronRight size={15} />
@@ -1144,9 +1057,7 @@ export default function MediaCenter({
       {form && (
         <Modal
           title={t(
-            { register: 'mcNew', policy: 'mcNodeAccess', dispatch: 'mcStart', preset: 'mcPreset' }[
-              form.action
-            ],
+            { register: 'mcNew', policy: 'mcNodeAccess', preset: 'mcPreset' }[form.action],
           )}
           t={t}
           busy={busy}
@@ -1157,16 +1068,6 @@ export default function MediaCenter({
             <NodeForm {...editor} node={form.node} all={d.roots} rootName={rootName} />
           )}
           {form.action === 'preset' && <PresetForm {...editor} initial={form.item} />}
-          {form.action === 'dispatch' && (
-            <DispatchForm
-              t={t}
-              d={d}
-              roots={roots}
-              busy={busy}
-              close={close}
-              submit={(v, p, key) => void update({}, { v, p, key })}
-            />
-          )}
         </Modal>
       )}
       {approval && (
@@ -1197,10 +1098,44 @@ export default function MediaCenter({
           <div className="mc-form">
             <p>{t('mcKeyHint')}</p>
             <label className="settings-field">
-              <input aria-label={t('mcKey')} readOnly onFocus={(e) => e.target.select()} value={secret} />
+              <span>{t('mcPairingCode')}</span>
+              <input
+                aria-label={t('mcPairingCode')}
+                readOnly
+                onFocus={(e) => e.target.select()}
+                value={pairingCode}
+              />
             </label>
             <div className="modal-actions">
-              <button className="button" onClick={close}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void copySecretText('pair', pairingCode)}
+              >
+                {copiedField === 'pair' ? <Check size={14} /> : <Copy size={14} />}
+                {t(copiedField === 'pair' ? 'mcCopied' : 'mcCopyPairingCode')}
+              </button>
+            </div>
+            <p className="settings-inline-hint">{t('mcPairingCodeHint')}</p>
+            <label className="settings-field">
+              <span>{t('mcRawKey')}</span>
+              <input
+                aria-label={t('mcRawKey')}
+                readOnly
+                onFocus={(e) => e.target.select()}
+                value={secret.key}
+              />
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button"
+                onClick={() => void copySecretText('key', secret.key)}
+              >
+                {copiedField === 'key' ? <Check size={14} /> : <Copy size={14} />}
+                {t(copiedField === 'key' ? 'mcCopied' : 'mcCopyRawKey')}
+              </button>
+              <button type="button" className="button" onClick={close}>
                 {t('close')}
               </button>
             </div>

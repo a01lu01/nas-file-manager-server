@@ -127,3 +127,31 @@ func (s *Store) FileVideoChoices(ctx context.Context, root, revision string, par
 	}
 	return choices, rows.Err()
 }
+
+// EnsureVideoForFile 按已核验的源片文件查找或自动登记稳定视频 ID，不触发对外发布。
+func (s *Store) EnsureVideoForFile(ctx context.Context, creator string, asset VideoAsset, recordingID string, now int64) (Video, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Video{}, false, err
+	}
+	defer tx.Rollback()
+	if err = bindWatchRead(ctx, tx, asset); err != nil {
+		return Video{}, false, err
+	}
+	bound, err := associationForAsset(ctx, tx, asset)
+	if err != nil {
+		return Video{}, false, err
+	}
+	if bound.VideoID != "" {
+		v, err := scanVideo(tx.QueryRowContext(ctx, selectVideoInRoot, bound.VideoID, asset.RootID))
+		if err != nil {
+			return Video{}, false, err
+		}
+		return v, false, tx.Commit()
+	}
+	v, err := insertVideo(ctx, tx, creator, recordingID, asset, now)
+	if err != nil {
+		return Video{}, false, err
+	}
+	return v, true, tx.Commit()
+}

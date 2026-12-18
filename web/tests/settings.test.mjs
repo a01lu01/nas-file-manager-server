@@ -608,7 +608,8 @@ test('batch selection is capped, isolated and never removes a previous watch',()
 test('editing existing presets preserves absent limits and never restores defaults',()=>{
   const original={encoder:'libx264',crf:0,threads:2,preset:'fast'};
   const edited=loaded.editablePreset({settings:original});
-  assert.deepEqual(edited,{...original,max_fps:0,max_short_edge:0,keyframe_interval_seconds:0});
+  assert.equal('threads' in edited, false);
+  assert.deepEqual(edited,{encoder:'libx264',crf:0,preset:'fast',max_fps:0,max_short_edge:0,keyframe_interval_seconds:0});
   assert.equal(loaded.editablePreset().max_fps,30);
   assert.equal(loaded.editablePreset({settings:{...original,max_fps:24}}).max_fps,24);
 });

@@ -184,3 +184,92 @@ export function filterAndSortEntries(
       return (opts.ascending ? cmp : -cmp) || collator.compare(a.name, b.name);
     });
 }
+
+export const MEDIA_VIDEO_DISPATCH_RE = /\.(?:mp4|mov)$/i;
+export const MEDIA_HEIF_DISPATCH_RE = /\.(?:heic|heif)$/i;
+
+export type MediaDispatchKind = 'video' | 'heif';
+export type MediaSkipReason =
+  | 'folder'
+  | 'unsupported'
+  | 'no_video_permission'
+  | 'no_heif_permission'
+  | 'output_disabled'
+  | 'no_presets';
+
+export interface MediaDispatchItem {
+  entry: Entry;
+  kind: MediaDispatchKind;
+}
+
+export interface MediaSkippedItem {
+  entry: Entry;
+  reason: MediaSkipReason;
+}
+
+/** 判断单个文件条目是否可作为当前目录权限下的媒体任务候选。 */
+export function isMediaDispatchCandidate(
+  entry: Pick<Entry, 'name' | 'directory'>,
+  opts: { canVideo: boolean; canHeif: boolean },
+): boolean {
+  if (entry.directory) return false;
+  if (opts.canVideo && MEDIA_VIDEO_DISPATCH_RE.test(entry.name)) return true;
+  if (opts.canHeif && MEDIA_HEIF_DISPATCH_RE.test(entry.name)) return true;
+  return false;
+}
+
+/** 将所选条目分类为视频压缩、图片转 JPEG 以及被跳过项（含明确跳过原因）。 */
+export function classifyMediaDispatchEntries(
+  entries: readonly Entry[],
+  opts: {
+    canVideo: boolean;
+    canHeif: boolean;
+    outputEnabled: boolean;
+    hasPresets: boolean;
+  },
+): {
+  dispatchable: MediaDispatchItem[];
+  videos: MediaDispatchItem[];
+  images: MediaDispatchItem[];
+  skipped: MediaSkippedItem[];
+} {
+  const dispatchable: MediaDispatchItem[] = [];
+  const videos: MediaDispatchItem[] = [];
+  const images: MediaDispatchItem[] = [];
+  const skipped: MediaSkippedItem[] = [];
+
+  for (const entry of entries) {
+    if (entry.directory) {
+      skipped.push({ entry, reason: 'folder' });
+      continue;
+    }
+    if (MEDIA_VIDEO_DISPATCH_RE.test(entry.name)) {
+      if (!opts.canVideo) {
+        skipped.push({ entry, reason: 'no_video_permission' });
+      } else if (!opts.outputEnabled) {
+        skipped.push({ entry, reason: 'output_disabled' });
+      } else if (!opts.hasPresets) {
+        skipped.push({ entry, reason: 'no_presets' });
+      } else {
+        const item: MediaDispatchItem = { entry, kind: 'video' };
+        videos.push(item);
+        dispatchable.push(item);
+      }
+      continue;
+    }
+    if (MEDIA_HEIF_DISPATCH_RE.test(entry.name)) {
+      if (!opts.canHeif) {
+        skipped.push({ entry, reason: 'no_heif_permission' });
+      } else {
+        const item: MediaDispatchItem = { entry, kind: 'heif' };
+        images.push(item);
+        dispatchable.push(item);
+      }
+      continue;
+    }
+    skipped.push({ entry, reason: 'unsupported' });
+  }
+
+  return { dispatchable, videos, images, skipped };
+}
+

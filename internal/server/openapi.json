@@ -190,6 +190,121 @@
         }
       }
     },
+    "/api/v1/files/media-encode/options": {
+      "get": {
+        "summary": "List available video encoding presets for path-based dispatch",
+        "description": "Returns configured video encoding presets and output storage readiness for the specified root.",
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available encoding options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "output_enabled": {
+                      "type": "boolean"
+                    },
+                    "presets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MediaNodePreset"
+                      }
+                    },
+                    "roots": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/media-encode": {
+      "post": {
+        "summary": "Queue a video encoding task by file path",
+        "description": "Ensures a stable video ID binding for the referenced file and queues an encoding task with the selected preset. Output still requires readback verification and manual review.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "root_id",
+                  "path",
+                  "version",
+                  "profile"
+                ],
+                "properties": {
+                  "root_id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "profile": {
+                    "$ref": "#/components/schemas/MediaEncodingProfile"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "200": {
+            "$ref": "#/components/responses/MediaCheck"
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
+        }
+      }
+    },
     "/api/v1/media-tasks/{id}/place": {
       "post": {
         "summary": "Queue verified media output placement",
@@ -6729,7 +6844,8 @@
         }
       ],
       "post": {
-        "summary": "Release a managed attempt before reading data or reserving output",
+        "summary": "Release a managed attempt before reserving output",
+        "description": "Voluntary yield reasons (host_busy, system_sleep, user_paused) may release an active lease even after reading input, before output reservation, returning the task to queued without incrementing attempts. Legacy calls without a voluntary reason still require reading=0.",
         "security": [
           {
             "ApiKey": []
@@ -6742,8 +6858,7 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "attempt_id",
-                  "reason"
+                  "attempt_id"
                 ],
                 "properties": {
                   "attempt_id": {
@@ -6751,7 +6866,8 @@
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 80
+                    "maxLength": 80,
+                    "description": "Optional reason. host_busy, system_sleep, or user_paused allow voluntary mid-encode yield without consuming retry attempts."
                   }
                 }
               }
@@ -7051,6 +7167,67 @@
         "x-nfm-audience": "administrator"
       }
     },
+    "/api/v1/media-checks/queue-summary": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/MediaNodeHeader"
+        }
+      ],
+      "get": {
+        "summary": "List read-only claimable queue summaries for a managed media node",
+        "description": "Returns only queued tasks eligible for this node without disclosing filenames or NAS paths.",
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Eligible queued task summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "source_size_bytes": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "profile": {
+                            "$ref": "#/components/schemas/MediaEncodingProfile"
+                          },
+                          "local_reuse_available": {
+                            "type": "boolean"
+                          },
+                          "created_ms": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ReplacementError"
+          }
+        }
+      }
+    },
     "/api/v1/media-checks/claim": {
       "parameters": [
         {
@@ -7059,7 +7236,7 @@
       ],
       "post": {
         "summary": "Claim an eligible verification task using a configured worker key",
-        "description": "A two-minute lease uses the manager's authorizations for manual tasks. Workers advertising assessments and the exact configured profile may receive a source-only lease under an enabled processing scope. Manual jobs are preferred. An empty queue or a full node returns 204 with Retry-After.",
+        "description": "A two-minute lease uses the manager's authorizations for manual tasks. Workers advertising assessments and the exact configured profile may receive a source-only lease under an enabled processing scope. Manual jobs are preferred. Supplying preferred_check_id attempts an atomic claim of that task and returns 409 media_check_unavailable if already claimed or ineligible. An empty queue or a full node returns 204 with Retry-After.",
         "security": [
           {
             "ApiKey": []
@@ -7099,6 +7276,11 @@
                   "assessments": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "preferred_check_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "description": "Optional queued check ID to claim atomically (for manual-mode desktop workers)."
                   }
                 }
               }
@@ -7123,6 +7305,16 @@
                 "schema": {
                   "type": "integer",
                   "const": 30
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Requested preferred_check_id is no longer available (media_check_unavailable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -8461,8 +8653,7 @@
             "required": [
               "encoder",
               "preset",
-              "crf",
-              "threads"
+              "crf"
             ],
             "properties": {
               "encoder": {
@@ -8476,7 +8667,7 @@
               },
               "threads": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0
               },
               "crf": {
                 "type": "integer",
@@ -8559,6 +8750,19 @@
             ],
             "items": {
               "$ref": "#/components/schemas/MediaEncodingProfile"
+            }
+          },
+          "hardware_backends": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "enum": [
+                "nvenc",
+                "amf",
+                "qsv"
+              ]
             }
           }
         }
@@ -8653,7 +8857,9 @@
             "items": {
               "enum": [
                 "cpu",
-                "nvdec-nvenc"
+                "nvdec-nvenc",
+                "amf",
+                "qsv"
               ]
             }
           }

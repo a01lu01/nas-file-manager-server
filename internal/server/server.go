@@ -240,6 +240,8 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/media-worker/gallery-images/{id}/source", s.readGalleryImageSource)
 	s.mux.HandleFunc("PUT /api/v1/media-worker/gallery-images/{id}/result", s.writeGalleryImageResult)
 	s.mux.HandleFunc("POST /api/v1/files/heif-export", s.queueHEIFExport)
+	s.mux.HandleFunc("GET /api/v1/files/media-encode/options", s.fileMediaEncodeOptions)
+	s.mux.HandleFunc("POST /api/v1/files/media-encode", s.queueFileMediaEncoding)
 	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/place", s.submitMediaPlacement)
 	s.mux.HandleFunc("POST /api/v1/media-tasks/{id}/publish-placement", s.publishMediaPlacement)
 	s.mux.HandleFunc("POST /api/v1/media-worker/gallery-images/{id}/result", s.writeGalleryImageResult)
@@ -325,6 +327,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/admin/media-center/storage", s.mediaStorage)
 	s.mux.HandleFunc("POST /api/v1/admin/media-center/storage", s.reclaimMediaStorage)
 	s.mux.HandleFunc("POST /api/v1/admin/media-center", s.manageMedia)
+	s.mux.HandleFunc("GET /api/v1/media-checks/queue-summary", s.mediaQueueSummary)
 	s.mux.HandleFunc("POST /api/v1/media-checks/claim", s.claimMediaCheck)
 	s.mux.HandleFunc("GET /api/v1/media-tasks", s.listAutomaticMedia)
 	s.mux.HandleFunc("GET /api/v1/media-tasks/{id}/preview", s.previewAutomaticMedia)
@@ -494,7 +497,7 @@ func failField(w http.ResponseWriter, r *http.Request, code, field, reason strin
 	switch code {
 	case "unauthorized":
 		status = http.StatusUnauthorized
-	case "permission_denied":
+	case "permission_denied", "origin_not_allowed":
 		status = http.StatusForbidden
 	case "not_found", "job_record_unavailable":
 		status = http.StatusNotFound
@@ -506,7 +509,7 @@ func failField(w http.ResponseWriter, r *http.Request, code, field, reason strin
 		status = http.StatusUnprocessableEntity
 	case "precondition_failed":
 		status = http.StatusPreconditionFailed
-	case "media_check_lease_lost", "media_check_active", "media_check_candidate_required", "media_check_owner_unavailable", "media_report_conflict", "media_output_changed", "media_output_not_ready", "video_publication_unavailable":
+	case "media_check_lease_lost", "media_check_active", "media_check_candidate_required", "media_check_owner_unavailable", "media_check_unavailable", "media_report_conflict", "media_output_changed", "media_output_not_ready", "video_publication_unavailable":
 		status = http.StatusConflict
 	case "media_check_invalid_range":
 		status = http.StatusRequestedRangeNotSatisfiable
@@ -561,7 +564,11 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (requestAu
 					fail(w, r, "permission_denied")
 					return requestAuth{}, false
 				}
-				if !s.sameOrigin(r) || r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-NFM-Request") != "1" {
+				if !s.sameOrigin(r) {
+					fail(w, r, "origin_not_allowed")
+					return requestAuth{}, false
+				}
+				if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-NFM-Request") != "1" {
 					fail(w, r, "permission_denied")
 					return requestAuth{}, false
 				}

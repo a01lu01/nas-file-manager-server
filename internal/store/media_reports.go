@@ -157,7 +157,7 @@ func (s *Store) SaveMediaReportWithReviewNotice(ctx context.Context, id, worker,
 	if check.Kind == MediaKindAssess {
 		return MediaCheck{}, ErrMediaReportInvalid
 	}
-	if input.Backend != "" && (check.Kind != MediaKindEncode || input.FailedInput == "source" || input.Backend != "cpu" && input.Backend != "nvdec-nvenc") {
+	if input.Backend != "" && (check.Kind != MediaKindEncode || input.FailedInput == "source" || input.Backend != "cpu" && input.Backend != "nvdec-nvenc" && input.Backend != "amf" && input.Backend != "qsv") {
 		return MediaCheck{}, ErrMediaReportInvalid
 	}
 	if check.State == "reported" {

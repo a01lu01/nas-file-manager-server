@@ -26,9 +26,7 @@ func (c settings) videoCodecs(ctx context.Context, program, flag string, known .
 }
 
 func (w *workArea) canEncode(p selectedProfile) bool {
-	cpus, ok := cpuCount(w.c.CPUList)
-	if !ok || (w.c.Container && p.Settings.Threads > w.c.Threads) ||
-		p.Settings.Threads < 1 || !p.Settings.valid(cpus) ||
+	if _, ok := cpuCount(w.c.CPUList); !ok || !p.Settings.validManaged() ||
 		!validProfileName(p.Name) || !slices.Contains(w.node.tools, p.Settings.Encoder) {
 		return false
 	}

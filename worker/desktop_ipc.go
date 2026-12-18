@@ -172,6 +172,25 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		respond(rw, http.StatusOK, w.node.state(time.Now()))
 	}))
 
+	mux.HandleFunc("/api/desktop/host-cpu", auth(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")
+			return
+		}
+		var req struct {
+			Total uint64 `json:"total"`
+			Idle  uint64 `json:"idle"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 512))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF || req.Total == 0 || req.Idle > req.Total {
+			deny(rw, http.StatusBadRequest, "cpu_sample_invalid")
+			return
+		}
+		setInjectedHostCPU(req.Total, req.Idle, time.Now())
+		respond(rw, http.StatusOK, map[string]string{"status": "ok"})
+	}))
+
 	mux.HandleFunc("/api/desktop/shutdown", auth(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")

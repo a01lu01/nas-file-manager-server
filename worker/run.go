@@ -439,11 +439,14 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	}
 	if found {
 		expires, err = api.renew(ctx, active.Task)
-		if err != nil && codeOf(err) == "media_check_lease_lost" {
-			if err := w.root.Remove(checkpoint); err != nil {
-				return runResult{}, err
+		if err != nil && isUnrecoverableInputError(err) {
+			if rm := w.root.Remove(checkpoint); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				return runResult{}, rm
 			}
-			return runResult{Status: "previous_attempt_expired", CheckID: active.Task.Check.ID}, nil
+			if codeOf(err) == "media_check_lease_lost" {
+				return runResult{Status: "previous_attempt_expired", CheckID: active.Task.Check.ID}, nil
+			}
+			return runResult{}, err
 		}
 		if err != nil {
 			return runResult{}, err
@@ -451,10 +454,30 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	}
 	report, err := w.inspectCheck(assignBackend(ctx, active.Task), api, active, dir, expires)
 	if err != nil {
+		if isUnrecoverableInputError(err) {
+			if codeOf(err) != "media_check_lease_lost" {
+				// 尽力向支持运行中 yield 的服务端主动归还租约；若服务端尚未放开运行中 yield，仍必须清理本地 active.json 释放执行槽。
+				_ = w.decline(ctx, api, active.Task, err)
+			}
+			if rm := w.root.Remove(checkpoint); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				return runResult{}, rm
+			}
+			return runResult{}, err
+		}
 		return w.onAdmissionError(checkpoint, err)
 	}
 	if err := writeState(dir, "report.json", report); err != nil {
 		return runResult{}, err
 	}
 	return w.finish(ctx, api, active, report, checkpoint)
+}
+
+// isUnrecoverableInputError 判断错误是否属于无法通过原地重试恢复的输入/租约失效（避免无限续租死锁单槽）。
+func isUnrecoverableInputError(err error) bool {
+	switch codeOf(err) {
+	case "source_changed", "not_found", "precondition_failed", "media_check_lease_lost":
+		return true
+	default:
+		return false
+	}
 }

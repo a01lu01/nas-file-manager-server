@@ -69,15 +69,24 @@ pub struct DesktopConfigView {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SaveConfigInput {
     pub server_url: String,
+    #[serde(default)]
     pub server_instance: String,
+    #[serde(default)]
     pub node_id: String,
+    #[serde(default)]
     pub node_label: String,
+    #[serde(default)]
     pub work_dir: String,
+    #[serde(default)]
     pub threads: usize,
+    #[serde(default = "default_quota_gib")]
     pub quota_gib: u64,
+    #[serde(default)]
     pub auto_start: bool,
     pub api_key: Option<String>,
+    #[serde(default)]
     pub custom_ffmpeg: String,
+    #[serde(default)]
     pub custom_ffprobe: String,
 }
 

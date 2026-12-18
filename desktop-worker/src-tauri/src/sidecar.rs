@@ -1,5 +1,6 @@
 use crate::binary_verify::{self, BinaryCheckItem};
 use crate::config;
+use crate::host_cpu;
 use crate::keychain;
 use rand::RngCore;
 use serde::Serialize;
@@ -45,6 +46,15 @@ struct ActiveProcess {
     _stdin: ChildStdin,
     ipc_addr: String,
     ipc_token: String,
+    cpu_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for ActiveProcess {
+    fn drop(&mut self) {
+        if let Some(handle) = self.cpu_task.take() {
+            handle.abort();
+        }
+    }
 }
 
 struct PowerState {
@@ -298,12 +308,36 @@ impl SidecarManager {
             }
         });
 
+        // macOS 端由 Rust 通过 Mach host_statistics 低开销采集主机 CPU 时钟，每 2 秒通过回环 IPC 注入 Go Worker。
+        let cpu_task = if host_cpu::sample_cpu_ticks().is_some() {
+            let client = self.client.clone();
+            let cpu_url = format!("http://{ipc_addr}/api/desktop/host-cpu");
+            let token = ipc_token.clone();
+            Some(tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(2));
+                loop {
+                    ticker.tick().await;
+                    if let Some((total, idle)) = host_cpu::sample_cpu_ticks() {
+                        let _ = client
+                            .post(&cpu_url)
+                            .bearer_auth(&token)
+                            .json(&serde_json::json!({ "total": total, "idle": idle }))
+                            .send()
+                            .await;
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
         let mut guard = self.process.lock().await;
         *guard = Some(ActiveProcess {
             child,
             _stdin: stdin,
             ipc_addr: ipc_addr.clone(),
             ipc_token,
+            cpu_task,
         });
         self.set_last_error(None);
         self.push_log("host", format!("Worker Sidecar 已启动，IPC 地址: {ipc_addr}"));

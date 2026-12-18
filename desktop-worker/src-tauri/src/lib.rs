@@ -1,6 +1,7 @@
 mod binary_verify;
 mod commands;
 mod config;
+mod host_cpu;
 mod keychain;
 mod power;
 mod sidecar;
@@ -21,6 +22,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_dialog::init())
         .manage(manager)
         .setup(move |app| {
             tray::setup_tray(app)?;

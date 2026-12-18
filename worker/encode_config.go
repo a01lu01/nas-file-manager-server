@@ -39,6 +39,8 @@ func validProfileName(name string) bool {
 		}) < 0 && name[0] != '-' && name[len(name)-1] != '-'
 }
 
+const maxProfileThreads = 512
+
 func (p encodingProfile) valid(cpus int) bool {
 	if p.Encoder != "libx264" && p.Encoder != "libx265" {
 		return false
@@ -47,6 +49,11 @@ func (p encodingProfile) valid(cpus int) bool {
 		p.CRF != nil && *p.CRF >= 0 && *p.CRF <= 51 && p.Threads >= 0 && p.Threads <= cpus &&
 		p.MaxShortEdge >= 0 && p.MaxShortEdge <= 8192 && p.MaxShortEdge%2 == 0 &&
 		p.MaxFPS >= 0 && p.MaxFPS <= 240 && p.KeyframeSeconds >= 0 && p.KeyframeSeconds <= 60
+}
+
+// validManaged 校验受管节点接收的服务端预设：线程数由本机 decode_threads 接管，允许 0..512 以同时兼容旧预设与无 threads 新预设。
+func (p encodingProfile) validManaged() bool {
+	return p.valid(maxProfileThreads)
 }
 
 type profileReference struct {

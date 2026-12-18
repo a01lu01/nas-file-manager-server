@@ -264,6 +264,17 @@ func (w *workArea) prepareEncoding(ctx context.Context, path, target, mediaType 
 	return source, picture, err
 }
 
+// effectiveEncodeThreads 由本机 Worker 接管实际编码线程数：预设未填（0）时使用本机线程数，旧预设带值时不超过本机上限。
+func effectiveEncodeThreads(profileThreads, workerThreads int) int {
+	if workerThreads < 1 {
+		workerThreads = 1
+	}
+	if profileThreads <= 0 || profileThreads > workerThreads {
+		return workerThreads
+	}
+	return profileThreads
+}
+
 func (w *workArea) cpuEncode(ctx context.Context, path, target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64) (time.Duration, error) {
 	tools, release, err := w.cpuTools(ctx)
 	if err != nil {
@@ -272,6 +283,7 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 	defer release()
 	video := videoStream(source)
 	threads := strconv.Itoa(tools.Threads)
+	encThreads := strconv.Itoa(effectiveEncodeThreads(p.Threads, tools.Threads))
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-n", "-xerror", "-err_detect", "explode",
 		"-hwaccel", "none", "-noautorotate", "-threads", threads, "-filter_threads", threads}
 	args = append(args, movInput(target)...)
@@ -285,7 +297,7 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 		pixelFormat = "yuvj420p"
 		args = append(args, "-color_range:v", "pc")
 	}
-	args = append(args, "-c:v", p.Encoder, "-preset", p.Preset, "-crf", strconv.Itoa(*p.CRF), "-threads:v", strconv.Itoa(p.Threads),
+	args = append(args, "-c:v", p.Encoder, "-preset", p.Preset, "-crf", strconv.Itoa(*p.CRF), "-threads:v", encThreads,
 		"-pix_fmt", pixelFormat, "-fps_mode", "passthrough", "-c:a", "copy", "-movflags", "+faststart",
 	)
 	if filter := picture.filter(); filter != "" {
@@ -301,7 +313,7 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 		args = append(args, "-force_key_frames:v", fmt.Sprintf("expr:gte(t,n_forced*%d)", p.KeyframeSeconds))
 	}
 	if p.Encoder == "libx265" {
-		args = append(args, "-tag:v", "hvc1", "-x265-params", "pools="+strconv.Itoa(p.Threads))
+		args = append(args, "-tag:v", "hvc1", "-x265-params", "pools="+encThreads)
 	}
 	args = append(args, "-fs", strconv.FormatInt(maxBytes, 10), "-f", "mp4", "candidate.part")
 	encode, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)

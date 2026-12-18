@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { t } from "./i18n";
 import type {
   DesktopConfigView,
@@ -41,15 +42,22 @@ export default function App() {
   });
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [pairInput, setPairInput] = useState("");
+  const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<SidecarStatus | null>(null);
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
+  const updateCfg = (patch: Partial<DesktopConfigView>) => {
+    setCfg((prev) => ({ ...prev, ...patch }));
+    setDirty(true);
+  };
+
   const loadConfig = async () => {
     const data = await invoke<DesktopConfigView>("get_config");
     setCfg(data);
+    setDirty(false);
   };
 
   const refreshRuntime = async () => {
@@ -74,6 +82,26 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const persistCurrentForm = async () => {
+    await invoke("save_config", {
+      input: {
+        server_url: cfg.server_url.trim(),
+        server_instance: cfg.server_instance.trim(),
+        node_id: cfg.node_id.trim(),
+        node_label: cfg.node_label.trim(),
+        work_dir: cfg.work_dir.trim(),
+        threads: Number(cfg.threads) || 0,
+        quota_gib: Math.max(8, Number(cfg.quota_gib) || 64),
+        auto_start: cfg.auto_start,
+        api_key: apiKeyInput.trim() ? apiKeyInput.trim() : undefined,
+        custom_ffmpeg: cfg.custom_ffmpeg.trim(),
+        custom_ffprobe: cfg.custom_ffprobe.trim(),
+      },
+    });
+    setApiKeyInput("");
+    await loadConfig();
+  };
+
   const handleParsePair = async () => {
     if (!pairInput.trim()) return;
     setBanner(null);
@@ -90,7 +118,24 @@ export default function App() {
       }));
       setApiKeyInput(parsed.key);
       setPairInput("");
+      setDirty(true);
       setBanner({ kind: "ok", text: ui.pairOk });
+    } catch (err) {
+      setBanner({ kind: "err", text: String(err) });
+    }
+  };
+
+  const handleChooseWorkDir = async () => {
+    setBanner(null);
+    try {
+      const selected = await openDialog({
+        directory: true,
+        multiple: false,
+        defaultPath: cfg.work_dir.trim() || undefined,
+      });
+      if (typeof selected === "string" && selected.trim()) {
+        updateCfg({ work_dir: selected.trim() });
+      }
     } catch (err) {
       setBanner({ kind: "err", text: String(err) });
     }
@@ -100,23 +145,7 @@ export default function App() {
     setBusy(true);
     setBanner(null);
     try {
-      await invoke("save_config", {
-        input: {
-          server_url: cfg.server_url.trim(),
-          server_instance: cfg.server_instance.trim(),
-          node_id: cfg.node_id.trim(),
-          node_label: cfg.node_label.trim(),
-          work_dir: cfg.work_dir.trim(),
-          threads: Number(cfg.threads) || 0,
-          quota_gib: Math.max(8, Number(cfg.quota_gib) || 64),
-          auto_start: cfg.auto_start,
-          api_key: apiKeyInput.trim() ? apiKeyInput.trim() : undefined,
-          custom_ffmpeg: cfg.custom_ffmpeg.trim(),
-          custom_ffprobe: cfg.custom_ffprobe.trim(),
-        },
-      });
-      setApiKeyInput("");
-      await loadConfig();
+      await persistCurrentForm();
       setBanner({ kind: "ok", text: ui.savedOk });
     } catch (err) {
       setBanner({ kind: "err", text: String(err) });
@@ -129,6 +158,10 @@ export default function App() {
     setBusy(true);
     setBanner(null);
     try {
+      // UX-1：点击启动前自动校验并保存当前表单与凭据，避免直接读取磁盘旧配置报错。
+      if (dirty || apiKeyInput.trim() !== "" || !cfg.has_api_key) {
+        await persistCurrentForm();
+      }
       await invoke("start_worker");
       await refreshRuntime();
     } catch (err) {
@@ -169,6 +202,10 @@ export default function App() {
     setBusy(true);
     setBanner(null);
     try {
+      // UX-1：若表单已填写 NAS 地址且存在未保存改动，先自动落盘再执行自检。
+      if (cfg.server_url.trim() && (dirty || apiKeyInput.trim() !== "")) {
+        await persistCurrentForm();
+      }
       const report = await invoke<DoctorReport>("run_doctor");
       setDoctor(report);
       if (!report.ok && report.error) {
@@ -208,6 +245,9 @@ export default function App() {
 
   const activeJobs = status?.worker?.activity.running ?? [];
   const historyJobs = status?.worker?.activity.history ?? [];
+  const cpuVal = status?.worker?.system.cpu;
+  const cpuText = typeof cpuVal === "number" && Number.isFinite(cpuVal) ? `${cpuVal.toFixed(1)}%` : "-";
+  const connectedNodeName = status?.worker?.activity.node || "";
 
   return (
     <div className="shell">
@@ -259,7 +299,7 @@ export default function App() {
               type="text"
               placeholder={ui.serverUrlPlaceholder}
               value={cfg.server_url}
-              onChange={(e) => setCfg({ ...cfg, server_url: e.target.value })}
+              onChange={(e) => updateCfg({ server_url: e.target.value })}
             />
           </div>
 
@@ -269,26 +309,34 @@ export default function App() {
               type="password"
               placeholder={cfg.has_api_key ? ui.apiKeySaved : ui.apiKeyPlaceholder}
               value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
+              onChange={(e) => {
+                setApiKeyInput(e.target.value);
+                setDirty(true);
+              }}
             />
           </div>
 
-          <div className="field">
-            <label>{ui.nodeLabel}</label>
-            <input
-              type="text"
-              value={cfg.node_label}
-              onChange={(e) => setCfg({ ...cfg, node_label: e.target.value })}
-            />
-          </div>
-
-          <div className="field">
+          <div className="field full">
             <label>{ui.workDir}</label>
-            <input
-              type="text"
-              value={cfg.work_dir}
-              onChange={(e) => setCfg({ ...cfg, work_dir: e.target.value })}
-            />
+            <div className="row">
+              <input
+                type="text"
+                readOnly
+                style={{ flex: 1 }}
+                value={cfg.work_dir || ui.workDirDefault}
+              />
+              <button className="btn" type="button" disabled={busy} onClick={handleChooseWorkDir}>
+                {ui.chooseFolder}
+              </button>
+              <button
+                className="btn"
+                type="button"
+                disabled={busy || !cfg.work_dir}
+                onClick={() => updateCfg({ work_dir: "" })}
+              >
+                {ui.resetDefault}
+              </button>
+            </div>
           </div>
 
           <div className="field">
@@ -298,7 +346,7 @@ export default function App() {
               min={0}
               max={64}
               value={cfg.threads}
-              onChange={(e) => setCfg({ ...cfg, threads: Number(e.target.value) })}
+              onChange={(e) => updateCfg({ threads: Number(e.target.value) })}
             />
           </div>
 
@@ -309,7 +357,7 @@ export default function App() {
               min={8}
               max={4096}
               value={cfg.quota_gib}
-              onChange={(e) => setCfg({ ...cfg, quota_gib: Number(e.target.value) })}
+              onChange={(e) => updateCfg({ quota_gib: Number(e.target.value) })}
             />
           </div>
         </div>
@@ -319,7 +367,7 @@ export default function App() {
             <input
               type="checkbox"
               checked={cfg.auto_start}
-              onChange={(e) => setCfg({ ...cfg, auto_start: e.target.checked })}
+              onChange={(e) => updateCfg({ auto_start: e.target.checked })}
             />
             {ui.autoStart}
           </label>
@@ -363,6 +411,10 @@ export default function App() {
             <div className="stat-val">{status?.worker?.intake.mode ?? "-"}</div>
           </div>
           <div className="stat-box">
+            <div className="stat-label">{ui.cpuUsage}</div>
+            <div className="stat-val">{cpuText}</div>
+          </div>
+          <div className="stat-box">
             <div className="stat-label">{ui.diskSpace}</div>
             <div className="stat-val">
               {status?.worker ? `${formatBytes(status.worker.free)} / ${formatBytes(status.worker.quota)}` : "-"}
@@ -375,6 +427,12 @@ export default function App() {
             </div>
           </div>
         </div>
+
+        {connectedNodeName ? (
+          <p className="brand-sub" style={{ marginBottom: 6 }}>
+            {ui.connectedNode}: <span className="mono">{connectedNodeName}</span>
+          </p>
+        ) : null}
 
         {status?.worker?.encoders?.length ? (
           <p className="brand-sub" style={{ marginBottom: 10 }}>

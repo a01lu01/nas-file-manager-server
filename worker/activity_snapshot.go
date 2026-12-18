@@ -24,9 +24,44 @@ type sampler struct {
 	probe       func(context.Context) []adapterSample
 }
 
+type hostCPUInjection struct {
+	mu        sync.Mutex
+	total     uint64
+	idle      uint64
+	updatedAt time.Time
+}
+
+var injectedHostCPU hostCPUInjection
+
+const injectedHostCPUTTL = 15 * time.Second
+
+// setInjectedHostCPU 接收桌面宿主（如 macOS Rust Mach host_statistics）低开销采集的主机 CPU 累计时钟。
+func setInjectedHostCPU(total, idle uint64, at time.Time) {
+	if total == 0 || idle > total {
+		return
+	}
+	injectedHostCPU.mu.Lock()
+	injectedHostCPU.total = total
+	injectedHostCPU.idle = idle
+	injectedHostCPU.updatedAt = at
+	injectedHostCPU.mu.Unlock()
+}
+
+func readInjectedHostCPU(now time.Time) (uint64, uint64, bool) {
+	injectedHostCPU.mu.Lock()
+	defer injectedHostCPU.mu.Unlock()
+	if injectedHostCPU.total == 0 || injectedHostCPU.updatedAt.IsZero() || now.Sub(injectedHostCPU.updatedAt) > injectedHostCPUTTL {
+		return 0, 0, false
+	}
+	return injectedHostCPU.total, injectedHostCPU.idle, true
+}
+
 // CPU load is a delta across two snapshots of the same counters.
 func (s *sampler) cpuLoad() *float64 {
 	total, idle, ok := hostCPUTimes()
+	if !ok {
+		total, idle, ok = readInjectedHostCPU(time.Now())
+	}
 	if !ok {
 		return nil
 	}

@@ -4,7 +4,7 @@ import contract from './api-fields.json';
 export const apiGroups = ['read', 'upload', 'tasks', 'shares', 'accounts'] as const;
 export const appPermissions = ['list', 'read', 'upload', 'copy', 'move', 'delete', 'jobs', 'video_share'] as const;
 export type AppPermission = typeof appPermissions[number];
-export type ProbeEndpoint = 'capabilities' | 'roots' | 'files' | 'files/stat' | 'nas/accounts/capabilities' | 'nas/shares/{share}/permissions' | 'nas/accounts/{name}' | 'nas/files/acl' | 'nas/accounts' | 'shares' | 'uploads' | 'uploads/{id}' | 'jobs' | 'jobs/{id}' | 'files/share' | 'shares/{id}/statistics';
+export type ProbeEndpoint = 'capabilities' | 'roots' | 'files' | 'files/stat' | 'nas/accounts/capabilities' | 'nas/groups' | 'nas/account-batches' | 'nas/account-batches/{id}' | 'nas/shares/{share}/permissions' | 'nas/accounts/{name}' | 'nas/files/acl' | 'nas/accounts' | 'shares' | 'uploads' | 'uploads/{id}' | 'jobs' | 'jobs/{id}' | 'files/share' | 'shares/{id}/statistics';
 
 type Method = 'GET' | 'POST' | 'PUT';
 type Field = readonly [name: string, location: 'query' | 'path' | 'body' | 'header', required: boolean, help: string, choices: string[]];
@@ -41,6 +41,9 @@ const job = { id: exampleId, kind: 'copy', state: 'queued', cancel_requested: fa
 const completed = { ...job, state: 'succeeded', confirmed_items: 1, confirmed_bytes: 12, result: { target_path: 'example-copy.xlsx' } };
 const account = { id: 'nas-1300-example', name: 'staff-example', groups: ['users'] };
 const opening = { id: exampleId, state: 'completed', username: account.name, mail: 'sent', created_ms: time, account };
+const batchItem = { id: exampleId, batch_id: exampleId, position: 0, username: account.name, groups: ['classroom'], state: 'queued', account_step: 'pending', groups_step: 'pending', shares_step: 'skipped', mail_step: 'not_sent', created_ms: time, updated_ms: time };
+const accountBatchSummary = { id: exampleId, state: 'queued', cancel_requested: false, total_items: 1, completed_items: 0, failed_items: 0, created_ms: time, updated_ms: time };
+const accountBatch = { ...accountBatchSummary, items: [batchItem] };
 const operations: ApiEndpoint[] = [
   {
     key: 'capabilities', group: 'read', method: 'GET', path: 'capabilities', status: '200',
@@ -149,7 +152,11 @@ const operations: ApiEndpoint[] = [
   },
   {
     key: 'nasPolicy', group: 'accounts', method: 'GET', path: 'nas/accounts/capabilities', status: '200',
-    response: { backend: 'synology_dsm', groups: ['classroom'], shares: ['Example'], acl_roots: [], welcome_mail: true, welcome_mail_includes_password: false, user_prefix: 'staff-', operations: ['read', 'create', 'groups'] },
+    response: { backend: 'synology_dsm', groups_source: 'dsm', groups: ['classroom'], shares: ['Example'], acl_roots: [], welcome_mail: true, welcome_mail_includes_password: false, user_prefix: 'staff-', operations: ['read', 'create', 'groups'] },
+  },
+  {
+    key: 'nasGroups', group: 'accounts', method: 'GET', path: 'nas/groups', status: '200',
+    response: { groups_source: 'dsm', groups: ['classroom', 'office'] },
   },
   {
     key: 'nasList', group: 'accounts', method: 'GET', path: 'nas/accounts', status: '200',
@@ -157,12 +164,39 @@ const operations: ApiEndpoint[] = [
   },
   {
     key: 'nasOpen', group: 'accounts', method: 'POST', path: 'nas/accounts', status: '201 / 200', idempotency: true,
-    body: () => ({ username: 'staff-example', password: '<INITIAL_PASSWORD>', email: 'staff@example.test' }),
+    body: () => ({ username: 'staff-example', password: '<INITIAL_PASSWORD>', email: 'staff@example.test', groups: ['classroom'] }),
     response: opening,
   },
   {
     key: 'nasOpenResult', group: 'accounts', method: 'GET', path: 'nas/account-openings', status: '200', idempotency: true,
     response: opening,
+  },
+  {
+    key: 'nasBatchPreview', group: 'accounts', method: 'POST', path: 'nas/account-batches/preview', status: '200',
+    body: () => ({ items: [{ username: 'staff-example', password: '<INITIAL_PASSWORD>', email: 'staff@example.test', groups: ['classroom'] }] }),
+    response: { valid: true, total: 1, ready: 1, blocked: 0, items: [{ index: 0, username: 'staff-example', status: 'ready' }] },
+  },
+  {
+    key: 'nasBatchCreate', group: 'accounts', method: 'POST', path: 'nas/account-batches', status: '202 / 200', idempotency: true,
+    body: () => ({ items: [{ username: 'staff-example', password: '<INITIAL_PASSWORD>', email: 'staff@example.test', groups: ['classroom'] }] }),
+    response: accountBatch,
+  },
+  {
+    key: 'nasBatches', group: 'accounts', method: 'GET', path: 'nas/account-batches', status: '200',
+    response: { items: [accountBatchSummary] },
+  },
+  {
+    key: 'nasBatchGet', group: 'accounts', method: 'GET', path: 'nas/account-batches/{id}', status: '200',
+    response: accountBatch,
+  },
+  {
+    key: 'nasBatchCancel', group: 'accounts', method: 'POST', path: 'nas/account-batches/{id}/cancel', status: '200',
+    response: { ...accountBatch, state: 'stopped', cancel_requested: true },
+  },
+  {
+    key: 'nasBatchRetry', group: 'accounts', method: 'POST', path: 'nas/account-batches/{id}/items/{item}/retry', status: '202',
+    body: () => ({ password: '<INITIAL_PASSWORD>' }),
+    response: accountBatch,
   },
   {
     key: 'nasSetGroup', group: 'accounts', method: 'POST', path: 'nas/accounts/{name}/group', status: '200',
@@ -194,8 +228,9 @@ const operations: ApiEndpoint[] = [
 ];
 
 const access: Record<string, string> = {
-  nasGet: 'read', nasList: 'read', nasPolicy: 'read', nasOpen: 'create', nasOpenResult: 'create', nasProfile: 'profile',
-  nasSetGroup: 'groups', nasState: 'state', nasPermissions: 'permissions', nasSetPermission: 'permissions', nasAcl: 'permissions', nasSetAcl: 'permissions',
+  nasGet: 'read', nasList: 'read', nasPolicy: 'read', nasGroups: 'read', nasOpen: 'create', nasOpenResult: 'create',
+  nasBatchPreview: 'create', nasBatchCreate: 'create', nasBatches: 'read', nasBatchGet: 'read', nasBatchCancel: 'create', nasBatchRetry: 'create',
+  nasProfile: 'profile', nasSetGroup: 'groups', nasState: 'state', nasPermissions: 'permissions', nasSetPermission: 'permissions', nasAcl: 'permissions', nasSetAcl: 'permissions',
 };
 const fieldHelp: Record<string, string> = {
   root: 'Root', root_id: 'Root', path: 'Path', source_path: 'Path', version: 'Version', source_version: 'Version', after: 'After', limit: 'Limit',
@@ -248,7 +283,7 @@ export function oneSegment(value: string) {
 
 export function buildRequest(base: string, endpoint: ApiEndpoint, root: string, values?: RequestValues) {
   const mock = {
-    id: endpoint.path.startsWith('shares/') ? exampleShareId : exampleId, name: account.name, share: 'Example',
+    id: endpoint.path.startsWith('shares/') ? exampleShareId : exampleId, item: exampleId, name: account.name, share: 'Example',
   };
   const parts: Record<string, string> = values ? values.path ?? {} : mock;
   const path = endpoint.path.replace(/\{(\w+)\}/g, (_, field: string) => oneSegment(parts[field]));
@@ -313,6 +348,8 @@ const keywords: Record<string, string> = {
   getUpload: 'received_bytes 断点续传', completeUpload: 'final_path 重名 upload_incomplete', shareFile: '分享 链接 分享链接 share_rules_conflict',
   revokeShare: '取消分享 撤销链接', nasSetPermission: '共享权限 precondition_failed 412', files: '文件夹 列目录 permission_denied 403',
   roots: '授权 挂载 403', capabilities: '401 unauthorized', nasSetAcl: 'ACL 递归 权限', job: 'partial stopped needs_verification',
+  nasGroups: '权限组 群组 groups dsm', nasBatchPreview: '批量 开户 预检 校验 batch preview', nasBatchCreate: '批量 开户 建号 batch idempotency_conflict',
+  nasBatches: '批量 批次 列表 batch', nasBatchGet: '批量 批次 进度 状态 batch', nasBatchCancel: '批量 取消 停止 batch cancel', nasBatchRetry: '批量 重试 补跑 batch retry',
 };
 
 export function matchingEndpoints(group: string, phrase: string, label: (key: string) => string) {
@@ -335,8 +372,8 @@ export interface ProbeResult {
   body: unknown;
 }
 
-const allowed: ProbeEndpoint[] = ['capabilities', 'roots', 'files', 'files/stat', 'nas/accounts/capabilities',
-  'nas/shares/{share}/permissions', 'nas/accounts/{name}', 'nas/files/acl', 'nas/accounts', 'shares', 'uploads', 'uploads/{id}', 'jobs', 'jobs/{id}', 'files/share', 'shares/{id}/statistics'];
+const allowed: ProbeEndpoint[] = ['capabilities', 'roots', 'files', 'files/stat', 'nas/accounts/capabilities', 'nas/groups',
+  'nas/account-batches', 'nas/account-batches/{id}', 'nas/shares/{share}/permissions', 'nas/accounts/{name}', 'nas/files/acl', 'nas/accounts', 'shares', 'uploads', 'uploads/{id}', 'jobs', 'jobs/{id}', 'files/share', 'shares/{id}/statistics'];
 
 export async function probeAPI(base: string, endpoint: ProbeEndpoint, root: string, key: string, signal: AbortSignal,
   options: { params?: Record<string, string>; segment?: string } = {}): Promise<ProbeResult> {

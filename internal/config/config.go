@@ -187,6 +187,7 @@ func (c Config) Snapshot() Config {
 			accounts := *manager
 			accounts.ProtectedUsers = slices.Clone(accounts.ProtectedUsers)
 			accounts.Groups = slices.Clone(accounts.Groups)
+			accounts.ExcludedGroups = slices.Clone(accounts.ExcludedGroups)
 			accounts.Shares = slices.Clone(accounts.Shares)
 			accounts.ACLRoots = maps.Clone(accounts.ACLRoots)
 			accounts.Applications = make(map[string][]string, len(manager.Applications))

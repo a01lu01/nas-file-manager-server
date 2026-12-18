@@ -41,11 +41,47 @@ type AccountManagement struct {
 	CAFile         string              `json:"ca_file,omitempty"`
 	UsersPrefix    string              `json:"user_prefix,omitempty"`
 	ProtectedUsers []string            `json:"protected_users,omitempty"`
+	GroupsSource   string              `json:"groups_source,omitempty"`
 	Groups         []string            `json:"groups,omitempty"`
+	ExcludedGroups []string            `json:"excluded_groups,omitempty"`
 	Shares         []string            `json:"shares,omitempty"`
 	ACLRoots       map[string]string   `json:"acl_roots,omitempty"`
 	Applications   map[string][]string `json:"applications,omitempty"`
 	WelcomeMail    *WelcomeMail        `json:"welcome_mail,omitempty"`
+}
+
+// hardExcludedGroups 定义永久禁止纳入管理范围的 DSM 内置群组（大小写不敏感）。
+var hardExcludedGroups = []string{"administrators", "users", "http", "root"}
+
+// EffectiveGroupsSource 返回生效的群组来源模式（默认 "static"，配置为 "dsm" 时返回 "dsm"）。
+func (m AccountManagement) EffectiveGroupsSource() string {
+	if m.GroupsSource == "dsm" {
+		return "dsm"
+	}
+	return "static"
+}
+
+// UsesDSMGroups 判断是否启用了实时读取 DSM 本地群组的模式。
+func (m AccountManagement) UsesDSMGroups() bool {
+	return m.GroupsSource == "dsm"
+}
+
+// AllowsGroupName 判断群组名是否合法且未被永久硬排除列表与 excluded_groups 屏蔽。
+func (m AccountManagement) AllowsGroupName(name string) bool {
+	if name == "" || len(name) > 256 || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/\\\x00\n\r") {
+		return false
+	}
+	for _, blocked := range hardExcludedGroups {
+		if strings.EqualFold(name, blocked) {
+			return false
+		}
+	}
+	for _, excluded := range m.ExcludedGroups {
+		if strings.EqualFold(name, excluded) {
+			return false
+		}
+	}
+	return true
 }
 
 type WelcomeMail struct {
@@ -99,7 +135,9 @@ func (m AccountManagement) Validate() error {
 	if !ok || u.Path != "" && u.Path != "/" || m.Username == "" || strings.ContainsAny(m.Username, "\x00\r\n") ||
 		!validManagementFile(m.PasswordFile, false) || !validManagementFile(m.CAFile, true) ||
 		(m.UsersPrefix != "" && (!managedAccountName.MatchString(m.UsersPrefix) || len(m.UsersPrefix) > 32)) ||
-		len(m.ProtectedUsers) > 256 || len(m.Groups) > 64 || len(m.Shares) > 64 || len(m.Applications) > 64 {
+		(m.GroupsSource != "" && m.GroupsSource != "static" && m.GroupsSource != "dsm") ||
+		(m.GroupsSource == "dsm" && len(m.Groups) > 0) ||
+		len(m.ProtectedUsers) > 256 || len(m.Groups) > 64 || len(m.ExcludedGroups) > 64 || len(m.Shares) > 64 || len(m.Applications) > 64 {
 		return invalid
 	}
 	seenProtected := map[string]bool{}
@@ -110,7 +148,7 @@ func (m AccountManagement) Validate() error {
 		}
 		seenProtected[key] = true
 	}
-	for _, list := range [][]string{m.Groups, m.Shares} {
+	for _, list := range [][]string{m.Groups, m.ExcludedGroups, m.Shares} {
 		seen := map[string]bool{}
 		for _, value := range list {
 			key := strings.ToLower(value)

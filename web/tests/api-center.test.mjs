@@ -426,3 +426,27 @@ test('account-only applications track account_operations in draft review and loc
     }
   }
 });
+
+test('nas groups and batch account endpoints are modeled, localized, and read-only probe scoped', () => {
+  const expectedKeys = ['nasGroups', 'nasBatchPreview', 'nasBatchCreate', 'nasBatches', 'nasBatchGet', 'nasBatchCancel', 'nasBatchRetry'];
+  for (const key of expectedKeys) {
+    const endpoint = loaded.apiEndpoints.find(item => item.key === key);
+    assert.ok(endpoint, 'missing endpoint ' + key);
+    assert.equal(endpoint.group, 'accounts', key + ' must be in accounts group');
+    for (const lang of languages) {
+      const t = loaded.text(lang);
+      assert.notEqual(t('apiDoc_' + key), t('storage_failure'), lang + ':apiDoc_' + key);
+      assert.notEqual(t('apiAbout_' + key), t('storage_failure'), lang + ':apiAbout_' + key);
+    }
+  }
+  const policy = { operations: ['read', 'create', 'groups'], shares: [], acl_roots: [], groups: ['dept-a'], groups_source: 'dsm' };
+  const choice = { policy, batch: { id: 'batch-001', itemId: 'item-001' } };
+  const opts = loaded.initialOptions(choice);
+  const byKey = key => loaded.apiEndpoints.find(item => item.key === key);
+  assert.deepEqual(loaded.filledRequest(byKey('nasGroups'), choice, opts), {});
+  assert.deepEqual(loaded.filledRequest(byKey('nasBatches'), choice, opts), {});
+  assert.deepEqual(loaded.filledRequest(byKey('nasBatchGet'), choice, opts), { path: { id: 'batch-001' } });
+  assert.deepEqual(loaded.filledRequest(byKey('nasBatchCancel'), choice, opts), { path: { id: 'batch-001' } });
+  assert.deepEqual(loaded.filledRequest(byKey('nasBatchRetry'), choice, opts), { path: { id: 'batch-001', item: 'item-001' } });
+});
+

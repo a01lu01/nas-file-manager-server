@@ -133,3 +133,75 @@ func TestAccountManagementOptionalPrefixProtectedUsersAndOperations(t *testing.T
 		t.Fatal("accepted invalid account operations list")
 	}
 }
+
+func TestAccountManagementGroupsSourceAndExcludedGroups(t *testing.T) {
+	baseAccount := func() *AccountManagement {
+		return &AccountManagement{
+			DSMURL:       "https://dsm.example.test:5001",
+			Username:     "nfm-acct-svc",
+			PasswordFile: "/run/secrets/dsm-pass",
+		}
+	}
+
+	// 1. 默认与静态模式向后兼容
+	staticAcct := baseAccount()
+	staticAcct.Groups = []string{"classroom"}
+	if staticAcct.EffectiveGroupsSource() != "static" || staticAcct.UsesDSMGroups() {
+		t.Fatalf("expected default groups_source to be static")
+	}
+	if err := staticAcct.Validate(); err != nil {
+		t.Fatalf("expected valid static account management config, got %v", err)
+	}
+
+	// 2. 方式 B（dsm 模式）配合 excluded_groups 通过校验，并检查 Snapshot 深拷贝
+	cfg := testConfig(t.TempDir())
+	dsmAcct := baseAccount()
+	dsmAcct.GroupsSource = "dsm"
+	dsmAcct.ExcludedGroups = []string{"legacy-temp", "IT-Hidden"}
+	if dsmAcct.EffectiveGroupsSource() != "dsm" || !dsmAcct.UsesDSMGroups() {
+		t.Fatalf("expected dsm groups_source to be active")
+	}
+	if err := dsmAcct.Validate(); err != nil {
+		t.Fatalf("expected valid dsm groups_source config, got %v", err)
+	}
+	cfg.Administration = &Administration{Users: []string{"nfm-admin"}, Accounts: dsmAcct}
+	snap := cfg.Snapshot()
+	snap.Administration.Accounts.ExcludedGroups[0] = "mutated"
+	if cfg.Administration.Accounts.ExcludedGroups[0] != "legacy-temp" {
+		t.Fatal("Snapshot did not clone ExcludedGroups")
+	}
+
+	// 3. AllowsGroupName 永久硬排除内置群组及 excluded_groups（大小写不敏感）
+	for _, blocked := range []string{"administrators", "ADMINISTRATORS", "users", "Users", "http", "HTTP", "root", "legacy-temp", "LEGACY-TEMP", "it-hidden", "", " bad "} {
+		if dsmAcct.AllowsGroupName(blocked) {
+			t.Fatalf("expected group %q to be rejected by AllowsGroupName", blocked)
+		}
+	}
+	for _, allowed := range []string{"dept-rd", "sales_team", "市场部"} {
+		if !dsmAcct.AllowsGroupName(allowed) {
+			t.Fatalf("expected group %q to be allowed by AllowsGroupName", allowed)
+		}
+	}
+
+	// 4. dsm 模式与非空 groups 互斥、非法 groups_source、重复或非法 excluded_groups 均拦截
+	conflict := baseAccount()
+	conflict.GroupsSource = "dsm"
+	conflict.Groups = []string{"classroom"}
+	if err := conflict.Validate(); err == nil {
+		t.Fatal("expected error when groups_source=dsm and groups is non-empty")
+	}
+
+	badSource := baseAccount()
+	badSource.GroupsSource = "ldap"
+	if err := badSource.Validate(); err == nil {
+		t.Fatal("expected error for unsupported groups_source")
+	}
+
+	dupExcluded := baseAccount()
+	dupExcluded.GroupsSource = "dsm"
+	dupExcluded.ExcludedGroups = []string{"temp", "TEMP"}
+	if err := dupExcluded.Validate(); err == nil {
+		t.Fatal("expected error for duplicate excluded_groups")
+	}
+}
+

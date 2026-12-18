@@ -262,6 +262,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/admin/settings/folders", s.settingsFolders)
 	s.mux.HandleFunc("GET /api/v1/admin/settings/share-address/ddns", s.getShareAddressDDNS)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts/capabilities", s.accountCapabilities)
+	s.mux.HandleFunc("GET /api/v1/nas/groups", s.listNASGroups)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts", s.listNASAccounts)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts", s.createNASAccount)
 	s.mux.HandleFunc("GET /api/v1/nas/account-openings", s.getAccountOpening)

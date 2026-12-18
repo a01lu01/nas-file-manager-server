@@ -17,7 +17,7 @@ type Page = {
 };
 
 const operations = ['files', 'files/stat', 'upload', 'files/share', 'uploads', 'jobs', 'shares',
-  'nas/accounts/capabilities', 'nas/accounts', 'nas/shares/{share}/permissions', 'nas/files/acl', 'roots', 'capabilities'] as const;
+  'nas/accounts/capabilities', 'nas/groups', 'nas/accounts', 'nas/account-batches', 'nas/shares/{share}/permissions', 'nas/files/acl', 'roots', 'capabilities'] as const;
 type Operation = typeof operations[number];
 type Request = { endpoint: ProbeEndpoint; segment?: string; params?: Record<string, string>; checkParent?: boolean; item?: Choice };
 type Session = { roots: ApiRoot[]; limit: number; version: string; instance_id: string };
@@ -118,9 +118,15 @@ export function ApiProbe({ base, onUse, t }: { base: string; onUse: (choice: Cho
         setPolicy(rights);
         setSelected({ ...scope, policy: rights });
       }
+      if (endpoint === 'nas/groups') setSelected({ ...scope });
       if (endpoint === 'nas/accounts/{name}') {
         const account = body as NonNullable<Choice['account']>;
         setSelected({ ...scope, account: { name: account.name, id: account.id } });
+      }
+      if (endpoint === 'nas/account-batches/{id}') {
+        const batch = body as { id: string; items?: { id: string; state?: string }[] };
+        const failed = batch.items?.find(it => it.state === 'failed');
+        setSelected({ ...scope, batch: { id: batch.id, itemId: failed?.id } });
       }
       if (endpoint === 'nas/shares/{share}/permissions') {
         const permissions = body as NonNullable<Choice['permissions']>;
@@ -236,6 +242,10 @@ export function ApiProbe({ base, onUse, t }: { base: string; onUse: (choice: Cho
     {last === 'jobs' && page.jobs?.map(j => <button key={j.id} type="button" className="text-button" onClick={() => void run({ endpoint: 'jobs/{id}', segment: j.id })}>{j.id}</button>)}
     {last === 'nas/accounts' && (page.items ?? []).map(row => <button key={row.name} type="button" className="text-button"
       onClick={() => void run({ endpoint: 'nas/accounts/{name}', segment: row.name })}>{row.name}</button>)}
+    {last === 'nas/account-batches' && ((result?.body as { items?: { id: string; state?: string; total_items?: number }[] } | null)?.items ?? []).map(b => b && <div key={b.id} className="api-scope-row">
+      <span>{b.id}<small>{b.state} · {b.total_items ?? 0}</small></span>
+      <button type="button" className="button" onClick={() => void run({ endpoint: 'nas/account-batches/{id}', segment: b.id })}>{t('apiDoc_nasBatchGet')}</button>
+    </div>)}
     {last === 'shares' && ((result?.body as { items?: ManagedShare[] } | null)?.items ?? []).map(s => s && <div key={s.id} className="api-scope-row">
       <span>{s.name || s.path || s.kind}<small>{s.root_id} · {s.kind} · {s.id}</small></span><div className="api-actions">
         <button type="button" className="button" onClick={() => void run({ endpoint: 'shares/{id}/statistics', segment: s.id })}>{t('apiDoc_shareStats')}</button>
@@ -246,7 +256,7 @@ export function ApiProbe({ base, onUse, t }: { base: string; onUse: (choice: Cho
     {previous && <div className="api-inline-note">{t('apiPrevious')} · {previous.revision}
       <pre>{JSON.stringify(previous.entries, null, 2)}</pre><pre>{JSON.stringify(selected?.permissions?.entries, null, 2)}</pre></div>}
     {selected && <div className="api-scope-row">
-      <span>{selected.path || selected.permissions?.share || selected.account?.name || selected.job?.id || last}
+      <span>{selected.path || selected.permissions?.share || selected.account?.name || selected.batch?.id || selected.job?.id || last}
         {file && <small>{bytes(file.size)} · {file.version}</small>}
         {plan && <small>{plan.received} / {plan.size} B · {t('apiRemaining')} {plan.remaining} B · {t('apiPart')} {plan.length} B</small>}</span>
       <div className="api-actions">

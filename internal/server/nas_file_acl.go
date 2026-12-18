@@ -157,6 +157,9 @@ func (s *Server) validACLChange(cfg *config.AccountManagement, change *aclJobReq
 	}
 	switch change.OwnerType {
 	case "group":
+		if cfg.UsesDSMGroups() {
+			return cfg.AllowsGroupName(change.OwnerName)
+		}
 		return slices.Contains(cfg.Groups, change.OwnerName)
 	case "user":
 		_, err := s.accountIdentity(cfg, change.OwnerName)
@@ -186,6 +189,23 @@ func (s *Server) submitNASFileACL(w http.ResponseWriter, r *http.Request) {
 		!s.validACLChange(cfg, input.ACL) {
 		fail(w, r, "invalid_request")
 		return
+	}
+	if cfg.UsesDSMGroups() && input.ACL.OwnerType == "group" {
+		session, loginErr := s.accountAdmin.Login(r.Context())
+		if loginErr != nil {
+			accountFailure(w, r, loginErr)
+			return
+		}
+		managedGroups, groupErr := s.resolveManagedGroups(r.Context(), session, cfg)
+		session.Close()
+		if groupErr != nil {
+			accountFailure(w, r, groupErr)
+			return
+		}
+		if !slices.Contains(managedGroups, input.ACL.OwnerName) {
+			fail(w, r, "invalid_request")
+			return
+		}
 	}
 	input.Source, input.ACL.Actor = name, auth.name
 	root, release, err := s.openRoot(r.Context(), auth.principal, input.RootID)
@@ -297,6 +317,15 @@ func (x *execution) applyNASACL() error {
 	defer session.Close()
 	if change.OwnerType == "user" {
 		if err := x.server.ensureNotDSMAdministrator(x.ctx, session, change.OwnerName); err != nil {
+			return os.ErrPermission
+		}
+	}
+	if change.OwnerType == "group" && cfg.UsesDSMGroups() {
+		managedGroups, err := x.server.resolveManagedGroups(x.ctx, session, cfg)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(managedGroups, change.OwnerName) {
 			return os.ErrPermission
 		}
 	}

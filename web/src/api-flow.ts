@@ -3,7 +3,7 @@ import type { ApiEndpoint, ProbeEndpoint, ProbeResult, RequestValues } from './a
 import type { ApiRoot } from './api-scope';
 
 export type Entry = { name: string; directory: boolean; version: string; size: number };
-export type Policy = { operations: string[]; shares: string[]; acl_roots: { id: string; label: string }[] | null; groups: string[] };
+export type Policy = { operations: string[]; shares: string[]; acl_roots: { id: string; label: string }[] | null; groups: string[]; groups_source?: string };
 export type ShareEntry = { type: string; name: string; permission: string };
 export type Choice = {
   root?: ApiRoot;
@@ -15,6 +15,7 @@ export type Choice = {
   share?: { id: string; kind: string; root_id: string; status: string };
   policy?: Policy;
   account?: { name: string; id: string };
+  batch?: { id: string; itemId?: string };
   permissions?: { share: string; revision: string; entries: ShareEntry[] };
   acl?: { revision: string; version: string; change_permission: boolean };
   after?: string;
@@ -106,14 +107,14 @@ export function capability(e: ApiEndpoint) { return e.group === 'shares' ? 'shar
 // Filled requests have a separate input path from demonstration data. Missing
 // or mismatched identifiers are never substituted with the template defaults.
 export function filledRequest(e: ApiEndpoint, choice: Choice, opt: Options): RequestValues | string {
-  const { root, path, upload, entry, job, policy, permissions, acl, account, share } = choice;
+  const { root, path, upload, entry, job, policy, permissions, acl, account, share, batch } = choice;
   const id = root?.id ?? '';
   const cap = capability(e);
   if (cap && (!root?.capabilities?.includes(cap) || e.permissions?.some(p => !root.permissions?.includes(p)))) return 'apiCheckScope';
   if (e.access && !policy?.operations.includes(e.access)) return 'apiAccountFields';
   const key = e.key;
   const object = path && entry && entry.version && validPath(path);
-  if (key === 'capabilities' || key === 'roots' || key === 'jobs' || key === 'uploads' || key === 'nasPolicy') return {};
+  if (key === 'capabilities' || key === 'roots' || key === 'jobs' || key === 'uploads' || key === 'nasPolicy' || key === 'nasGroups' || key === 'nasBatches') return {};
   if (key === 'files') return { query: { root: id, path: path && entry?.directory ? path : '.', limit: '20' } };
   if (key === 'stat' || key === 'content') {
     if (!path || !validPath(path) || (key === 'content' && (!object || entry.directory))) return 'apiSelectObject';
@@ -161,6 +162,8 @@ export function filledRequest(e: ApiEndpoint, choice: Choice, opt: Options): Req
     return { path: { id: share.id }, body: key === 'shareStats' ? undefined : { kind: share.kind, ...(key === 'shareAccess' ? { mode: opt.mode } : {}) } };
   }
   if (key === 'nasList') return { query: { offset: '0' } };
+  if ((key === 'nasBatchGet' || key === 'nasBatchCancel') && batch) return { path: { id: batch.id } };
+  if (key === 'nasBatchRetry' && batch?.itemId) return { path: { id: batch.id, item: batch.itemId } };
   if (key === 'nasSetGroup' && account && policy?.groups.includes(opt.entry) && opt.permission)
     return { path: { name: account.name }, body: { account_id: account.id, group: opt.entry, member: opt.permission === 'true' } };
   if (key === 'nasState' && account && opt.permission) return { path: { name: account.name }, body: { account_id: account.id, enabled: opt.permission === 'true' } };

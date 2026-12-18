@@ -232,3 +232,117 @@ func TestNASAccountBatchPreviewExecuteRetryAndCancel(t *testing.T) {
 	}
 	call("POST", "/api/v1/nas/account-batches/"+batch.ID+"/cancel", "", `{}`, 200)
 }
+
+func TestNASAccountBatchDynamicDSMGroupsValidation(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.directory, "passwd"), []byte("existing.user:x:1200:100:Existing:/home/existing.user:/bin/false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.directory, "group"), []byte("users:x:100:\ndept-a:x:65536:\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		target := r.Form.Get("api") + ":" + r.Form.Get("method")
+		var data any = map[string]any{}
+		switch target {
+		case "SYNO.API.Auth:login":
+			data = map[string]string{"sid": "batch-dsm-groups-sid"}
+		case "SYNO.API.Auth:logout":
+		case "SYNO.Core.Group:list":
+			data = map[string]any{
+				"groups": []map[string]string{
+					{"name": "administrators"},
+					{"name": "users"},
+					{"name": "temp-hidden"},
+					{"name": "dept-a"},
+				},
+				"total": 4,
+			}
+		default:
+			t.Errorf("unexpected DSM call %s", target)
+			w.WriteHeader(400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
+	}))
+	t.Cleanup(backend.Close)
+
+	cert := filepath.Join(f.directory, "batch-dsm-groups.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: backend.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(f.directory, "batch-dsm-groups-secret")
+	if err := os.WriteFile(secret, []byte("fake-dsm-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := f.cfg.Snapshot()
+	c.DataDirectory = filepath.Join(f.directory, "batch-dsm-groups-db")
+	c.PublicURL = "http://127.0.0.1:8787/"
+	c.NAS = &config.NAS{Server: "192.0.2.6:445", IdentityDirectory: f.directory, SessionMinutes: 60, MaxSessions: 8, MaxConnections: 2}
+	c.Administration = &config.Administration{
+		Users: []string{"nfm-admin-user"},
+		Accounts: &config.AccountManagement{
+			DSMURL:         backend.URL,
+			Username:       "fixture-manager",
+			PasswordFile:   secret,
+			CAFile:         cert,
+			GroupsSource:   "dsm",
+			ExcludedGroups: []string{"temp-hidden"},
+		},
+	}
+	s, err := New(c, f.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	call := func(method, endpoint, key, body string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, endpoint, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+f.adminKey)
+		if key != "" {
+			r.Header.Set("Idempotency-Key", key)
+		}
+		s.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d body=%s", method, endpoint, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	previewPayload := `{"items":[
+		{"username":"ok.user","password":"Pass123456!","groups":["dept-a"]},
+		{"username":"bad.excluded","password":"Pass123456!","groups":["temp-hidden"]},
+		{"username":"bad.builtin","password":"Pass123456!","groups":["administrators"]},
+		{"username":"bad.missing","password":"Pass123456!","groups":["ghost-group"]}
+	]}`
+	raw := call("POST", "/api/v1/nas/account-batches/preview", "", previewPayload, 200)
+	var preview struct {
+		Valid   bool                      `json:"valid"`
+		Ready   int                       `json:"ready"`
+		Blocked int                       `json:"blocked"`
+		Items   []accountBatchPreviewItem `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Valid || preview.Ready != 1 || preview.Blocked != 3 || len(preview.Items) != 4 {
+		t.Fatalf("unexpected dynamic groups batch preview: %+v", preview)
+	}
+	if preview.Items[0].Status != "ready" {
+		t.Fatalf("expected item 0 ready, got %+v", preview.Items[0])
+	}
+	for _, idx := range []int{1, 2, 3} {
+		if preview.Items[idx].Status != "blocked" || !strings.Contains(strings.Join(preview.Items[idx].Issues, ","), "invalid_group") {
+			t.Fatalf("expected item %d blocked with invalid_group, got %+v", idx, preview.Items[idx])
+		}
+	}
+
+	// 提交含非法群组的批次应返回 400 且不写入批次记录
+	call("POST", "/api/v1/nas/account-batches", "batch-bad-group-001", previewPayload, 400)
+}
+

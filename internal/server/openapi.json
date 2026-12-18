@@ -983,6 +983,13 @@
                     "user_prefix": {
                       "type": "string"
                     },
+                    "groups_source": {
+                      "type": "string",
+                      "enum": [
+                        "static",
+                        "dsm"
+                      ]
+                    },
                     "groups": {
                       "type": "array",
                       "items": {
@@ -1049,6 +1056,53 @@
           }
         },
         "description": "Requires explicitly delegated NAS administration access."
+      }
+    },
+    "/api/v1/nas/groups": {
+      "get": {
+        "summary": "List manageable local NAS groups",
+        "description": "Returns the currently manageable local DSM groups after applying built-in and configured exclusions.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "groups_source": {
+                      "type": "string",
+                      "enum": [
+                        "static",
+                        "dsm"
+                      ]
+                    },
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "groups_source",
+                    "groups"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Stable error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/nas/accounts": {
@@ -1260,10 +1314,73 @@
         },
         "responses": {
           "200": {
-            "description": "Preview validation result"
+            "description": "Preview validation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "valid": {
+                      "type": "boolean"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "ready": {
+                      "type": "integer"
+                    },
+                    "blocked": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer"
+                          },
+                          "username": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "issues": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "username",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "valid",
+                    "total",
+                    "ready",
+                    "blocked",
+                    "items"
+                  ]
+                }
+              }
+            }
           },
           "default": {
-            "description": "Stable error code"
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1306,10 +1423,120 @@
         },
         "responses": {
           "202": {
-            "description": "Batch accepted"
+            "description": "Batch accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "cancel_requested": {
+                      "type": "boolean"
+                    },
+                    "total_items": {
+                      "type": "integer"
+                    },
+                    "completed_items": {
+                      "type": "integer"
+                    },
+                    "failed_items": {
+                      "type": "integer"
+                    },
+                    "created_ms": {
+                      "type": "integer"
+                    },
+                    "updated_ms": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "cancel_requested",
+                    "total_items",
+                    "completed_items",
+                    "failed_items",
+                    "created_ms",
+                    "updated_ms",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Idempotent replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "cancel_requested": {
+                      "type": "boolean"
+                    },
+                    "total_items": {
+                      "type": "integer"
+                    },
+                    "completed_items": {
+                      "type": "integer"
+                    },
+                    "failed_items": {
+                      "type": "integer"
+                    },
+                    "created_ms": {
+                      "type": "integer"
+                    },
+                    "updated_ms": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "cancel_requested",
+                    "total_items",
+                    "completed_items",
+                    "failed_items",
+                    "created_ms",
+                    "updated_ms",
+                    "items"
+                  ]
+                }
+              }
+            }
           },
           "default": {
-            "description": "Stable error code"
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -1317,10 +1544,35 @@
         "summary": "List recent local NAS account onboarding batches",
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
           },
           "default": {
-            "description": "Stable error code"
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1340,10 +1592,67 @@
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "cancel_requested": {
+                      "type": "boolean"
+                    },
+                    "total_items": {
+                      "type": "integer"
+                    },
+                    "completed_items": {
+                      "type": "integer"
+                    },
+                    "failed_items": {
+                      "type": "integer"
+                    },
+                    "created_ms": {
+                      "type": "integer"
+                    },
+                    "updated_ms": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "cancel_requested",
+                    "total_items",
+                    "completed_items",
+                    "failed_items",
+                    "created_ms",
+                    "updated_ms",
+                    "items"
+                  ]
+                }
+              }
+            }
           },
           "default": {
-            "description": "Stable error code"
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1363,10 +1672,67 @@
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "cancel_requested": {
+                      "type": "boolean"
+                    },
+                    "total_items": {
+                      "type": "integer"
+                    },
+                    "completed_items": {
+                      "type": "integer"
+                    },
+                    "failed_items": {
+                      "type": "integer"
+                    },
+                    "created_ms": {
+                      "type": "integer"
+                    },
+                    "updated_ms": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "cancel_requested",
+                    "total_items",
+                    "completed_items",
+                    "failed_items",
+                    "created_ms",
+                    "updated_ms",
+                    "items"
+                  ]
+                }
+              }
+            }
           },
           "default": {
-            "description": "Stable error code"
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -1408,11 +1774,68 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Success"
+          "202": {
+            "description": "Retry accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "cancel_requested": {
+                      "type": "boolean"
+                    },
+                    "total_items": {
+                      "type": "integer"
+                    },
+                    "completed_items": {
+                      "type": "integer"
+                    },
+                    "failed_items": {
+                      "type": "integer"
+                    },
+                    "created_ms": {
+                      "type": "integer"
+                    },
+                    "updated_ms": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "cancel_requested",
+                    "total_items",
+                    "completed_items",
+                    "failed_items",
+                    "created_ms",
+                    "updated_ms",
+                    "items"
+                  ]
+                }
+              }
+            }
           },
           "default": {
-            "description": "Stable error code"
+            "description": "Stable error code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }

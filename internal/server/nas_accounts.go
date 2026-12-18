@@ -61,6 +61,96 @@ func (s *Server) accountAccess(w http.ResponseWriter, r *http.Request, operation
 	return auth, cfg, true
 }
 
+// resolveManagedGroups 根据 groups_source 返回当前可管理的群组列表（静态模式直接返回配置白名单，dsm 模式分页实时查询并过滤）。
+func (s *Server) resolveManagedGroups(ctx context.Context, session *nas.AdminSession, cfg *config.AccountManagement) ([]string, error) {
+	if cfg == nil {
+		return []string{}, nil
+	}
+	if !cfg.UsesDSMGroups() {
+		if len(cfg.Groups) == 0 {
+			return []string{}, nil
+		}
+		return slices.Clone(cfg.Groups), nil
+	}
+	if session == nil {
+		return nil, nas.ErrUnavailable
+	}
+	const (
+		limit    = 100
+		maxPages = 20
+	)
+	groups := []string{}
+	seen := map[string]bool{}
+	offset := 0
+	for pageIndex := 0; pageIndex < maxPages; pageIndex++ {
+		var page struct {
+			Groups []struct {
+				Name string `json:"name"`
+			} `json:"groups"`
+			Total int `json:"total"`
+		}
+		if err := session.Call(ctx, "SYNO.Core.Group", "list", map[string]any{
+			"type":   "local",
+			"offset": offset,
+			"limit":  limit,
+		}, &page); err != nil {
+			return nil, err
+		}
+		if page.Groups == nil || len(page.Groups) > limit {
+			return nil, nas.ErrUnavailable
+		}
+		if len(page.Groups) == 0 {
+			break
+		}
+		for _, item := range page.Groups {
+			key := strings.ToLower(item.Name)
+			if seen[key] || !cfg.AllowsGroupName(item.Name) {
+				continue
+			}
+			seen[key] = true
+			groups = append(groups, item.Name)
+		}
+		offset += len(page.Groups)
+		if (page.Total > 0 && offset >= page.Total) || (page.Total == 0 && len(page.Groups) < limit) {
+			break
+		}
+	}
+	slices.Sort(groups)
+	return groups, nil
+}
+
+func (s *Server) listNASGroups(w http.ResponseWriter, r *http.Request) {
+	_, cfg, ok := s.accountAccess(w, r, "read")
+	if !ok {
+		return
+	}
+	var (
+		groups []string
+		err    error
+	)
+	if cfg.UsesDSMGroups() {
+		ctx, stop := context.WithTimeout(r.Context(), 15*time.Second)
+		defer stop()
+		session, loginErr := s.accountAdmin.Login(ctx)
+		if loginErr != nil {
+			accountFailure(w, r, loginErr)
+			return
+		}
+		defer session.Close()
+		groups, err = s.resolveManagedGroups(ctx, session, cfg)
+		if err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+	} else {
+		groups, _ = s.resolveManagedGroups(r.Context(), nil, cfg)
+	}
+	send(w, http.StatusOK, map[string]any{
+		"groups_source": cfg.EffectiveGroupsSource(),
+		"groups":        groups,
+	})
+}
+
 func (s *Server) accountCapabilities(w http.ResponseWriter, r *http.Request) {
 	auth, cfg, ok := s.accountAccess(w, r, "read")
 	if !ok {
@@ -76,8 +166,24 @@ func (s *Server) accountCapabilities(w http.ResponseWriter, r *http.Request) {
 			aclRoots = append(aclRoots, map[string]string{"id": root.ID, "label": s.taskRootLabel(root.ID)})
 		}
 	}
+	groups := cfg.Groups
+	if cfg.UsesDSMGroups() {
+		ctx, stop := context.WithTimeout(r.Context(), 15*time.Second)
+		defer stop()
+		session, err := s.accountAdmin.Login(ctx)
+		if err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+		defer session.Close()
+		groups, err = s.resolveManagedGroups(ctx, session, cfg)
+		if err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+	}
 	send(w, http.StatusOK, map[string]any{"acl_roots": aclRoots, "backend": "synology_dsm", "user_prefix": cfg.UsersPrefix,
-		"operations": rights, "groups": cfg.Groups, "shares": cfg.Shares, "welcome_mail": cfg.WelcomeMail != nil,
+		"operations": rights, "groups_source": cfg.EffectiveGroupsSource(), "groups": groups, "shares": cfg.Shares, "welcome_mail": cfg.WelcomeMail != nil,
 		"welcome_mail_includes_password": cfg.WelcomeMail != nil && cfg.WelcomeMail.ShowPassword})
 }
 
@@ -342,13 +448,30 @@ func validInitialPassword(value string) bool {
 	return value != "" && len(value) <= 256 && !containsControl(value)
 }
 
-func allowedGroups(cfg *config.AccountManagement, input []string) bool {
-	if len(input) > len(cfg.Groups) {
+func allowedGroupsFromList(allowed []string, input []string) bool {
+	if len(input) > len(allowed) {
 		return false
 	}
 	seen := map[string]bool{}
 	for _, group := range input {
-		if seen[group] || !slices.Contains(cfg.Groups, group) {
+		if seen[group] || !slices.Contains(allowed, group) {
+			return false
+		}
+		seen[group] = true
+	}
+	return true
+}
+
+func allowedGroupsPrecheck(cfg *config.AccountManagement, input []string) bool {
+	if !cfg.UsesDSMGroups() {
+		return allowedGroupsFromList(cfg.Groups, input)
+	}
+	if len(input) > 64 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, group := range input {
+		if seen[group] || !cfg.AllowsGroupName(group) {
 			return false
 		}
 		seen[group] = true
@@ -368,7 +491,7 @@ func (s *Server) createNASAccount(w http.ResponseWriter, r *http.Request) {
 	key := accountKey(r)
 	if key == "" || !s.accountUserAllowed(cfg, input.Name) || !validInitialPassword(input.Password) ||
 		input.Email != "" && !nas.WelcomeRecipient(input.Email) || len(input.Description) > 240 || containsControl(input.Description) ||
-		!allowedGroups(cfg, input.Groups) {
+		!allowedGroupsPrecheck(cfg, input.Groups) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -417,6 +540,17 @@ func (s *Server) createNASAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close()
+	if cfg.UsesDSMGroups() && len(input.Groups) > 0 {
+		managedGroups, err := s.resolveManagedGroups(ctx, session, cfg)
+		if err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+		if !allowedGroupsFromList(managedGroups, input.Groups) {
+			fail(w, r, "invalid_request")
+			return
+		}
+	}
 	record := accountOpeningRecord{accountOpening: accountOpening{ID: store.ID(), Username: input.Name,
 		State: "needs_verification", Mail: "not_sent", At: time.Now().UnixMilli()}, RequestHash: fingerprintHash}
 	raw, err = s.saveAccountOpening(recordKey, "", record)

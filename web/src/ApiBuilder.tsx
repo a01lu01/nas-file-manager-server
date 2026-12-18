@@ -8,7 +8,7 @@ import { CopyValue } from './ApiCopy';
 const steps = {
   apiCalendar: ['roots', 'files', 'directories', 'registerUpload', 'uploadChunk', 'getUpload', 'completeUpload', 'stat', 'shareOptions', 'shareFile', 'revokeShare'],
   apiJobFlow: ['files', 'stat', 'copyJob', 'moveJob', 'deleteJob', 'job', 'cancelJob'],
-  apiAccountFlow: ['nasPolicy', 'nasOpen', 'nasOpenResult', 'nasList', 'nasGet', 'nasSetGroup', 'nasPermissions', 'nasSetPermission', 'nasAcl', 'nasSetAcl'],
+  apiAccountFlow: ['nasPolicy', 'nasGroups', 'nasOpen', 'nasOpenResult', 'nasBatchPreview', 'nasBatchCreate', 'nasBatches', 'nasBatchGet', 'nasBatchRetry', 'nasBatchCancel', 'nasList', 'nasGet', 'nasSetGroup', 'nasState', 'nasPermissions', 'nasSetPermission', 'nasAcl', 'nasSetAcl'],
 };
 export function GuideSteps({ t, select }: { t: Translate; select: (id: string) => void }) {
   const [flow, setFlow] = useState<keyof typeof steps>('apiCalendar');
@@ -36,6 +36,8 @@ function hint(id: string) { return extraHelp[id]; }
 export function focusFor(selection?: Choice) {
   if (selection?.prepareFolder) return 'directories';
   if (selection?.permissions) return 'nasSetPermission';
+  if (selection?.batch) return 'nasBatchGet';
+  if (selection?.endpoint === 'nas/groups') return 'nasGroups';
   if (selection?.account) return 'nasGet';
   if (selection?.acl) return 'nasSetAcl';
   if (selection?.policy) return 'nasPolicy';

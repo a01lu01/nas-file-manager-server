@@ -46,7 +46,11 @@ func (s *Server) setNASAccountGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if input.Member == nil || !slices.Contains(cfg.Groups, input.Group) || !s.accountUserAllowed(cfg, name) {
+	groupValid := slices.Contains(cfg.Groups, input.Group)
+	if cfg.UsesDSMGroups() {
+		groupValid = cfg.AllowsGroupName(input.Group)
+	}
+	if input.Member == nil || !groupValid || !s.accountUserAllowed(cfg, name) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -64,11 +68,24 @@ func (s *Server) setNASAccountGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, err := s.accountAdmin.Login(ctx)
-	if err == nil {
-		defer session.Close()
-		if err = s.ensureNotDSMAdministrator(ctx, session, account.Name); err == nil {
-			account, err = s.changeAccountGroup(ctx, session, cfg, account, input.Group, *input.Member)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	defer session.Close()
+	if cfg.UsesDSMGroups() {
+		managedGroups, groupErr := s.resolveManagedGroups(ctx, session, cfg)
+		if groupErr != nil {
+			accountFailure(w, r, groupErr)
+			return
 		}
+		if !slices.Contains(managedGroups, input.Group) {
+			fail(w, r, "invalid_request")
+			return
+		}
+	}
+	if err = s.ensureNotDSMAdministrator(ctx, session, account.Name); err == nil {
+		account, err = s.changeAccountGroup(ctx, session, cfg, account, input.Group, *input.Member)
 	}
 	if err != nil {
 		accountFailure(w, r, err)
@@ -193,9 +210,22 @@ func shareACL(ctx context.Context, session *nas.AdminSession, share string) ([]j
 	return response.Permissions, nil
 }
 
-func (s *Server) configuredACLSubject(cfg *config.AccountManagement, in shareAccessEntry) bool {
+func (s *Server) configuredACLSubject(cfg *config.AccountManagement, managedGroups []string, in shareAccessEntry) bool {
 	return in.Type == "user" && s.accountUserAllowed(cfg, in.Name) ||
-		in.Type == "group" && slices.Contains(cfg.Groups, in.Name)
+		in.Type == "group" && slices.Contains(managedGroups, in.Name)
+}
+
+func (s *Server) precheckACLSubject(cfg *config.AccountManagement, in shareAccessEntry) bool {
+	if in.Type == "user" {
+		return s.accountUserAllowed(cfg, in.Name)
+	}
+	if in.Type == "group" {
+		if cfg.UsesDSMGroups() {
+			return cfg.AllowsGroupName(in.Name)
+		}
+		return slices.Contains(cfg.Groups, in.Name)
+	}
+	return false
 }
 
 func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +254,7 @@ func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &input) {
 			return
 		}
-		if !s.configuredACLSubject(cfg, input.Entry) || !slices.Contains([]string{"ro", "rw", "na"}, input.Entry.Permission) ||
+		if !s.precheckACLSubject(cfg, input.Entry) || !slices.Contains([]string{"ro", "rw", "na"}, input.Entry.Permission) ||
 			!validVideoToken(input.Revision, 64) {
 			fail(w, r, "invalid_request")
 			return
@@ -242,6 +272,15 @@ func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close()
+	managedGroups, err := s.resolveManagedGroups(ctx, session, cfg)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	if r.Method == http.MethodPost && input.Entry.Type == "group" && !slices.Contains(managedGroups, input.Entry.Name) {
+		fail(w, r, "invalid_request")
+		return
+	}
 	if r.Method == http.MethodPost && input.Entry.Type == "user" {
 		if err := s.ensureNotDSMAdministrator(ctx, session, input.Entry.Name); err != nil {
 			accountFailure(w, r, err)
@@ -289,7 +328,7 @@ func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := []shareAccessEntry{}
 	for _, item := range entries {
-		if s.configuredACLSubject(cfg, item) {
+		if s.configuredACLSubject(cfg, managedGroups, item) {
 			visible = append(visible, item)
 		}
 	}

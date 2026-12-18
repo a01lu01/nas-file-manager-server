@@ -96,7 +96,31 @@ func (s *Server) isProtectedAccountName(cfg *config.AccountManagement, name stri
 	return false
 }
 
-func (s *Server) previewAccountBatchItems(cfg *config.AccountManagement, items []accountBatchEntryInput) ([]accountBatchPreviewItem, int, int) {
+func (s *Server) resolveBatchGroups(ctx context.Context, cfg *config.AccountManagement, items []accountBatchEntryInput) ([]string, error) {
+	if !cfg.UsesDSMGroups() {
+		return cfg.Groups, nil
+	}
+	needGroups := false
+	for _, item := range items {
+		if len(item.Groups) > 0 {
+			needGroups = true
+			break
+		}
+	}
+	if !needGroups {
+		return []string{}, nil
+	}
+	queryCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	session, err := s.accountAdmin.Login(queryCtx)
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	return s.resolveManagedGroups(queryCtx, session, cfg)
+}
+
+func (s *Server) previewAccountBatchItems(cfg *config.AccountManagement, items []accountBatchEntryInput, managedGroups []string) ([]accountBatchPreviewItem, int, int) {
 	seenNames := map[string]bool{}
 	results := make([]accountBatchPreviewItem, 0, len(items))
 	readyCount, blockedCount := 0, 0
@@ -131,7 +155,7 @@ func (s *Server) previewAccountBatchItems(cfg *config.AccountManagement, items [
 		if len(item.Description) > 240 || containsControl(item.Description) {
 			issues = append(issues, "invalid_description")
 		}
-		if !allowedGroups(cfg, item.Groups) {
+		if !allowedGroupsFromList(managedGroups, item.Groups) {
 			issues = append(issues, "invalid_group")
 		}
 		if !allowedBatchShares(cfg, item.Shares) {
@@ -170,7 +194,12 @@ func (s *Server) previewNASAccountBatch(w http.ResponseWriter, r *http.Request) 
 	if !s.checkBatchItemOperationPermissions(w, r, auth, cfg, input.Items) {
 		return
 	}
-	results, readyCount, blockedCount := s.previewAccountBatchItems(cfg, input.Items)
+	managedGroups, err := s.resolveBatchGroups(r.Context(), cfg, input.Items)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	results, readyCount, blockedCount := s.previewAccountBatchItems(cfg, input.Items, managedGroups)
 	send(w, http.StatusOK, map[string]any{
 		"valid":   blockedCount == 0,
 		"total":   len(results),
@@ -264,8 +293,13 @@ func (s *Server) createNASAccountBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 新建批次前执行全量预检，拦截时不写入幽灵记录。
-	_, _, blocked := s.previewAccountBatchItems(cfg, input.Items)
+	// 新建批次前执行全量预检（dsm 模式下单次拉取实时群组），拦截时不写入幽灵记录。
+	managedGroups, err := s.resolveBatchGroups(r.Context(), cfg, input.Items)
+	if err != nil {
+		accountFailure(w, r, err)
+		return
+	}
+	_, _, blocked := s.previewAccountBatchItems(cfg, input.Items, managedGroups)
 	if blocked > 0 {
 		fail(w, r, "invalid_request")
 		return

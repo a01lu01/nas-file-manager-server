@@ -124,6 +124,7 @@
   ]
  ],
  "GET nas/accounts/capabilities": [],
+ "GET nas/groups": [],
  "GET nas/accounts": [
   [
    "q",

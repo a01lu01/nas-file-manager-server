@@ -328,3 +328,181 @@ func TestNASAccountGuardrailsPaginationAndAccountOnlyApp(t *testing.T) {
 	req("POST", "/api/v1/nas/accounts", createdApp.Key, `{"username":"newuser","password":"Pass123456"}`, 403)
 	req("GET", "/api/v1/files?root=test&path=.", createdApp.Key, "", 403)
 }
+
+func TestNASDynamicGroupsSourcePaginationAndValidation(t *testing.T) {
+	f := newFixture(t)
+	passwdPath := filepath.Join(f.directory, "passwd")
+	groupPath := filepath.Join(f.directory, "group")
+	passwdLines := []string{"existing.staff:x:1200:100:Existing:/home/existing.staff:/bin/false"}
+	groupMembers := map[string][]string{"dept-000": {}, "dept-101": {}}
+	writeGroups := func() {
+		lines := []string{"users:x:100:"}
+		gid := 65536
+		for name, members := range groupMembers {
+			lines = append(lines, fmt.Sprintf("%s:x:%d:%s", name, gid, strings.Join(members, ",")))
+			gid++
+		}
+		if err := os.WriteFile(groupPath, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := os.WriteFile(passwdPath, []byte(strings.Join(passwdLines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeGroups()
+
+	// 构造 106 个 DSM 本地群组（含 4 个内置系统组、1 个 excluded_groups 屏蔽组、101 个业务组），验证分页读取超过 100 组。
+	allGroups := []string{"administrators", "users", "http", "root", "temp-hidden"}
+	for i := 0; i <= 101; i++ {
+		allGroups = append(allGroups, fmt.Sprintf("dept-%03d", i))
+	}
+	createCalls := 0
+	nextUID := 1300
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		target := r.Form.Get("api") + ":" + r.Form.Get("method")
+		var data any = map[string]any{}
+		switch target {
+		case "SYNO.API.Auth:login":
+			data = map[string]string{"sid": "dsm-groups-sid"}
+		case "SYNO.API.Auth:logout":
+		case "SYNO.Core.Group:list":
+			if r.Form.Get("version") != "1" {
+				t.Errorf("expected SYNO.Core.Group:list version=1, got %q", r.Form.Get("version"))
+			}
+			offset, limit := 0, 100
+			_, _ = fmt.Sscanf(r.Form.Get("offset"), "%d", &offset)
+			_, _ = fmt.Sscanf(r.Form.Get("limit"), "%d", &limit)
+			page := []map[string]string{}
+			for i := offset; i < len(allGroups) && i < offset+limit; i++ {
+				page = append(page, map[string]string{"name": allGroups[i]})
+			}
+			data = map[string]any{"groups": page, "total": len(allGroups)}
+		case "SYNO.Core.Group.Member:list":
+			data = map[string]any{"users": []map[string]string{{"name": "admin"}}}
+		case "SYNO.Core.User:create":
+			createCalls++
+			var name string
+			_ = json.Unmarshal([]byte(r.Form.Get("name")), &name)
+			nextUID++
+			passwdLines = append(passwdLines, fmt.Sprintf("%s:x:%d:100:Staff:/home/%s:/bin/false", name, nextUID, name))
+			if err := os.WriteFile(passwdPath, []byte(strings.Join(passwdLines, "\n")+"\n"), 0600); err != nil {
+				t.Error(err)
+			}
+		case "SYNO.Core.Group.Member:add":
+			var group string
+			var members []string
+			_ = json.Unmarshal([]byte(r.Form.Get("group")), &group)
+			_ = json.Unmarshal([]byte(r.Form.Get("member")), &members)
+			groupMembers[group] = append(groupMembers[group], members...)
+			writeGroups()
+		default:
+			t.Errorf("unexpected DSM call %s", target)
+			w.WriteHeader(400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
+	}))
+	t.Cleanup(backend.Close)
+
+	cert := filepath.Join(f.directory, "dsm-groups.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: backend.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(f.directory, "dsm-groups-secret")
+	if err := os.WriteFile(secret, []byte("fake-dsm-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := f.cfg.Snapshot()
+	c.DataDirectory = filepath.Join(f.directory, "dsm-groups-db")
+	c.PublicURL = "http://127.0.0.1:8787/"
+	c.NAS = &config.NAS{Server: "192.0.2.6:445", IdentityDirectory: f.directory, SessionMinutes: 60, MaxSessions: 8, MaxConnections: 2}
+	c.Administration = &config.Administration{
+		Users: []string{"nfm-admin-user"},
+		Accounts: &config.AccountManagement{
+			DSMURL:         backend.URL,
+			Username:       "fixture-manager",
+			PasswordFile:   secret,
+			CAFile:         cert,
+			GroupsSource:   "dsm",
+			ExcludedGroups: []string{"temp-hidden"},
+		},
+	}
+	s, err := New(c, f.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	call := func(method, endpoint, key, body string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, endpoint, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+f.adminKey)
+		if key != "" {
+			r.Header.Set("Idempotency-Key", key)
+		}
+		s.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d body=%s", method, endpoint, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	// 1. GET /api/v1/nas/groups 实时分页返回 102 个业务群组并排除内置组与 excluded_groups
+	var grpResp struct {
+		GroupsSource string   `json:"groups_source"`
+		Groups       []string `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(call("GET", "/api/v1/nas/groups", "", "", 200)), &grpResp); err != nil {
+		t.Fatal(err)
+	}
+	if grpResp.GroupsSource != "dsm" || len(grpResp.Groups) != 102 || grpResp.Groups[0] != "dept-000" || grpResp.Groups[101] != "dept-101" {
+		t.Fatalf("unexpected dynamic groups response: source=%q count=%d", grpResp.GroupsSource, len(grpResp.Groups))
+	}
+	for _, forbidden := range []string{"administrators", "users", "http", "root", "temp-hidden"} {
+		for _, got := range grpResp.Groups {
+			if strings.EqualFold(got, forbidden) {
+				t.Fatalf("forbidden group %q leaked in GET /api/v1/nas/groups", forbidden)
+			}
+		}
+	}
+
+	// 2. GET /api/v1/nas/accounts/capabilities 同步返回 groups_source="dsm" 与实时群组
+	var capResp struct {
+		GroupsSource string   `json:"groups_source"`
+		Groups       []string `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(call("GET", "/api/v1/nas/accounts/capabilities", "", "", 200)), &capResp); err != nil {
+		t.Fatal(err)
+	}
+	if capResp.GroupsSource != "dsm" || len(capResp.Groups) != 102 {
+		t.Fatalf("unexpected capabilities groups: source=%q count=%d", capResp.GroupsSource, len(capResp.Groups))
+	}
+
+	// 3. 开户时传入内置组、排除组、不存在群组均在建号前拦截（绝不调用 SYNO.Core.User:create）
+	for i, badGroup := range []string{"administrators", "users", "temp-hidden", "nonexistent-group"} {
+		body := fmt.Sprintf(`{"username":"new.user%d","password":"Pass123456!","groups":[%q]}`, i, badGroup)
+		call("POST", "/api/v1/nas/accounts", fmt.Sprintf("open-bad-group-%d", i), body, 400)
+	}
+	if createCalls != 0 {
+		t.Fatalf("expected 0 user create calls for invalid groups, got %d", createCalls)
+	}
+
+	// 4. 传入第二页中的合法实时群组 dept-101 成功建号并加组
+	call("POST", "/api/v1/nas/accounts", "open-valid-group-001", `{"username":"new.valid","password":"Pass123456!","groups":["dept-101"]}`, 201)
+	if createCalls != 1 {
+		t.Fatalf("expected 1 user create call, got %d", createCalls)
+	}
+
+	// 5. 调动改组接口拦截非法组并放行合法实时组
+	var existing nasAccount
+	if err := json.Unmarshal([]byte(call("GET", "/api/v1/nas/accounts/existing.staff", "", "", 200)), &existing); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/v1/nas/accounts/existing.staff/group", "", fmt.Sprintf(`{"account_id":%q,"group":"temp-hidden","member":true}`, existing.ID), 400)
+	call("POST", "/api/v1/nas/accounts/existing.staff/group", "", fmt.Sprintf(`{"account_id":%q,"group":"nonexistent","member":true}`, existing.ID), 400)
+	call("POST", "/api/v1/nas/accounts/existing.staff/group", "", fmt.Sprintf(`{"account_id":%q,"group":"dept-000","member":true}`, existing.ID), 200)
+}
+

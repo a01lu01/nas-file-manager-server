@@ -53,7 +53,7 @@ func (s *Server) aclAllowed(actor config.Principal, name, root string) bool {
 	}
 	return actor.Kind == "administrator" ||
 		strings.HasPrefix(actor.ID, "nas-") && s.settingsUser(name) ||
-		actor.Kind == "application" && slices.Contains(cfg.Applications[actor.ID], "permissions")
+		actor.Kind == "application" && slices.Contains(s.applicationAccountOperations(cfg, actor), "permissions")
 }
 
 func aclRuleSignature(rules []nasACLRule) string {
@@ -295,6 +295,11 @@ func (x *execution) applyNASACL() error {
 		return err
 	}
 	defer session.Close()
+	if change.OwnerType == "user" {
+		if err := x.server.ensureNotDSMAdministrator(x.ctx, session, change.OwnerName); err != nil {
+			return os.ErrPermission
+		}
+	}
 	base := cfg.ACLRoots[x.request.RootID]
 	startACL, err := readNASACL(x.ctx, session, path.Join(base, x.request.Source), initial)
 	if err != nil {

@@ -153,12 +153,13 @@ type Grant struct {
 }
 
 type Principal struct {
-	ShowMounts bool    `json:"-"` // Runtime-only visibility for managed application keys.
-	ID         string  `json:"id"`
-	Kind       string  `json:"kind"`
-	KeySHA256  string  `json:"key_sha256"`
-	Enabled    bool    `json:"enabled"`
-	Grants     []Grant `json:"grants"`
+	ShowMounts        bool     `json:"-"` // Runtime-only visibility for managed application keys.
+	AccountOperations []string `json:"-"` // 运行时注入的受管应用账号管理权限。
+	ID                string   `json:"id"`
+	Kind              string   `json:"kind"`
+	KeySHA256         string   `json:"key_sha256"`
+	Enabled           bool     `json:"enabled"`
+	Grants            []Grant  `json:"grants"`
 }
 
 func (c Config) Snapshot() Config {
@@ -184,6 +185,7 @@ func (c Config) Snapshot() Config {
 		policy.MonitorMounts = slices.Clone(policy.MonitorMounts)
 		if manager := policy.Accounts; manager != nil {
 			accounts := *manager
+			accounts.ProtectedUsers = slices.Clone(accounts.ProtectedUsers)
 			accounts.Groups = slices.Clone(accounts.Groups)
 			accounts.Shares = slices.Clone(accounts.Shares)
 			accounts.ACLRoots = maps.Clone(accounts.ACLRoots)
@@ -260,6 +262,7 @@ func (c Config) Snapshot() Config {
 		copy.UploadEvents = &events
 	}
 	for i := range copy.Principals {
+		copy.Principals[i].AccountOperations = slices.Clone(c.Principals[i].AccountOperations)
 		copy.Principals[i].Grants = slices.Clone(c.Principals[i].Grants)
 		for j := range copy.Principals[i].Grants {
 			copy.Principals[i].Grants[j].Permissions = slices.Clone(c.Principals[i].Grants[j].Permissions)

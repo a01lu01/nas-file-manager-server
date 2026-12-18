@@ -14,12 +14,14 @@ export interface ApiRoot {
 }
 export interface Grant { root_id: string; permissions: string[] }
 export interface MountPolicy { permissions: string[]; overrides: Grant[] }
-export interface Application { mount_policy?: MountPolicy; id: string; label: string; enabled: boolean; show_mounts?: boolean; managed: boolean; grants: Grant[] | null }
+export interface Application { mount_policy?: MountPolicy; id: string; label: string; enabled: boolean; show_mounts?: boolean; managed: boolean; grants: Grant[] | null; account_operations?: string[] }
 export interface Registry {
   applications: Application[];
   roots: ApiRoot[];
   browse_only?: ApiRoot[];
   account_operations?: Record<string, string[]>;
+  account_management_enabled?: boolean;
+  allowed_account_operations?: string[];
   revision: string;
   version: string;
   build: string;
@@ -131,6 +133,12 @@ export function reviewDraft(before: Application, local: Application, remote?: Ap
     changes.push({ field: 'root · ' + id, before: old, local: mine, remote: next,
       chooseLocal: draft => ({ ...draft, grants: replace(draft, local) }) });
     merged.grants = replace(merged, remote);
+  }
+  const [oldOps, mineOps, nextOps] = [before, local, remote].map(a => [...(a.account_operations ?? [])].sort().join(', '));
+  if (oldOps !== nextOps && mineOps !== nextOps) {
+    changes.push({ field: 'account_operations', before: oldOps, local: mineOps, remote: nextOps,
+      chooseLocal: draft => ({ ...draft, account_operations: local.account_operations }) });
+    merged.account_operations = remote.account_operations;
   }
   return { changes, merged };
 }

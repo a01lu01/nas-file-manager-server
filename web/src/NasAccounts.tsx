@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { FolderLock, Search, ShieldCheck, UserCog, UserPlus, Users, X } from 'lucide-react';
+import { FolderLock, ListChecks, RefreshCw, RotateCcw, Search, ShieldCheck, StopCircle, UserCog, UserPlus, Users, X } from 'lucide-react';
 import { post, query, reason, request } from './api';
 import { NasFileACL, type ACLRoot } from './NasFileACL';
 import { Empty, ErrorMessage, Modal } from './components';
@@ -11,6 +11,40 @@ interface AccountPage { items: Account[]; next_offset?: number }
 interface Opening { state: string; account?: Account; mail: string; error_code?: string }
 interface ACLEntry { name: string; type: 'user' | 'group'; permission: string }
 interface ACL { revision: string; entries: ACLEntry[] }
+interface BatchShareInput { share: string; permission: string }
+interface BatchEntryInput { username: string; password: string; email?: string; description?: string; groups?: string[]; shares?: BatchShareInput[] }
+interface BatchPreviewItem { index: number; username: string; status: 'ready' | 'blocked'; issues?: string[] }
+interface BatchPreviewResult { valid: boolean; total: number; ready: number; blocked: number; items: BatchPreviewItem[] }
+interface BatchItem {
+  id: string;
+  batch_id: string;
+  position: number;
+  username: string;
+  email?: string;
+  description?: string;
+  groups?: string[];
+  shares?: BatchShareInput[];
+  state: string;
+  account_id?: string;
+  account_step: string;
+  groups_step: string;
+  shares_step: string;
+  mail_step: string;
+  error_code?: string;
+  created_ms: number;
+  updated_ms: number;
+}
+interface AccountBatch {
+  id: string;
+  state: string;
+  cancel_requested: boolean;
+  total_items: number;
+  completed_items: number;
+  failed_items: number;
+  created_ms: number;
+  updated_ms: number;
+  items?: BatchItem[];
+}
 
 export default function NasAccounts({ t }: { t: Translate }) {
   const [capabilities, setCapabilities] = useState<Capabilities>();
@@ -21,6 +55,8 @@ export default function NasAccounts({ t }: { t: Translate }) {
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
   const [create, setCreate] = useState(false);
+  const [batchCreate, setBatchCreate] = useState(false);
+  const [batchReload, setBatchReload] = useState(0);
   const [edit, setEdit] = useState<Account>();
   const [share, setShare] = useState('');
   const [opening, setOpening] = useState<Opening>();
@@ -68,17 +104,27 @@ export default function NasAccounts({ t }: { t: Translate }) {
                   <h3>{t('nasAccounts')}</h3>
                 </div>
               </div>
-              <button
-                className="primary"
-                type="button"
-                onClick={() => {
-                  setOpening(undefined);
-                  setCreate(true);
-                }}
-              >
-                <UserPlus size={16} aria-hidden="true" />
-                {t('nasAccountCreate')}
-              </button>
+              <div className="settings-badge-row">
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => setBatchCreate(true)}
+                >
+                  <ListChecks size={16} aria-hidden="true" />
+                  {t('nasBatchCreate')}
+                </button>
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={() => {
+                    setOpening(undefined);
+                    setCreate(true);
+                  }}
+                >
+                  <UserPlus size={16} aria-hidden="true" />
+                  {t('nasAccountCreate')}
+                </button>
+              </div>
             </div>
 
             <div className="settings-card-body">
@@ -217,6 +263,7 @@ export default function NasAccounts({ t }: { t: Translate }) {
             </section>
           ) : null}
 
+          <BatchList reload={batchReload} t={t} onUpdated={refresh} />
           {capabilities.acl_roots?.length ? <NasFileACL roots={capabilities.acl_roots} groups={capabilities.groups ?? []} t={t} /> : null}
           {create ? (
             <OpenAccount
@@ -226,6 +273,17 @@ export default function NasAccounts({ t }: { t: Translate }) {
               done={result => {
                 setOpening(result);
                 setCreate(false);
+                refresh();
+              }}
+            />
+          ) : null}
+          {batchCreate ? (
+            <BatchOnboarding
+              t={t}
+              close={() => setBatchCreate(false)}
+              done={() => {
+                setBatchCreate(false);
+                setBatchReload(value => value + 1);
                 refresh();
               }}
             />
@@ -304,7 +362,7 @@ function OpenAccount({ capabilities, t, close, done }: { capabilities: Capabilit
       <form className="settings-modal-form" onSubmit={submit}>
         <label className="settings-field">
           <span>{t('username')}</span>
-          <input name="username" required maxLength={64} autoComplete="off" placeholder={capabilities.user_prefix} />
+          <input name="username" required maxLength={64} autoComplete="off" placeholder={capabilities.user_prefix || t('nasUsernamePlaceholder')} />
         </label>
         <label className="settings-field">
           <span>{t('password')}</span>
@@ -523,5 +581,291 @@ function SharePermissions({ name, t, close }: { name: string; t: Translate; clos
         <Empty loading>{t('loading')}</Empty>
       )}
     </Modal>
+  );
+}
+
+function parseBatchRows(raw: string): BatchEntryInput[] {
+  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const entries: BatchEntryInput[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cols = (lines[i].includes('\t') ? lines[i].split('\t') : lines[i].split(',')).map(c => c.trim());
+    if (i === 0 && cols[0]?.toLowerCase() === 'username') continue;
+    const [username = '', password = '', email = '', description = '', groupsRaw = '', sharesRaw = ''] = cols;
+    const groups = groupsRaw ? groupsRaw.split(/[;|]/).map(item => item.trim()).filter(Boolean) : [];
+    const shares: BatchShareInput[] = sharesRaw
+      ? sharesRaw.split(/[;|]/).map(item => item.trim()).filter(Boolean).map(pair => {
+          const [shareName, perm] = pair.split(':').map(part => part.trim());
+          return { share: shareName, permission: perm || 'ro' };
+        })
+      : [];
+    entries.push({ username, password, email, description, groups, shares });
+  }
+  return entries;
+}
+
+function BatchOnboarding({ t, close, done }: { t: Translate; close: () => void; done: (batch: AccountBatch) => void }) {
+  const [raw, setRaw] = useState('');
+  const [preview, setPreview] = useState<BatchPreviewResult>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const idempotencyKey = useRef('');
+
+  async function runPreview() {
+    if (busy) return;
+    const items = parseBatchRows(raw);
+    if (!items.length) {
+      setError('invalid_request');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await post<BatchPreviewResult>('nas/account-batches/preview', { items });
+      setPreview(result);
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitBatch() {
+    if (busy || !preview?.valid) return;
+    const items = parseBatchRows(raw);
+    if (!items.length) return;
+    if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+    setBusy(true);
+    setError('');
+    try {
+      const batch = await post<AccountBatch>('nas/account-batches', { items }, undefined, idempotencyKey.current);
+      done(batch);
+    } catch (failure) {
+      const code = reason(failure);
+      setError(code);
+      if (['permission_denied', 'invalid_request', 'idempotency_conflict'].includes(code)) idempotencyKey.current = '';
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={t('nasBatchTitle')} t={t} busy={busy} onClose={close}>
+      <div className="settings-modal-form">
+        <p className="muted">{t('nasBatchHint')}</p>
+        <label className="settings-field">
+          <textarea
+            rows={6}
+            value={raw}
+            placeholder={t('nasBatchPlaceholder')}
+            onChange={event => {
+              setRaw(event.target.value);
+              setPreview(undefined);
+              idempotencyKey.current = '';
+            }}
+          />
+        </label>
+        {preview ? (
+          <div className="settings-modal-group">
+            <p className="notice settings-item-notice" role="status">
+              {t('nasBatchSummary', { total: preview.total, ready: preview.ready, blocked: preview.blocked })}
+            </p>
+            <ul className="settings-account-list">
+              {preview.items.map(item => (
+                <li className="settings-account-row" key={item.index + ':' + item.username}>
+                  <div className="settings-account-meta">
+                    <strong>#{item.index + 1} · {item.username || '—'}</strong>
+                    <div className="settings-badge-row">
+                      <span className="settings-badge">{t('nasBatchStatus_' + item.status)}</span>
+                      {(item.issues ?? []).map(issue => (
+                        <span className="settings-badge" key={issue}>{t('nasBatchIssue_' + issue)}</span>
+                      ))}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {error ? <ErrorMessage t={t} code={error} /> : null}
+        <div className="modal-actions">
+          <button type="button" className="button" disabled={busy} onClick={close}>{t('cancel')}</button>
+          <button type="button" className="button" disabled={busy || !raw.trim()} onClick={() => { void runPreview(); }}>
+            {t('nasBatchPreview')}
+          </button>
+          <button type="button" className="primary" disabled={busy || !preview?.valid} onClick={() => { void submitBatch(); }}>
+            {t(busy ? 'busy' : 'nasBatchSubmit')}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function BatchList({ reload, t, onUpdated }: { reload: number; t: Translate; onUpdated: () => void }) {
+  const [batches, setBatches] = useState<AccountBatch[]>();
+  const [expanded, setExpanded] = useState<Record<string, AccountBatch>>({});
+  const [retryPasswords, setRetryPasswords] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<{ items: AccountBatch[] }>('nas/account-batches', { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) { setBatches(value.items ?? []); setError(''); } })
+      .catch(failure => { if (!controller.signal.aborted) setError(reason(failure)); });
+    return () => controller.abort();
+  }, [reload, tick]);
+
+  const hasActive = (batches ?? []).some(batch => ['queued', 'running', 'stopping'].includes(batch.state));
+  useEffect(() => {
+    if (!hasActive) return;
+    const timer = window.setTimeout(() => setTick(value => value + 1), 2500);
+    return () => window.clearTimeout(timer);
+  }, [hasActive, tick]);
+
+  async function loadDetail(batchId: string) {
+    try {
+      const detail = await request<AccountBatch>('nas/account-batches/' + encodeURIComponent(batchId));
+      setExpanded(prev => ({ ...prev, [batchId]: detail }));
+    } catch (failure) {
+      setError(reason(failure));
+    }
+  }
+
+  async function cancelBatch(batchId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const detail = await post<AccountBatch>('nas/account-batches/' + encodeURIComponent(batchId) + '/cancel', {});
+      setExpanded(prev => ({ ...prev, [batchId]: detail }));
+      setTick(value => value + 1);
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retryItem(batchId: string, item: BatchItem) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const password = retryPasswords[item.id] ?? '';
+      const payload = password ? { password } : {};
+      const detail = await post<AccountBatch>(
+        'nas/account-batches/' + encodeURIComponent(batchId) + '/items/' + encodeURIComponent(item.id) + '/retry',
+        payload,
+      );
+      setExpanded(prev => ({ ...prev, [batchId]: detail }));
+      setRetryPasswords(prev => { const next = { ...prev }; delete next[item.id]; return next; });
+      setTick(value => value + 1);
+      onUpdated();
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!batches?.length && !error) return null;
+
+  return (
+    <section className="settings-card">
+      <div className="settings-card-header">
+        <div className="settings-card-title">
+          <ListChecks size={18} aria-hidden="true" />
+          <div><h3>{t('nasBatchHistory')}</h3></div>
+        </div>
+        <button type="button" className="button" disabled={busy} onClick={() => setTick(value => value + 1)}>
+          <RefreshCw size={15} aria-hidden="true" />
+          {t('refresh')}
+        </button>
+      </div>
+      <div className="settings-card-body">
+        {error ? <ErrorMessage code={error} t={t} /> : null}
+        {batches?.length ? (
+          <ul className="settings-account-list">
+            {batches.map(batch => {
+              const detail = expanded[batch.id];
+              const active = ['queued', 'running', 'stopping'].includes(batch.state);
+              return (
+                <li className="settings-account-row" key={batch.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.6rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div className="settings-account-meta">
+                      <strong>{t('nasBatchState_' + batch.state)}</strong>
+                      <span className="muted">
+                        {t('nasBatchProgress', { completed: batch.completed_items, total: batch.total_items, failed: batch.failed_items })}
+                      </span>
+                    </div>
+                    <div className="settings-badge-row">
+                      {active ? (
+                        <button type="button" className="button" disabled={busy} onClick={() => { void cancelBatch(batch.id); }}>
+                          <StopCircle size={15} aria-hidden="true" />
+                          {t('nasBatchCancel')}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() => {
+                          if (detail) {
+                            setExpanded(prev => { const next = { ...prev }; delete next[batch.id]; return next; });
+                          } else {
+                            void loadDetail(batch.id);
+                          }
+                        }}
+                      >
+                        {t(detail ? 'nasBatchHideDetails' : 'nasBatchDetails')}
+                      </button>
+                    </div>
+                  </div>
+                  {detail?.items?.length ? (
+                    <ul className="settings-account-list">
+                      {detail.items.map(item => (
+                        <li className="settings-account-row" key={item.id}>
+                          <div className="settings-account-meta">
+                            <strong>{item.username}</strong>
+                            <div className="settings-badge-row">
+                              <span className="settings-badge">{t('nasBatchState_' + item.state)}</span>
+                              <span className="settings-badge">{t('nasBatchStepAccount')}: {item.account_step}</span>
+                              <span className="settings-badge">{t('nasBatchStepGroups')}: {item.groups_step}</span>
+                              <span className="settings-badge">{t('nasBatchStepShares')}: {item.shares_step}</span>
+                              <span className="settings-badge">{t('nasBatchStepMail')}: {item.mail_step}</span>
+                              {item.error_code ? <span className="settings-badge">{item.error_code}</span> : null}
+                            </div>
+                          </div>
+                          {(item.state === 'failed' || item.state === 'stopped') ? (
+                            <div className="settings-badge-row">
+                              {item.account_step !== 'completed' ? (
+                                <input
+                                  type="password"
+                                  autoComplete="new-password"
+                                  placeholder={t('nasBatchRetryPassword')}
+                                  value={retryPasswords[item.id] ?? ''}
+                                  onChange={event => setRetryPasswords(prev => ({ ...prev, [item.id]: event.target.value }))}
+                                />
+                              ) : null}
+                              <button type="button" className="button" disabled={busy} onClick={() => { void retryItem(batch.id, item); }}>
+                                <RotateCcw size={14} aria-hidden="true" />
+                                {t('nasBatchRetry')}
+                              </button>
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <Empty>{t('nasBatchEmpty')}</Empty>
+        )}
+      </div>
+    </section>
   );
 }

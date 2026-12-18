@@ -105,3 +105,31 @@ func TestTrustedOriginsValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountManagementOptionalPrefixProtectedUsersAndOperations(t *testing.T) {
+	acct := &AccountManagement{
+		Username:       "nfm-acct-svc",
+		UsersPrefix:    "",
+		ProtectedUsers: []string{"ceo", "IT-Backup"},
+	}
+	for _, allowed := range []string{"zhangsan", "li.si", "wang_wu", "chen-01"} {
+		if !acct.AllowsUser(allowed) {
+			t.Fatalf("expected %q to be allowed when user_prefix is empty", allowed)
+		}
+	}
+	for _, blocked := range []string{"admin", "ADMIN", "guest", "root", "nfm-acct-svc", "ceo", "CEO", "it-backup"} {
+		if acct.AllowsUser(blocked) {
+			t.Fatalf("expected protected or builtin user %q to be blocked", blocked)
+		}
+	}
+
+	if !ValidAccountOperations([]string{"read", "create", "groups", "permissions", "profile", "credentials", "state"}) {
+		t.Fatal("expected all known account operations to be valid")
+	}
+	if !ValidAccountOperations(nil) || !ValidAccountOperations([]string{}) {
+		t.Fatal("expected empty account operations list to be valid")
+	}
+	if ValidAccountOperations([]string{""}) || ValidAccountOperations([]string{"read", "read"}) || ValidAccountOperations([]string{"unknown"}) {
+		t.Fatal("accepted invalid account operations list")
+	}
+}

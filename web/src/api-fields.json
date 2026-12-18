@@ -184,6 +184,65 @@
    []
   ]
  ],
+ "POST nas/account-batches/preview": [
+  [
+   "items",
+   "body",
+   true,
+   []
+  ]
+ ],
+ "POST nas/account-batches": [
+  [
+   "Idempotency-Key",
+   "header",
+   true,
+   []
+  ],
+  [
+   "items",
+   "body",
+   true,
+   []
+  ]
+ ],
+ "GET nas/account-batches": [],
+ "GET nas/account-batches/{id}": [
+  [
+   "id",
+   "path",
+   true,
+   []
+  ]
+ ],
+ "POST nas/account-batches/{id}/cancel": [
+  [
+   "id",
+   "path",
+   true,
+   []
+  ]
+ ],
+ "POST nas/account-batches/{id}/items/{item}/retry": [
+  [
+   "id",
+   "path",
+   true,
+   []
+  ],
+  [
+   "item",
+   "path",
+   true,
+   []
+  ],
+  [
+   "password",
+   "body",
+   false,
+   []
+  ]
+ ],
  "GET nas/accounts/{name}": [
   [
    "name",

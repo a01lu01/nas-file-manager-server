@@ -46,7 +46,7 @@ func (s *Server) setNASAccountGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if input.Member == nil || !slices.Contains(cfg.Groups, input.Group) || !cfg.AllowsUser(name) {
+	if input.Member == nil || !slices.Contains(cfg.Groups, input.Group) || !s.accountUserAllowed(cfg, name) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -66,7 +66,9 @@ func (s *Server) setNASAccountGroup(w http.ResponseWriter, r *http.Request) {
 	session, err := s.accountAdmin.Login(ctx)
 	if err == nil {
 		defer session.Close()
-		account, err = s.changeAccountGroup(ctx, session, cfg, account, input.Group, *input.Member)
+		if err = s.ensureNotDSMAdministrator(ctx, session, account.Name); err == nil {
+			account, err = s.changeAccountGroup(ctx, session, cfg, account, input.Group, *input.Member)
+		}
 	}
 	if err != nil {
 		accountFailure(w, r, err)
@@ -105,15 +107,14 @@ func (s *Server) setNASAccountProfile(w http.ResponseWriter, r *http.Request) {
 		fields["description"] = *input.Description
 	}
 	if input.Password != "" {
-		if !validInitialPassword(input.Password) || !s.settingsAllowed(auth) &&
-			!slices.Contains(cfg.Applications[auth.principal.ID], "credentials") {
+		if !validInitialPassword(input.Password) || !s.hasAccountOperation(auth, cfg, "credentials") {
 			fail(w, r, "permission_denied")
 			return
 		}
 		fields["password"] = input.Password
 	}
 	name := r.PathValue("name")
-	if len(fields) == 0 || !cfg.AllowsUser(name) {
+	if len(fields) == 0 || !s.accountUserAllowed(cfg, name) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -137,6 +138,10 @@ func (s *Server) setNASAccountProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close()
+	if err := s.ensureNotDSMAdministrator(ctx, session, account.Name); err != nil {
+		accountFailure(w, r, err)
+		return
+	}
 	err = session.Call(ctx, "SYNO.Core.User", "set", fields, nil)
 	if err != nil {
 		accountFailure(w, r, err)
@@ -188,8 +193,8 @@ func shareACL(ctx context.Context, session *nas.AdminSession, share string) ([]j
 	return response.Permissions, nil
 }
 
-func configuredACLSubject(cfg *config.AccountManagement, in shareAccessEntry) bool {
-	return in.Type == "user" && cfg.AllowsUser(in.Name) ||
+func (s *Server) configuredACLSubject(cfg *config.AccountManagement, in shareAccessEntry) bool {
+	return in.Type == "user" && s.accountUserAllowed(cfg, in.Name) ||
 		in.Type == "group" && slices.Contains(cfg.Groups, in.Name)
 }
 
@@ -219,7 +224,7 @@ func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &input) {
 			return
 		}
-		if !configuredACLSubject(cfg, input.Entry) || !slices.Contains([]string{"ro", "rw", "na"}, input.Entry.Permission) ||
+		if !s.configuredACLSubject(cfg, input.Entry) || !slices.Contains([]string{"ro", "rw", "na"}, input.Entry.Permission) ||
 			!validVideoToken(input.Revision, 64) {
 			fail(w, r, "invalid_request")
 			return
@@ -237,6 +242,12 @@ func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close()
+	if r.Method == http.MethodPost && input.Entry.Type == "user" {
+		if err := s.ensureNotDSMAdministrator(ctx, session, input.Entry.Name); err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+	}
 	raw, err := shareACL(ctx, session, share)
 	if err != nil {
 		accountFailure(w, r, err)
@@ -278,7 +289,7 @@ func (s *Server) nasSharePermissions(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := []shareAccessEntry{}
 	for _, item := range entries {
-		if configuredACLSubject(cfg, item) {
+		if s.configuredACLSubject(cfg, item) {
 			visible = append(visible, item)
 		}
 	}
@@ -335,4 +346,20 @@ func changeShareACL(raw []json.RawMessage, change shareAccessEntry) ([]json.RawM
 	}
 	// Only existing backend rows can be modified in the first adapter.
 	return nil, false, errors.Join(nas.ErrManagementRejected, errors.New("permission_subject_missing"))
+}
+
+// upsertShareACL 在既有共享权限列表中更新或追加目标主体条目，保留其余主体的不透明字段。
+func upsertShareACL(raw []json.RawMessage, change shareAccessEntry) ([]json.RawMessage, bool, error) {
+	next, changed, err := changeShareACL(raw, change)
+	if err == nil {
+		return next, changed, nil
+	}
+	if !errors.Is(err, nas.ErrManagementRejected) {
+		return nil, false, err
+	}
+	encoded, err := json.Marshal(change)
+	if err != nil {
+		return nil, false, err
+	}
+	return append(slices.Clone(raw), encoded), true, nil
 }

@@ -409,3 +409,20 @@ test('application call log view localizes stages, 403 causes and recovery hints 
     assert.doesNotMatch(html, /apiCall(?:Stage|Op|Cause|Hint|s)_/);
   }
 });
+
+test('account-only applications track account_operations in draft review and localize labels', () => {
+  const before = { id: 'oa-accounts', label: 'OA Accounts', enabled: true, managed: true, grants: [], account_operations: ['read'] };
+  const local = { ...before, account_operations: ['read', 'create', 'groups'] };
+  const remote = { ...before, account_operations: ['read', 'state'] };
+  const review = loaded.reviewDraft(before, local, remote);
+  assert.deepEqual(review.merged.account_operations, ['read', 'state']);
+  assert.equal(review.changes.length, 1);
+  assert.equal(review.changes[0].field, 'account_operations');
+  assert.deepEqual(review.changes[0].chooseLocal(review.merged).account_operations, ['read', 'create', 'groups']);
+  for (const lang of languages) {
+    const t = loaded.text(lang);
+    for (const key of ['apiAccountOpsTitle', 'apiAccountOpsHint', 'apiAccountOnly', 'apiAccountOp_read', 'apiAccountOp_create', 'apiAccountOp_groups', 'apiAccountOp_permissions', 'apiAccountOp_profile', 'apiAccountOp_credentials', 'apiAccountOp_state']) {
+      assert.notEqual(t(key), t('storage_failure'), lang + ':' + key);
+    }
+  }
+});

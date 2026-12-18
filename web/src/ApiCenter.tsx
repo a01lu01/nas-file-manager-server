@@ -43,10 +43,10 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
       <div><h2>{t('apiApplications')}</h2><p className="api-help">{t('apiAccessHelp')}</p></div>
       <div className="api-actions">
         <button className="button" type="button" disabled={disabled} onClick={onRefresh}><RefreshCw size={16} aria-hidden="true" />{t('refresh')}</button>
-        <button className="primary" type="button" disabled={disabled || !registry?.roots.length} onClick={onAdd}><Plus size={16} aria-hidden="true" />{t('apiAdd')}</button>
+        <button className="primary" type="button" disabled={disabled || (!registry?.roots.length && !registry?.account_management_enabled)} onClick={onAdd}><Plus size={16} aria-hidden="true" />{t('apiAdd')}</button>
       </div>
     </div>
-    {registry && !registry.roots.length ? <p className="api-inline-note">{t('apiNoRoots')}</p> : null}
+    {registry && !registry.roots.length && !registry.account_management_enabled ? <p className="api-inline-note">{t('apiNoRoots')}</p> : null}
     {registry ? <details className="api-mount-list">
       <summary>{t('apiReadonlyMounts')} · {registry.roots.length}</summary>
       <p className="api-help">{t('apiScopeHelp')}</p>
@@ -63,36 +63,44 @@ function ApplicationList({ registry, loading, busy, onAdd, onEdit, onRotate, onR
     {registry?.applications.length ? <>
       <label className="api-application-search">{t('apiSearchApps')}<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
       {apps.length ? <ul className="api-application-list">
-        {apps.map(app => <li key={app.id}>
-          <div className="api-app-summary">
-            <div><h3>{app.label}</h3><code>{app.id}</code></div>
-            <span className={'api-app-state' + (app.enabled ? ' api-app-enabled' : '')}>{t(app.enabled ? 'apiEnabled' : 'apiDisabled')}</span>
-          </div>
-          {app.show_mounts && <p className="api-help">{t('apiShowMounts')}</p>}
-          {app.mount_policy && <dl className="api-app-grants">
-            <div><dt>{t('apiGlobalRights')}</dt><dd>{app.mount_policy.permissions.length ?
-              app.mount_policy.permissions.map(right => <span key={right}>{t('apiPermission_' + right)}</span>) :
-              <span>{t('apiNoDefault')}</span>}</dd></div>
-            {app.mount_policy.overrides.map(g => <div key={g.root_id}>
-              <dt>{t('apiException')} · {labels.get(g.root_id) ?? g.root_id}</dt>
-              <dd>{g.permissions.length ? g.permissions.map(item => <span key={item}>{t('apiPermission_' + item)}</span>) :
-                <span>{t('apiBlocked')}</span>}</dd>
-            </div>)}
-          </dl>}
-          {app.grants?.length ? <dl className="api-app-grants">
-            {app.grants.map(grant => <div key={grant.root_id}>
-              <dt>{labels.get(grant.root_id) ?? grant.root_id}</dt>
-              <dd>{grant.permissions.map(permission => <span key={permission}>{appPermissions.some(item => item === permission)
-                ? t('apiPermission_' + permission) : permission}</span>)}</dd>
-              <GrantNote issue={grantIssue(registry.roots.find(r => r.id === grant.root_id), grant.permissions)} t={t} />
-            </div>)}
-          </dl> : null}
-          <p className="api-help">{t('apiAccountOps')} · {registry.account_operations?.[app.id]?.join(', ') || '—'}</p>
-          {app.managed ? <div className="api-actions">
-            <button type="button" className="button" disabled={disabled} onClick={() => onEdit(app)}>{t('apiEditAccess')}</button>
-            <button type="button" className="text-button" disabled={disabled} onClick={() => onRotate(app)}>{t('apiRotate')}</button>
-          </div> : <p className="api-help">{t('apiConfigured')} · {t('apiAdminSource')}</p>}
-        </li>)}
+        {apps.map(app => {
+          const accountOps = app.account_operations?.length ? app.account_operations : (registry.account_operations?.[app.id] ?? []);
+          const hasFileGrants = !!(app.grants?.length || app.show_mounts || app.mount_policy?.permissions.length || app.mount_policy?.overrides.length);
+          const accountOnly = accountOps.length > 0 && !hasFileGrants;
+          return <li key={app.id}>
+            <div className="api-app-summary">
+              <div><h3>{app.label}</h3><code>{app.id}</code></div>
+              <div className="api-actions">
+                {accountOnly && <span className="api-app-state">{t('apiAccountOnly')}</span>}
+                <span className={'api-app-state' + (app.enabled ? ' api-app-enabled' : '')}>{t(app.enabled ? 'apiEnabled' : 'apiDisabled')}</span>
+              </div>
+            </div>
+            {app.show_mounts && <p className="api-help">{t('apiShowMounts')}</p>}
+            {app.mount_policy && !accountOnly && <dl className="api-app-grants">
+              <div><dt>{t('apiGlobalRights')}</dt><dd>{app.mount_policy.permissions.length ?
+                app.mount_policy.permissions.map(right => <span key={right}>{t('apiPermission_' + right)}</span>) :
+                <span>{t('apiNoDefault')}</span>}</dd></div>
+              {app.mount_policy.overrides.map(g => <div key={g.root_id}>
+                <dt>{t('apiException')} · {labels.get(g.root_id) ?? g.root_id}</dt>
+                <dd>{g.permissions.length ? g.permissions.map(item => <span key={item}>{t('apiPermission_' + item)}</span>) :
+                  <span>{t('apiBlocked')}</span>}</dd>
+              </div>)}
+            </dl>}
+            {app.grants?.length ? <dl className="api-app-grants">
+              {app.grants.map(grant => <div key={grant.root_id}>
+                <dt>{labels.get(grant.root_id) ?? grant.root_id}</dt>
+                <dd>{grant.permissions.map(permission => <span key={permission}>{appPermissions.some(item => item === permission)
+                  ? t('apiPermission_' + permission) : permission}</span>)}</dd>
+                <GrantNote issue={grantIssue(registry.roots.find(r => r.id === grant.root_id), grant.permissions)} t={t} />
+              </div>)}
+            </dl> : null}
+            <p className="api-help">{t(app.account_operations?.length ? 'apiAccountOpsTitle' : 'apiAccountOps')} · {accountOps.length ? accountOps.map(op => t('apiAccountOp_' + op)).join(', ') : '—'}</p>
+            {app.managed ? <div className="api-actions">
+              <button type="button" className="button" disabled={disabled} onClick={() => onEdit(app)}>{t('apiEditAccess')}</button>
+              <button type="button" className="text-button" disabled={disabled} onClick={() => onRotate(app)}>{t('apiRotate')}</button>
+            </div> : <p className="api-help">{t('apiConfigured')} · {t('apiAdminSource')}</p>}
+          </li>;
+        })}
       </ul> : <p className="api-empty">{t('noMatch')}</p>}
     </> : null}
   </section>;
@@ -130,7 +138,7 @@ export function ApiCenter({ language }: { language: Language }) {
   const mounted = roots.filter(root => root.mounted);
   const standalone = roots.filter(root => !root.mounted);
   const disabling = draft?.existing && !draft.enabled && JSON.stringify(draft.grants) === JSON.stringify(original.current?.grants);
-  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && (!!draft.grants?.length || !!draft.show_mounts || !!draft.mount_policy?.permissions.length || !!draft.mount_policy?.overrides.some(g => g.permissions.length) || draft.existing);
+  const draftValid = (!invalid || disabling) && !!draft && validApplicationID(draft.id) && !duplicate && labelValid && (!!draft.grants?.length || !!draft.show_mounts || !!draft.mount_policy?.permissions.length || !!draft.mount_policy?.overrides.some(g => g.permissions.length) || !!draft.account_operations?.length || draft.existing);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -159,8 +167,8 @@ export function ApiCenter({ language }: { language: Language }) {
     setPicker('');
     original.current = app;
     setChanges([]);
-    setDraft(app ? { ...app, grants: app.grants ?? [], existing: true } :
-      { id: '', label: '', enabled: true, show_mounts: false, mount_policy: { permissions: [], overrides: [] }, managed: true, grants: [], existing: false });
+    setDraft(app ? { ...app, grants: app.grants ?? [], account_operations: app.account_operations ?? [], existing: true } :
+      { id: '', label: '', enabled: true, show_mounts: false, mount_policy: { permissions: [], overrides: [] }, managed: true, grants: [], account_operations: [], existing: false });
   }
 
   function toggle(root: string, permission: string) {
@@ -175,6 +183,18 @@ export function ApiCenter({ language }: { language: Language }) {
     });
   }
 
+  function toggleAccountOp(operation: string) {
+    setDraft(previous => {
+      if (!previous) return previous;
+      const current = previous.account_operations ?? [];
+      const nextSet = new Set(current);
+      if (nextSet.has(operation)) nextSet.delete(operation); else nextSet.add(operation);
+      const ordered = (registry?.allowed_account_operations ?? []).filter(item => nextSet.has(item));
+      for (const item of nextSet) { if (!ordered.includes(item)) ordered.push(item); }
+      return { ...previous, account_operations: ordered };
+    });
+  }
+
   async function save(app: Application, existing: boolean, rotate = false) {
     if (!registry || loading || mutation.current || changes.length) return;
     const controller = new AbortController();
@@ -182,13 +202,18 @@ export function ApiCenter({ language }: { language: Language }) {
     setBusy(true);
     setSaveError('');
     try {
-      const { id, enabled, grants, mount_policy, show_mounts = false } = app;
+      const { id, enabled, grants, show_mounts = false } = app;
+      const account_operations = app.account_operations ?? [];
+      const hasMountPolicy = !!(app.mount_policy && (app.mount_policy.permissions.length || app.mount_policy.overrides.length));
+      const mount_policy = !hasMountPolicy && account_operations.length > 0 && !grants?.length && !show_mounts ? undefined : app.mount_policy;
       const label = app.label.trim();
       const result = await post<{ revision: string; key?: string }>('admin/applications',
-        { revision: registry.revision, id, label, enabled, grants, mount_policy, show_mounts, rotate, existing }, controller.signal);
+        { revision: registry.revision, id, label, enabled, grants, mount_policy, show_mounts, account_operations, rotate, existing }, controller.signal);
       if (controller.signal.aborted) return;
-      const next = { id, label, enabled, grants, mount_policy, show_mounts, managed: true };
-      setRegistry({ ...registry, revision: result.revision, applications: existing ?
+      const next: Application = { id, label, enabled, grants, mount_policy, show_mounts, account_operations, managed: true };
+      const nextAccountOps = { ...(registry.account_operations ?? {}) };
+      if (account_operations.length) nextAccountOps[id] = account_operations; else delete nextAccountOps[id];
+      setRegistry({ ...registry, revision: result.revision, account_operations: nextAccountOps, applications: existing ?
         registry.applications.map(current => current.id === id ? next : current) : [...registry.applications, next] });
       setDraft(undefined);
       setRotateId('');
@@ -276,7 +301,7 @@ export function ApiCenter({ language }: { language: Language }) {
     {draft ? <Modal title={t(draft.existing ? 'apiEditAccess' : 'apiAdd')} busy={busy} t={t} onClose={closeEditor}>
       <form className="api-editor" onSubmit={event => { event.preventDefault(); if (draftValid && !saveBlocked) void save(draft, draft.existing); }}>
         {changes.map(change => <div key={change.field} className="api-result">
-          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field === 'show_mounts' ? t('apiShowMounts') : change.field === 'mount_policy' ? t('apiGlobalRights') : change.field}</strong>
+          <strong>{change.field === 'label' ? t('settingsLabel') : change.field === 'enabled' ? t('apiEnableApplication') : change.field === 'show_mounts' ? t('apiShowMounts') : change.field === 'mount_policy' ? t('apiGlobalRights') : change.field === 'account_operations' ? t('apiAccountOpsTitle') : change.field}</strong>
           <p>{t('apiPrevious')} · {change.before || '—'}</p>
           <div className="api-actions">
             <button className="button" type="button" onClick={() => setChanges(changes.filter(c => c !== change))}>{t('apiUseServer')} · {change.remote || '—'}</button>
@@ -335,6 +360,16 @@ export function ApiCenter({ language }: { language: Language }) {
             </fieldset>)}
           </div>
           </>}
+          {(registry?.account_management_enabled || !!draft.account_operations?.length) && <fieldset className="api-editor-account-ops">
+            <legend>{t('apiAccountOpsTitle')}</legend>
+            <p className="api-help">{t('apiAccountOpsHint')}</p>
+            <div className="api-permissions">{[...new Set([...(registry?.allowed_account_operations ?? []), ...(draft.account_operations ?? [])])].map(op => {
+              const checked = draft.account_operations?.includes(op) ?? false;
+              const allowed = (registry?.allowed_account_operations ?? []).includes(op);
+              return <label key={op} className="api-check"><input type="checkbox" checked={checked} disabled={!allowed && !checked}
+                onChange={() => toggleAccountOp(op)} />{t('apiAccountOp_' + op)}</label>;
+            })}</div>
+          </fieldset>}
         </fieldset>
         {invalid && !disabling && picker && <GrantNote issue="apiFixGrants" t={t} />}
         {formError ? <ErrorMessage code={formError} t={t} /> : null}

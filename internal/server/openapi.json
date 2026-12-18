@@ -1234,6 +1234,189 @@
         ]
       }
     },
+    "/api/v1/nas/account-batches/preview": {
+      "post": {
+        "summary": "Validate a batch of local NAS accounts before creation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                },
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview validation result"
+          },
+          "default": {
+            "description": "Stable error code"
+          }
+        }
+      }
+    },
+    "/api/v1/nas/account-batches": {
+      "post": {
+        "summary": "Create an asynchronous batch onboarding job for local NAS accounts",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                },
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Batch accepted"
+          },
+          "default": {
+            "description": "Stable error code"
+          }
+        }
+      },
+      "get": {
+        "summary": "List recent local NAS account onboarding batches",
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Stable error code"
+          }
+        }
+      }
+    },
+    "/api/v1/nas/account-batches/{id}": {
+      "get": {
+        "summary": "Get status and item breakdown of a NAS account onboarding batch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Stable error code"
+          }
+        }
+      }
+    },
+    "/api/v1/nas/account-batches/{id}/cancel": {
+      "post": {
+        "summary": "Cancel remaining queued items in a NAS account onboarding batch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Stable error code"
+          }
+        }
+      }
+    },
+    "/api/v1/nas/account-batches/{id}/items/{item}/retry": {
+      "post": {
+        "summary": "Retry a failed or partial item in a NAS account onboarding batch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Stable error code"
+          }
+        }
+      }
+    },
     "/api/v1/nas/accounts/{name}": {
       "get": {
         "summary": "Read a local account identity and effective group membership",
@@ -1910,6 +2093,15 @@
                         }
                       }
                     },
+                    "account_management_enabled": {
+                      "type": "boolean"
+                    },
+                    "allowed_account_operations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "instance_id": {
                       "type": "string"
                     },
@@ -2053,6 +2245,12 @@
                   },
                   "mount_policy": {
                     "$ref": "#/components/schemas/MountPolicy"
+                  },
+                  "account_operations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [

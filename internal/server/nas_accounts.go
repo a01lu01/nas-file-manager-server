@@ -29,14 +29,28 @@ func (s *Server) managementSettings() *config.AccountManagement {
 	return s.config.Administration.Accounts
 }
 
+// applicationAccountOperations 返回某应用密钥拥有的账号管理权限（合并静态配置与 API 中心受管配置）。
+func (s *Server) applicationAccountOperations(cfg *config.AccountManagement, principal config.Principal) []string {
+	if cfg == nil {
+		return nil
+	}
+	return mergeAccountOperations(cfg.Applications[principal.ID], principal.AccountOperations)
+}
+
+func (s *Server) hasAccountOperation(auth requestAuth, cfg *config.AccountManagement, operation string) bool {
+	if s.settingsAllowed(auth) {
+		return true
+	}
+	return cfg != nil && auth.usesApplicationKey() && slices.Contains(s.applicationAccountOperations(cfg, auth.principal), operation)
+}
+
 func (s *Server) accountAccess(w http.ResponseWriter, r *http.Request, operation string) (requestAuth, *config.AccountManagement, bool) {
 	auth, ok := s.authenticate(w, r)
 	if !ok {
 		return auth, nil, false
 	}
 	cfg := s.managementSettings()
-	if auth.principal.Kind == "worker" || (!s.settingsAllowed(auth) &&
-		(cfg == nil || !auth.usesApplicationKey() || !slices.Contains(cfg.Applications[auth.principal.ID], operation))) {
+	if auth.principal.Kind == "worker" || !s.hasAccountOperation(auth, cfg, operation) {
 		fail(w, r, "permission_denied")
 		return auth, nil, false
 	}
@@ -52,9 +66,9 @@ func (s *Server) accountCapabilities(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rights := cfg.Applications[auth.principal.ID]
+	rights := s.applicationAccountOperations(cfg, auth.principal)
 	if s.settingsAllowed(auth) {
-		rights = []string{"read", "create", "groups", "permissions", "profile", "credentials", "state"}
+		rights = slices.Clone(config.AccountOperations)
 	}
 	var aclRoots []map[string]string
 	for _, root := range s.config.Roots {
@@ -78,8 +92,59 @@ func accountFailure(w http.ResponseWriter, r *http.Request, err error) {
 	fail(w, r, code)
 }
 
+// accountUserAllowed 执行第一层与第二层护栏校验：
+// 第一层：内置永久禁止（admin / guest / root / 管理账号自身 / NFM 管理员 administration.users）；
+// 第二层：配置项 protected_users 与可选 user_prefix 约束。
+func (s *Server) accountUserAllowed(cfg *config.AccountManagement, name string) bool {
+	if cfg == nil || !cfg.AllowsUser(name) {
+		return false
+	}
+	if s.config.Administration != nil && slices.ContainsFunc(s.config.Administration.Users, func(admin string) bool {
+		return strings.EqualFold(admin, name)
+	}) {
+		return false
+	}
+	return true
+}
+
+// dsmAdministratorSet 查询 DSM administrators 组成员并返回小写用户名集合。
+func (s *Server) dsmAdministratorSet(ctx context.Context, session *nas.AdminSession) (map[string]bool, error) {
+	var response struct {
+		Users []struct {
+			Name string `json:"name"`
+		} `json:"users"`
+	}
+	if err := session.Call(ctx, "SYNO.Core.Group.Member", "list", map[string]any{
+		"group":   "administrators",
+		"type":    "local",
+		"members": true,
+	}, &response); err != nil {
+		return nil, err
+	}
+	if response.Users == nil {
+		return nil, nas.ErrUnavailable
+	}
+	admins := make(map[string]bool, len(response.Users))
+	for _, member := range response.Users {
+		admins[strings.ToLower(member.Name)] = true
+	}
+	return admins, nil
+}
+
+// ensureNotDSMAdministrator 执行第三层护栏：写操作前向 DSM 实时查询 administrators 组成员，凡属管理员组一律拒绝。
+func (s *Server) ensureNotDSMAdministrator(ctx context.Context, session *nas.AdminSession, name string) error {
+	admins, err := s.dsmAdministratorSet(ctx, session)
+	if err != nil {
+		return err
+	}
+	if admins[strings.ToLower(name)] {
+		return nas.ErrUnauthorized
+	}
+	return nil
+}
+
 func (s *Server) accountIdentity(cfg *config.AccountManagement, name string) (nasAccount, error) {
-	if !cfg.AllowsUser(name) {
+	if !s.accountUserAllowed(cfg, name) {
 		return nasAccount{}, nas.ErrUnauthorized
 	}
 	identity, err := nas.ReadIdentity(s.config.NAS.IdentityDirectory, name)
@@ -101,6 +166,10 @@ func (s *Server) getNASAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	account, err := s.accountIdentity(cfg, r.PathValue("name"))
 	if err != nil {
+		if errors.Is(err, nas.ErrUnauthorized) {
+			fail(w, r, "permission_denied")
+			return
+		}
 		fail(w, r, "not_found")
 		return
 	}
@@ -135,34 +204,68 @@ func (s *Server) listNASAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close()
-	const limit = 50
-	var list struct {
-		Users []struct {
-			Name    string `json:"name"`
-			Expired string `json:"expired"`
-		} `json:"users"`
-		Total int `json:"total"`
-	}
-	if err := session.Call(ctx, "SYNO.Core.User", "list", map[string]any{"type": "local", "offset": offset, "limit": limit, "additional": []string{"expired"}}, &list); err != nil {
+	admins, err := s.dsmAdministratorSet(ctx, session)
+	if err != nil {
 		accountFailure(w, r, err)
 		return
 	}
-	if list.Users == nil || len(list.Users) > limit {
-		accountFailure(w, r, nas.ErrUnavailable)
-		return
-	}
+	const (
+		limit    = 50
+		maxPages = 20
+	)
 	items := []nasAccount{}
-	for _, row := range list.Users {
-		if strings.Contains(strings.ToLower(row.Name), keyword) {
-			if account, err := s.accountIdentity(cfg, row.Name); err == nil {
-				account.State = displayNASAccountState(row.Expired)
-				items = append(items, account)
+	cursor := offset
+	hasMore := false
+	for pageIndex := 0; pageIndex < maxPages; pageIndex++ {
+		var list struct {
+			Users []struct {
+				Name    string `json:"name"`
+				Expired string `json:"expired"`
+			} `json:"users"`
+			Total int `json:"total"`
+		}
+		if err := session.Call(ctx, "SYNO.Core.User", "list", map[string]any{"type": "local", "offset": cursor, "limit": limit, "additional": []string{"expired"}}, &list); err != nil {
+			accountFailure(w, r, err)
+			return
+		}
+		if list.Users == nil || len(list.Users) > limit {
+			accountFailure(w, r, nas.ErrUnavailable)
+			return
+		}
+		if len(list.Users) == 0 {
+			hasMore = false
+			break
+		}
+		consumed := 0
+		for _, row := range list.Users {
+			consumed++
+			if admins[strings.ToLower(row.Name)] {
+				continue
 			}
+			if strings.Contains(strings.ToLower(row.Name), keyword) {
+				if account, err := s.accountIdentity(cfg, row.Name); err == nil {
+					account.State = displayNASAccountState(row.Expired)
+					items = append(items, account)
+					if len(items) >= limit {
+						break
+					}
+				}
+			}
+		}
+		cursor += consumed
+		exhausted := (list.Total > 0 && cursor >= list.Total) || (list.Total == 0 && consumed == len(list.Users) && len(list.Users) < limit)
+		if exhausted {
+			hasMore = false
+			break
+		}
+		hasMore = true
+		if len(items) >= limit {
+			break
 		}
 	}
 	page := map[string]any{"items": items}
-	if next := offset + len(list.Users); next > offset && (next < list.Total || len(list.Users) == limit && list.Total == 0) {
-		page["next_offset"] = next
+	if hasMore && cursor > offset {
+		page["next_offset"] = cursor
 	}
 	send(w, http.StatusOK, page)
 }
@@ -263,13 +366,13 @@ func (s *Server) createNASAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := accountKey(r)
-	if key == "" || !cfg.AllowsUser(input.Name) || !validInitialPassword(input.Password) ||
+	if key == "" || !s.accountUserAllowed(cfg, input.Name) || !validInitialPassword(input.Password) ||
 		input.Email != "" && !nas.WelcomeRecipient(input.Email) || len(input.Description) > 240 || containsControl(input.Description) ||
 		!allowedGroups(cfg, input.Groups) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	if len(input.Groups) > 0 && !s.settingsAllowed(auth) && !slices.Contains(cfg.Applications[auth.principal.ID], "groups") {
+	if len(input.Groups) > 0 && !s.hasAccountOperation(auth, cfg, "groups") {
 		fail(w, r, "permission_denied")
 		return
 	}

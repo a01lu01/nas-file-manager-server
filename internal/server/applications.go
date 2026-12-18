@@ -16,21 +16,49 @@ import (
 const applicationRegistry = "managed_applications"
 
 type managedApp struct {
-	MountPolicy *mountPolicy     `json:"mount_policy,omitempty"`
-	ShowMounts  bool             `json:"show_mounts,omitempty"`
-	MountGrants []config.Grant   `json:"mount_grants,omitempty"`
-	Label       string           `json:"label"`
-	Principal   config.Principal `json:"principal"`
+	MountPolicy       *mountPolicy     `json:"mount_policy,omitempty"`
+	ShowMounts        bool             `json:"show_mounts,omitempty"`
+	MountGrants       []config.Grant   `json:"mount_grants,omitempty"`
+	AccountOperations []string         `json:"account_operations,omitempty"`
+	Label             string           `json:"label"`
+	Principal         config.Principal `json:"principal"`
 }
 
 type appView struct {
-	MountPolicy *mountPolicy   `json:"mount_policy,omitempty"`
-	ShowMounts  bool           `json:"show_mounts"`
-	ID          string         `json:"id"`
-	Label       string         `json:"label"`
-	Enabled     bool           `json:"enabled"`
-	Managed     bool           `json:"managed"`
-	Grants      []config.Grant `json:"grants"`
+	MountPolicy       *mountPolicy   `json:"mount_policy,omitempty"`
+	ShowMounts        bool           `json:"show_mounts"`
+	ID                string         `json:"id"`
+	Label             string         `json:"label"`
+	Enabled           bool           `json:"enabled"`
+	Managed           bool           `json:"managed"`
+	Grants            []config.Grant `json:"grants"`
+	AccountOperations []string       `json:"account_operations,omitempty"`
+}
+
+func normalizeAccountOperations(ops []string) []string {
+	if len(ops) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(ops))
+	for _, allowed := range config.AccountOperations {
+		if slices.Contains(ops, allowed) {
+			ordered = append(ordered, allowed)
+		}
+	}
+	return ordered
+}
+
+func mergeAccountOperations(staticOps, managedOps []string) []string {
+	if len(staticOps) == 0 && len(managedOps) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(config.AccountOperations))
+	for _, allowed := range config.AccountOperations {
+		if slices.Contains(staticOps, allowed) || slices.Contains(managedOps, allowed) {
+			ordered = append(ordered, allowed)
+		}
+	}
+	return ordered
 }
 
 func (s *Server) readApplicationRegistry(ctx context.Context) ([]managedApp, string, error) {
@@ -46,7 +74,7 @@ func (s *Server) mergedApplicationPrincipals(base []config.Principal, apps []man
 	cfg := s.config.Snapshot()
 	cfg.Principals = slices.Clone(base)
 	for _, app := range apps {
-		if app.Principal.Kind != "application" || !app.validStoredPolicy() {
+		if app.Principal.Kind != "application" || !app.validStoredPolicy() || !config.ValidAccountOperations(app.AccountOperations) {
 			return nil, errors.New("application_registry_invalid")
 		}
 		cfg.Principals = append(cfg.Principals, app.Principal)
@@ -57,6 +85,7 @@ func (s *Server) mergedApplicationPrincipals(base []config.Principal, apps []man
 	for i, app := range apps {
 		principal := &cfg.Principals[len(base)+i]
 		principal.ShowMounts = app.ShowMounts
+		principal.AccountOperations = normalizeAccountOperations(app.AccountOperations)
 		principal.Grants = slices.Concat(principal.Grants, s.activeMountGrants(app))
 	}
 	return cfg.Principals, nil
@@ -76,11 +105,26 @@ func (s *Server) listApplications(w http.ResponseWriter, r *http.Request) {
 	items := make([]appView, 0, len(apps))
 	for _, app := range apps {
 		p := app.Principal
-		items = append(items, appView{app.MountPolicy, app.ShowMounts, p.ID, app.Label, p.Enabled, true, app.grants()})
+		items = append(items, appView{
+			MountPolicy:       app.MountPolicy,
+			ShowMounts:        app.ShowMounts,
+			ID:                p.ID,
+			Label:             app.Label,
+			Enabled:           p.Enabled,
+			Managed:           true,
+			Grants:            app.grants(),
+			AccountOperations: normalizeAccountOperations(app.AccountOperations),
+		})
 	}
 	for _, p := range s.credentialBase {
 		if p.Kind == "application" {
-			items = append(items, appView{nil, false, p.ID, p.ID, p.Enabled, false, p.Grants})
+			items = append(items, appView{
+				ID:      p.ID,
+				Label:   p.ID,
+				Enabled: p.Enabled,
+				Managed: false,
+				Grants:  p.Grants,
+			})
 		}
 	}
 	roots, mounts := []map[string]any{}, []map[string]any{}
@@ -98,16 +142,27 @@ func (s *Server) listApplications(w http.ResponseWriter, r *http.Request) {
 	for _, mount := range s.applicationMounts {
 		roots = append(roots, mount.description())
 	}
+	cfg := s.managementSettings()
 	rights := map[string][]string{}
-	if cfg := s.managementSettings(); cfg != nil {
+	if cfg != nil {
 		for _, app := range items {
-			if ops := cfg.Applications[app.ID]; len(ops) > 0 {
+			if ops := mergeAccountOperations(cfg.Applications[app.ID], app.AccountOperations); len(ops) > 0 {
 				rights[app.ID] = ops
 			}
 		}
 	}
-	send(w, http.StatusOK, map[string]any{"applications": items, "roots": roots, "browse_only": mounts, "account_operations": rights,
-		"version": Version, "build": BuildNumber, "instance_id": s.store.InstanceID, "revision": config.KeyHash(raw)})
+	send(w, http.StatusOK, map[string]any{
+		"applications":               items,
+		"roots":                      roots,
+		"browse_only":                mounts,
+		"account_operations":         rights,
+		"account_management_enabled": cfg != nil && s.accountAdmin != nil,
+		"allowed_account_operations": config.AccountOperations,
+		"version":                    Version,
+		"build":                      BuildNumber,
+		"instance_id":                s.store.InstanceID,
+		"revision":                   config.KeyHash(raw),
+	})
 }
 
 func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
@@ -115,15 +170,16 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		MountPolicy *mountPolicy   `json:"mount_policy,omitempty"`
-		ShowMounts  *bool          `json:"show_mounts,omitempty"`
-		Revision    string         `json:"revision"`
-		ID          string         `json:"id"`
-		Label       string         `json:"label"`
-		Enabled     bool           `json:"enabled"`
-		Existing    bool           `json:"existing"`
-		Rotate      bool           `json:"rotate,omitempty"`
-		Grants      []config.Grant `json:"grants"`
+		MountPolicy       *mountPolicy   `json:"mount_policy,omitempty"`
+		ShowMounts        *bool          `json:"show_mounts,omitempty"`
+		AccountOperations *[]string      `json:"account_operations,omitempty"`
+		Revision          string         `json:"revision"`
+		ID                string         `json:"id"`
+		Label             string         `json:"label"`
+		Enabled           bool           `json:"enabled"`
+		Existing          bool           `json:"existing"`
+		Rotate            bool           `json:"rotate,omitempty"`
+		Grants            []config.Grant `json:"grants"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -153,6 +209,22 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 	if input.ShowMounts != nil {
 		showMounts = *input.ShowMounts
 	}
+	// 旧版客户端在停用或轮换密钥时可能不传 account_operations，未传时保留既有配置；显式传空数组则清空。
+	var accountOps []string
+	if index >= 0 {
+		accountOps = apps[index].AccountOperations
+	}
+	if input.AccountOperations != nil {
+		if !config.ValidAccountOperations(*input.AccountOperations) {
+			failField(w, r, "invalid_request", "account_operations", "unsupported_permission")
+			return
+		}
+		if len(*input.AccountOperations) > 0 && (s.managementSettings() == nil || s.accountAdmin == nil) {
+			failField(w, r, "invalid_request", "account_operations", "capability_unavailable")
+			return
+		}
+		accountOps = normalizeAccountOperations(*input.AccountOperations)
+	}
 	// Older clients may disable or rotate a key without sending its policy.
 	// An explicit empty policy is how a current client revokes all mount access.
 	if input.MountPolicy == nil && index >= 0 {
@@ -168,7 +240,9 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if input.MountPolicy == nil && !showMounts && len(input.Grants) == 0 && (index < 0 || input.Enabled || input.Rotate) {
+	hasFileAccess := input.MountPolicy != nil || showMounts || len(input.Grants) > 0
+	hasAccountAccess := len(accountOps) > 0
+	if !hasFileAccess && !hasAccountAccess && (index < 0 || input.Enabled || input.Rotate) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -188,9 +262,15 @@ func (s *Server) saveApplication(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	entry := managedApp{MountPolicy: input.MountPolicy, Label: input.Label, ShowMounts: showMounts, Principal: config.Principal{
-		ID: input.ID, Kind: "application", Enabled: input.Enabled, Grants: []config.Grant{},
-	}}
+	entry := managedApp{
+		MountPolicy:       input.MountPolicy,
+		Label:             input.Label,
+		ShowMounts:        showMounts,
+		AccountOperations: accountOps,
+		Principal: config.Principal{
+			ID: input.ID, Kind: "application", Enabled: input.Enabled, Grants: []config.Grant{},
+		},
+	}
 	// Preserve a disconnected mount on emergency disable, without converting
 	// the dormant grant to a static one or binding it to a replacement root.
 	var prior []config.Grant

@@ -66,6 +66,8 @@ func TestNASAccountOpeningChecksScopeAndDeduplicatesMail(t *testing.T) {
 			if err := os.WriteFile(users, append(baseUsers, []byte("nfm-student:x:1310:100:Test:/home/student:/bin/false\n")...), 0600); err != nil {
 				t.Error(err)
 			}
+		case "SYNO.Core.Group.Member:list":
+			data = map[string]any{"users": []map[string]string{{"name": "admin"}}}
 		case "SYNO.Core.Group.Member:add":
 			if err := os.WriteFile(groups, []byte("users:x:100:\nclassroom:x:1400:nfm-student\n"), 0600); err != nil {
 				t.Error(err)
@@ -169,4 +171,160 @@ func TestACLChangeKeepsOtherPrincipalsAndOpaqueBackendFields(t *testing.T) {
 	if err != nil || second != nil || revision != reversed {
 		t.Fatal(err, second, revision, reversed)
 	}
+}
+
+func TestNASAccountGuardrailsPaginationAndAccountOnlyApp(t *testing.T) {
+	f := newFixture(t)
+	var passwdLines []string
+	passwdLines = append(passwdLines, "admin:x:1024:100:Admin:/home/admin:/bin/false")
+	passwdLines = append(passwdLines, "dsm-boss:x:1025:100:DSM Admin:/home/dsm-boss:/bin/false")
+	passwdLines = append(passwdLines, "nfm-admin-user:x:1026:100:NFM Admin:/home/nfm-admin-user:/bin/false")
+	passwdLines = append(passwdLines, "ceo-protected:x:1027:100:CEO:/home/ceo-protected:/bin/false")
+	allDSMUsers := []string{"admin", "dsm-boss", "nfm-admin-user", "ceo-protected"}
+	// 构造前 50 个全部为受保护账号、第 51–65 个为可管理正式员工账号，验证分页不会返回空页。
+	protectedList := []string{"ceo-protected"}
+	for i := 0; i < 48; i++ {
+		name := fmt.Sprintf("svc-blocked-%02d", i)
+		protectedList = append(protectedList, name)
+		allDSMUsers = append(allDSMUsers, name)
+		passwdLines = append(passwdLines, fmt.Sprintf("%s:x:%d:100:Blocked:/home/%s:/bin/false", name, 1100+i, name))
+	}
+	for i := 0; i < 15; i++ {
+		name := fmt.Sprintf("zhang.san%02d", i)
+		allDSMUsers = append(allDSMUsers, name)
+		passwdLines = append(passwdLines, fmt.Sprintf("%s:x:%d:100:Staff:/home/%s:/bin/false", name, 1200+i, name))
+	}
+	if err := os.WriteFile(filepath.Join(f.directory, "passwd"), []byte(strings.Join(passwdLines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.directory, "group"), []byte("users:x:100:\ndev:x:1400:\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		target := r.Form.Get("api") + ":" + r.Form.Get("method")
+		var data any = map[string]any{}
+		switch target {
+		case "SYNO.API.Auth:login":
+			data = map[string]string{"sid": "guardrail-sid"}
+		case "SYNO.API.Auth:logout":
+		case "SYNO.Core.User:list":
+			offset := 0
+			_, _ = fmt.Sscanf(r.Form.Get("offset"), "%d", &offset)
+			limit := 50
+			_, _ = fmt.Sscanf(r.Form.Get("limit"), "%d", &limit)
+			users := []map[string]string{}
+			for i := offset; i < len(allDSMUsers) && i < offset+limit; i++ {
+				users = append(users, map[string]string{"name": allDSMUsers[i]})
+			}
+			data = map[string]any{"users": users, "total": len(allDSMUsers)}
+		case "SYNO.Core.User:get":
+			var name string
+			_ = json.Unmarshal([]byte(r.Form.Get("name")), &name)
+			data = map[string]any{"users": []map[string]string{{"name": name, "expired": "normal"}}}
+		case "SYNO.Core.User:set":
+		case "SYNO.Core.Group.Member:list":
+			data = map[string]any{"users": []map[string]string{{"name": "admin"}, {"name": "dsm-boss"}}}
+		default:
+			t.Errorf("unexpected DSM call %s", target)
+			w.WriteHeader(400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
+	}))
+	t.Cleanup(backend.Close)
+
+	cert := filepath.Join(f.directory, "guardrail.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: backend.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(f.directory, "dsm-secret")
+	if err := os.WriteFile(secret, []byte("fake-dsm-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := f.cfg.Snapshot()
+	c.DataDirectory = filepath.Join(f.directory, "guardrail-db")
+	c.PublicURL = "http://127.0.0.1:8787/"
+	c.NAS = &config.NAS{Server: "192.0.2.6:445", IdentityDirectory: f.directory, SessionMinutes: 60, MaxSessions: 8, MaxConnections: 2}
+	c.Administration = &config.Administration{
+		Users: []string{"nfm-admin-user"},
+		Accounts: &config.AccountManagement{
+			DSMURL:         backend.URL,
+			Username:       "fixture-manager",
+			PasswordFile:   secret,
+			CAFile:         cert,
+			UsersPrefix:    "",
+			ProtectedUsers: protectedList,
+			Groups:         []string{"dev"},
+		},
+	}
+	s, err := New(c, f.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	req := func(method, endpoint, token, body string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, endpoint, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		s.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d body=%s", method, endpoint, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	// 1. 验证分页跳过前 50 个受保护账号，直接返回 15 个可管理正式员工账号而非空页。
+	var listed struct {
+		Items      []nasAccount `json:"items"`
+		NextOffset int          `json:"next_offset"`
+	}
+	if err := json.Unmarshal([]byte(req("GET", "/api/v1/nas/accounts", f.adminKey, "", 200)), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Items) != 15 || listed.Items[0].Name != "zhang.san00" || listed.NextOffset != 0 {
+		t.Fatalf("unexpected paginated accounts: count=%d first=%+v next=%d", len(listed.Items), listed.Items, listed.NextOffset)
+	}
+
+	// 2. 验证三层护栏拦截：内置 admin、NFM 管理员、protected_users 以及实时 DSM administrators 组成员均拒绝写操作。
+	for _, blocked := range []string{"admin", "nfm-admin-user", "ceo-protected"} {
+		req("GET", "/api/v1/nas/accounts/"+blocked, f.adminKey, "", 403)
+	}
+	var boss nasAccount
+	if err := json.Unmarshal([]byte(req("GET", "/api/v1/nas/accounts/dsm-boss", f.adminKey, "", 200)), &boss); err != nil {
+		t.Fatal(err)
+	}
+	req("POST", "/api/v1/nas/accounts/dsm-boss/state", f.adminKey, fmt.Sprintf(`{"account_id":%q,"enabled":false}`, boss.ID), 403)
+
+	// 3. 验证纯账号管理应用独立授权：不授予任何文件目录权限，但可调用已授权的账号接口，且完全隔离文件接口。
+	var appList struct {
+		Revision                 string   `json:"revision"`
+		AccountManagementEnabled bool     `json:"account_management_enabled"`
+		AllowedAccountOperations []string `json:"allowed_account_operations"`
+	}
+	if err := json.Unmarshal([]byte(req("GET", "/api/v1/admin/applications", f.adminKey, "", 200)), &appList); err != nil {
+		t.Fatal(err)
+	}
+	if !appList.AccountManagementEnabled || len(appList.AllowedAccountOperations) == 0 {
+		t.Fatalf("expected account management metadata in admin/applications: %+v", appList)
+	}
+	createAppBody := fmt.Sprintf(`{"revision":%q,"id":"oa-hr","label":"OA HR","enabled":true,"existing":false,"grants":[],"show_mounts":false,"account_operations":["read","state"]}`, appList.Revision)
+	var createdApp struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(req("POST", "/api/v1/admin/applications", f.adminKey, createAppBody, 201)), &createdApp); err != nil {
+		t.Fatal(err)
+	}
+	if createdApp.Key == "" {
+		t.Fatal("expected issued API key for account-only app")
+	}
+	// 纯账号应用可以查询账号列表与修改启停，但不能建号，也不能访问任何文件接口。
+	req("GET", "/api/v1/nas/accounts", createdApp.Key, "", 200)
+	req("POST", "/api/v1/nas/accounts/zhang.san00/state", createdApp.Key, fmt.Sprintf(`{"account_id":%q,"enabled":true}`, listed.Items[0].ID), 200)
+	req("POST", "/api/v1/nas/accounts", createdApp.Key, `{"username":"newuser","password":"Pass123456"}`, 403)
+	req("GET", "/api/v1/files?root=test&path=.", createdApp.Key, "", 403)
 }

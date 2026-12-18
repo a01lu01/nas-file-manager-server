@@ -52,7 +52,7 @@ func (s *Server) setNASAccountState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if input.Enabled == nil || !cfg.AllowsUser(name) {
+	if input.Enabled == nil || !s.accountUserAllowed(cfg, name) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -75,6 +75,10 @@ func (s *Server) setNASAccountState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close()
+	if err := s.ensureNotDSMAdministrator(ctx, session, account.Name); err != nil {
+		accountFailure(w, r, err)
+		return
+	}
 	current, err := dsmAccountState(ctx, session, account.Name)
 	if err != nil {
 		accountFailure(w, r, err)

@@ -62,6 +62,9 @@ type Server struct {
 	nas               *nas.Manager
 	accountAdmin      *nas.DSMAdministration
 	accountLocks      lockSet
+	batchWake         chan struct{}
+	batchSecretsMu    sync.Mutex
+	batchSecrets      map[string]string
 	sendWelcome       func(context.Context, config.WelcomeMail, string, string, string, []string) error
 	monitor           *monitor.Controller
 	auth              atomic.Pointer[credentials]
@@ -262,6 +265,12 @@ func New(c config.Config, configPath string) (*Server, error) {
 	s.mux.HandleFunc("GET /api/v1/nas/accounts", s.listNASAccounts)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts", s.createNASAccount)
 	s.mux.HandleFunc("GET /api/v1/nas/account-openings", s.getAccountOpening)
+	s.mux.HandleFunc("POST /api/v1/nas/account-batches/preview", s.previewNASAccountBatch)
+	s.mux.HandleFunc("POST /api/v1/nas/account-batches", s.createNASAccountBatch)
+	s.mux.HandleFunc("GET /api/v1/nas/account-batches", s.listNASAccountBatches)
+	s.mux.HandleFunc("GET /api/v1/nas/account-batches/{id}", s.getNASAccountBatch)
+	s.mux.HandleFunc("POST /api/v1/nas/account-batches/{id}/cancel", s.cancelNASAccountBatch)
+	s.mux.HandleFunc("POST /api/v1/nas/account-batches/{id}/items/{item}/retry", s.retryNASAccountBatchItem)
 	s.mux.HandleFunc("GET /api/v1/nas/accounts/{name}", s.getNASAccount)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/group", s.setNASAccountGroup)
 	s.mux.HandleFunc("POST /api/v1/nas/accounts/{name}/profile", s.setNASAccountProfile)
@@ -374,6 +383,7 @@ func New(c config.Config, configPath string) (*Server, error) {
 		}
 	}
 	s.startJobs()
+	s.startAccountBatchWorker()
 	if s.shareUnfurls != nil && s.shareUnfurls.slack != nil {
 		s.jobWorkers.Go(s.runSlackUnfurls)
 	}

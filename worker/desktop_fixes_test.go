@@ -161,6 +161,7 @@ func TestUnrecoverableInputErrorClearsActiveCheckpointWithoutRenewLoop(t *testin
 		t.Run(tc.code, func(t *testing.T) {
 			task := sampleLease()
 			w, _ := testWork(t, task)
+			w.c.Quota = 16 << 20
 			active := activeCheck{Instance: testInstance, Task: task}
 
 			var claimed atomic.Int32

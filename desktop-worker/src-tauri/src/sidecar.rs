@@ -43,7 +43,7 @@ pub struct SidecarStatus {
 struct ActiveProcess {
     child: Child,
     // 保持 stdin 句柄开启；一旦关闭或宿主异常退出，Go 侧 watchDesktopStdin 会立即触发优雅停机。
-    _stdin: ChildStdin,
+    _stdin: Option<ChildStdin>,
     ipc_addr: String,
     ipc_token: String,
     cpu_task: Option<tokio::task::JoinHandle<()>>,
@@ -334,7 +334,7 @@ impl SidecarManager {
         let mut guard = self.process.lock().await;
         *guard = Some(ActiveProcess {
             child,
-            _stdin: stdin,
+            _stdin: Some(stdin),
             ipc_addr: ipc_addr.clone(),
             ipc_token,
             cpu_task,
@@ -363,7 +363,7 @@ impl SidecarManager {
             .await;
 
         // 关闭 stdin 触发 watchDesktopStdin 的 EOF 立即停机路径。
-        drop(proc._stdin);
+        drop(proc._stdin.take());
 
         match tokio::time::timeout(Duration::from_secs(8), proc.child.wait()).await {
             Ok(_) => {}

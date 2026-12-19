@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 BUILD_NUMBER = "1"
 
 

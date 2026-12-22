@@ -73,7 +73,7 @@ func readSettings(path string) (settings, error) {
 		!filepath.IsAbs(c.Directory) || filepath.Clean(c.Directory) != c.Directory ||
 		!pathWithin(c.Mount, c.Directory) || !filepath.IsAbs(c.FFprobe) ||
 		c.HEIFFmpeg != "" && !filepath.IsAbs(c.HEIFFmpeg) ||
-		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 ||
+		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 || canonicalToolVersion(c.ToolVersion) == "" ||
 		!ok || c.Threads < 1 || c.Threads > cpus || c.DecodeLimitS < 30 || c.DecodeLimitS > 24*60*60 ||
 		c.RangeBytes < 256<<10 || c.RangeBytes > maxRange ||
 		c.Rate < 1<<20 || c.Rate > 256<<20 || c.Quota <= 0 || c.Quota > 4*1024*gibibyte || c.FreeReserve < gibibyte {

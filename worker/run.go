@@ -222,7 +222,7 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 	}
 	report.SchemaVersion, report.Instance, report.CheckID = 1, active.Instance, task.Check.ID
 	report.AttemptID, report.Revision = task.AttemptID, task.Check.MappingRevision
-	report.ToolVersion, report.CompletedMS = w.c.ToolVersion, time.Now().UnixMilli()
+	report.ToolVersion, report.CompletedMS = canonicalToolVersion(w.c.ToolVersion), time.Now().UnixMilli()
 	return report, nil
 }
 

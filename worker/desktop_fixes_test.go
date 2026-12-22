@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -211,5 +213,114 @@ func TestUnrecoverableInputErrorClearsActiveCheckpointWithoutRenewLoop(t *testin
 				t.Fatalf("expected 0 renew calls after %s, got %d", tc.code, renewed.Load())
 			}
 		})
+	}
+}
+
+// 单测：第三方静态 FFmpeg（如 macOS martin-riedl.de）版本串中的非法字符必须规范化为服务端白名单，且兼容旧存盘报告重放。
+func TestCanonicalToolVersionAndSubmitReport(t *testing.T) {
+	serverPattern := regexp.MustCompile(`^[A-Za-z0-9.+_~:-]{1,80}$`)
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{raw: "9.1-https://www.martin-riedl.de", want: "9.1-www.martin-riedl.de"},
+		{raw: "6.1.1-3ubuntu5", want: "6.1.1-3ubuntu5"},
+		{raw: "8.1.1", want: "8.1.1"},
+		{raw: "N-123456-g1a2b3c4", want: "N-123456-g1a2b3c4"},
+	}
+	for _, tc := range cases {
+		got := canonicalToolVersion(tc.raw)
+		if got != tc.want {
+			t.Fatalf("canonicalToolVersion(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		if !serverPattern.MatchString(got) {
+			t.Fatalf("canonicalToolVersion(%q) = %q does not match server regex", tc.raw, got)
+		}
+	}
+
+	// 验证 submitReport 提交时会把原始 report.ToolVersion 规范化
+	task := sampleLease()
+	active := activeCheck{Instance: testInstance, Task: task}
+	var receivedVersion string
+	api := recordingAPI(t, active, func(resp http.ResponseWriter, req *http.Request) {
+		if !strings.HasSuffix(req.URL.Path, "/report") {
+			resp.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			Report struct {
+				ToolVersion string `json:"tool_version"`
+			} `json:"report"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Errorf("decode report body: %v", err)
+			resp.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		receivedVersion = body.Report.ToolVersion
+		_ = json.NewEncoder(resp).Encode(map[string]any{
+			"id":               task.Check.ID,
+			"state":            "reported",
+			"mapping_revision": task.Check.MappingRevision,
+			"report":           map[string]string{"outcome": "decoded"},
+		})
+	})
+	report := checkReport{
+		SchemaVersion: 1,
+		Status:        "checked_locally",
+		Instance:      testInstance,
+		CheckID:       task.Check.ID,
+		AttemptID:     task.AttemptID,
+		Revision:      task.Check.MappingRevision,
+		ToolVersion:   "9.1-https://www.martin-riedl.de",
+	}
+	outcome, err := api.submitReport(t.Context(), report)
+	if err != nil || outcome != "decoded" {
+		t.Fatalf("submitReport failed: outcome=%q err=%v", outcome, err)
+	}
+	if receivedVersion != "9.1-www.martin-riedl.de" || !serverPattern.MatchString(receivedVersion) {
+		t.Fatalf("submitted tool_version = %q, want 9.1-www.martin-riedl.de", receivedVersion)
+	}
+}
+
+// 单测：相机/剪辑导出的纯 tmcd 时间码数据轨可安全通过兼容性检查与布局比对，非 tmcd 数据轨仍被拦截。
+func TestTrialCompatibleAndLayoutIgnoreTMCDTrack(t *testing.T) {
+	video := streamReport{
+		Index: 0, Type: "video", Codec: "h264", PixelFormat: "yuv420p",
+		Width: 1920, Height: 1080, StartTime: "0.000000", Duration: "10.000000",
+	}
+	audio := streamReport{
+		Index: 1, Type: "audio", Codec: "aac", Channels: 2, Layout: "stereo", SampleRate: "48000",
+		StartTime: "0.000000", Duration: "10.000000",
+	}
+	tmcd := streamReport{
+		Index: 2, Type: "data", Codec: "none", CodecTag: "tmcd",
+	}
+	gpmd := streamReport{
+		Index: 2, Type: "data", Codec: "bin_data", CodecTag: "gpmd",
+	}
+
+	sourceWithTMCD := inspection{Streams: []streamReport{video, audio, tmcd}, TrackIndexes: []int{0, 1}}
+	candidateClean := inspection{Streams: []streamReport{video, audio}, TrackIndexes: []int{0, 1}}
+	sourceWithGPMD := inspection{Streams: []streamReport{video, audio, gpmd}, TrackIndexes: []int{0, 1}}
+
+	if !trialCompatible(sourceWithTMCD) {
+		t.Fatal("MP4 with pure tmcd data track must pass trialCompatible")
+	}
+	if trialCompatible(sourceWithGPMD) {
+		t.Fatal("MP4 with non-tmcd data track (gpmd) must still be rejected")
+	}
+	if !sameTrialLayout(sourceWithTMCD, candidateClean, picturePlan{}) {
+		t.Fatal("sameTrialLayout must ignore dropped tmcd data track when video/audio match")
+	}
+	if sameTrialLayout(sourceWithTMCD, inspection{Streams: []streamReport{video}}, picturePlan{}) {
+		t.Fatal("sameTrialLayout must still reject missing audio track")
+	}
+
+	// 核验 NVENC 参数同样包含 -dn
+	cq := 24.0
+	args := nvencArgs("source.media", sourceWithTMCD, picturePlan{}, encodingProfile{Encoder: "libx264", Preset: "fast"}, &resourceSettings{GPUPreset: "p4", GPUCQ: &cq}, 10<<20)
+	if !slices.Contains(args, "-dn") {
+		t.Fatalf("nvencArgs must include -dn to drop data tracks, got %v", args)
 	}
 }

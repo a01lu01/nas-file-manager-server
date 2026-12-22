@@ -62,6 +62,12 @@ func digestTrialFile(ctx context.Context, name string) (os.FileInfo, string, err
 	return before, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// isIgnorableTimecodeTrack 判断是否为相机/剪辑软件写入的纯 QuickTime tmcd 时间码数据轨。
+// 该数据轨不承载音视频或字幕内容，转码时经 -dn 安全丢弃，不影响画质与音画同步。
+func isIgnorableTimecodeTrack(track streamReport) bool {
+	return track.Type == "data" && strings.EqualFold(track.CodecTag, "tmcd")
+}
+
 func trialCompatible(media inspection) bool {
 	video := 0
 	for _, track := range media.Streams {
@@ -84,6 +90,10 @@ func trialCompatible(media inspection) bool {
 			if track.Codec != "aac" {
 				return false
 			}
+		case "data":
+			if !isIgnorableTimecodeTrack(track) {
+				return false
+			}
 		default:
 			return false
 		}
@@ -92,7 +102,14 @@ func trialCompatible(media inspection) bool {
 }
 
 func sameTrialLayout(before, after inspection, picture picturePlan) bool {
-	if len(before.Streams) != len(after.Streams) {
+	expected := make([]streamReport, 0, len(before.Streams))
+	for _, track := range before.Streams {
+		if isIgnorableTimecodeTrack(track) {
+			continue
+		}
+		expected = append(expected, track)
+	}
+	if len(expected) != len(after.Streams) {
 		return false
 	}
 	rotation := func(track streamReport) float64 {
@@ -103,7 +120,7 @@ func sameTrialLayout(before, after inspection, picture picturePlan) bool {
 		}
 		return 0
 	}
-	for i, old := range before.Streams {
+	for i, old := range expected {
 		current := after.Streams[i]
 		geometry := picturePlan{}
 		if old.Type == "video" {
@@ -298,7 +315,7 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 		args = append(args, "-color_range:v", "pc")
 	}
 	args = append(args, "-c:v", p.Encoder, "-preset", p.Preset, "-crf", strconv.Itoa(*p.CRF), "-threads:v", encThreads,
-		"-pix_fmt", pixelFormat, "-fps_mode", "passthrough", "-c:a", "copy", "-movflags", "+faststart",
+		"-pix_fmt", pixelFormat, "-fps_mode", "passthrough", "-c:a", "copy", "-dn", "-movflags", "+faststart",
 	)
 	if filter := picture.filter(); filter != "" {
 		args = append(args, "-vf", filter)
@@ -448,7 +465,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
 	if w.shared != nil || w.node.managed() {
-		out.Execution = encodeExecution{Backend: "cpu", Version: w.c.ToolVersion, Fallback: fallback, Preset: p.Preset}
+		out.Execution = encodeExecution{Backend: "cpu", Version: canonicalToolVersion(w.c.ToolVersion), Fallback: fallback, Preset: p.Preset}
 		if gpu {
 			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}
 		}

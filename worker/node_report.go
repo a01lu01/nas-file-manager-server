@@ -74,7 +74,7 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: n.protocol, Intake: n.intake.Mode,
 		Slots: n.slots, Quota: w.c.Quota, Reserve: w.c.FreeReserve, Rate: w.c.Rate,
 		Threads: w.c.Threads, CPUSet: w.c.CPUList, MemoryReserve: w.c.MemoryReserve,
-		Tool: w.c.ToolVersion, Encoders: n.tools, Decoders: n.decoders,
+		Tool: canonicalToolVersion(w.c.ToolVersion), Encoders: n.tools, Decoders: n.decoders,
 		HEIF: w.c.HEIFFmpeg != "", NVENC: n.nvenc,
 		Rejected: slices.Clone(n.blocked), Running: []nodeJob{},
 	}

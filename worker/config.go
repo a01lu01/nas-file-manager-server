@@ -91,7 +91,7 @@ func readSettings(path string) (settings, error) {
 		if profile.Threads == 0 {
 			profile.Threads = c.Threads
 			if c.Shared != nil {
-				profile.Threads = min(18, cpus)
+				profile.Threads = min(sharedEncodeThreadDefault, cpus)
 			}
 			c.EncodingProfiles[name] = profile
 		}

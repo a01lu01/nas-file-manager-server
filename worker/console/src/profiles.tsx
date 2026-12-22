@@ -70,6 +70,7 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
     }
   }
   const max = [51, lib.maxThreads, 8192, 240, 60]
+  const summaryFields = fields.slice(lib.remote ? 2 : 1)
   return (
     <div className="settings-page">
       <section className="settings-hero">
@@ -147,7 +148,7 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
               </div>
               <div className="settings-card-body">
                 <div className="settings-grid-two">
-                  {fields.slice(1).map((key) => (
+                  {summaryFields.map((key) => (
                     <div className="settings-info-strip" key={key}>
                       <span className="settings-info-label">{t(key)}</span>
                       <span className="settings-info-value">

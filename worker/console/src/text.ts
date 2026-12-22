@@ -35,14 +35,14 @@ export const words: Record<string, [string, string, string]> = {
   lastReport: ['上次上报', '上次回報', 'Last report'],
   beatPeriod: ['每 {seconds} 秒', '每 {seconds} 秒', 'Every {seconds} s'],
   unsupportedProfiles: [
-    '本机无法执行 {count} 个预设修订，请在 Server 核对编码器和线程限制。',
-    '本機無法執行 {count} 個預設修訂，請在 Server 核對編碼器及執行緒限制。',
-    'Check encoder and thread limits in Server for {count} unsupported profile revisions.',
+    '本机无法执行 {count} 个预设修订，请在 Server 核对编码器和预设参数。',
+    '本機無法執行 {count} 個預設修訂，請在 Server 核對編碼器及預設參數。',
+    'Check the encoder and preset settings in Server for {count} unsupported revisions.',
   ],
   managedHint: [
-    '预设由 NFM Server 管理。此处只显示本机可执行的修订，进行中的任务沿用原修订。',
-    '預設由 NFM Server 管理。這裏只顯示本機可執行的修訂，進行中的工作沿用原修訂。',
-    'NFM Server manages presets. Only compatible revisions appear here. Running jobs keep their revision.',
+    'NFM Server 管理画质预设，媒体机按本机配置限制编码线程。进行中的任务沿用原修订。',
+    'NFM Server 管理畫質預設，媒體機按本機設定限制編碼執行緒。進行中的工作沿用原修訂。',
+    'NFM Server manages quality presets. The media worker applies its local encoding thread limit. Running jobs keep their revision.',
   ],
   intake_changed: [
     '接单方式已在其他页面修改，请核对最新设置。',

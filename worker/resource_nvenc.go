@@ -46,7 +46,7 @@ func nvencArgs(path string, source inspection, picture picturePlan, profile enco
 		"-cq", strconv.FormatFloat(*resources.GPUCQ, 'f', -1, 64), "-b:v", "0", "-profile:v", "high",
 		"-bf", "3", "-b_ref_mode", "middle", "-rc-lookahead", "20", "-spatial-aq", "1", "-temporal-aq", "1",
 		"-pix_fmt", "cuda", "-fps_mode", "passthrough", "-enc_time_base:v", "demux", "-c:a", "copy",
-		"-movflags", "+faststart")
+		"-dn", "-write_tmcd", "0", "-movflags", "+faststart")
 	video := videoStream(source)
 	for _, tag := range [][2]string{
 		{"-color_range:v", video.ColorRange},

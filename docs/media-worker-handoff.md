@@ -4,7 +4,13 @@
 
 ## 下一轮交接
 
-2026-12-17，线上专用媒体机（`192.168.2.120`）当前运行 `0.2.0` 构建 9（`nfm-media-worker.service` 为 `active`），已在 Server 升级至 `0.2.5 构建 1` 后确认重连（`media_node_connected managed=true build=9`）。桌面端（Windows / Mac）跨平台工作流正在独立推进（`docs/desktop-media-worker-implementation-plan.md` 与 `worker/`）。
+专用 Worker `0.2.7` 构建 1 对齐 Server 0.2.7 的发布批次，兼容 0.2.6 引入的无 `threads` 受管预设，并为纯 `tmcd` 时间码轨补齐 CPU／NVENC 转码规则。部署时沿用节点身份、原配置、工作目录和云龙队列设置。现场验收核对接单、完整转码和成品回读。[新版构建说明](../worker/README.md)
+
+本地通过 Worker 竞态测试、Linux 目标 Vet、两项 Server 预设接口测试、控制台构建及 20 项前端测试。FFmpeg 8.1.1 合成样片复现了仅用 `-dn` 时的时间码轨重建。使用 `-write_tmcd 0` 后，MP4 保留一条视频和两条原样 AAC 音轨，两条音轨的数据摘要均与源文件一致。NVENC 已验证输出参数，实际 GPU 运行待现场验收。
+
+Linux amd64 候选产物位于 `output/releases/0.2.7/build1/worker-linux-amd64/nfm-media-worker`，SHA-256 为 `067dbc34184b21f5de7e0d6a6d06a720f2918f6202609793abdaa1f930514a51`。此记录对应本地出包，媒体机部署仍待安排。
+
+2026-12-17，线上专用媒体机（`192.168.2.120`）运行 `0.2.0` 构建 9（`nfm-media-worker.service` 为 `active`），已在 Server 升级至 `0.2.5 构建 1` 后确认重连（`media_node_connected managed=true build=9`）。桌面端（Windows / Mac）跨平台工作流正在独立推进（`docs/desktop-media-worker-implementation-plan.md` 与 `worker/`）。
 
 2026-12-15，专用 Worker 已升级到构建 8，控制台改为直接 HTTPS 访问，使用媒体机 Linux 服务账号登录。详见[部署记录](media-console.md#构建-8-直连与登录)。自动接单已恢复，后续核对实际密码登录、节点心跳和预设，再测试业务任务。
 

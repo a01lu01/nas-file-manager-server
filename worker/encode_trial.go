@@ -63,6 +63,10 @@ func digestTrialFile(ctx context.Context, name string) (os.FileInfo, string, err
 	return before, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+func isIgnorableTimecodeTrack(track streamReport) bool {
+	return track.Type == "data" && strings.EqualFold(track.CodecTag, "tmcd")
+}
+
 func trialCompatible(media inspection) bool {
 	video := 0
 	for _, track := range media.Streams {
@@ -85,6 +89,10 @@ func trialCompatible(media inspection) bool {
 			if track.Codec != "aac" {
 				return false
 			}
+		case "data":
+			if !isIgnorableTimecodeTrack(track) {
+				return false
+			}
 		default:
 			return false
 		}
@@ -93,9 +101,6 @@ func trialCompatible(media inspection) bool {
 }
 
 func sameTrialLayout(before, after inspection, picture picturePlan) bool {
-	if len(before.Streams) != len(after.Streams) {
-		return false
-	}
 	rotation := func(track streamReport) float64 {
 		for _, side := range track.SideData {
 			if side.Rotation != nil {
@@ -104,8 +109,16 @@ func sameTrialLayout(before, after inspection, picture picturePlan) bool {
 		}
 		return 0
 	}
-	for i, old := range before.Streams {
-		current := after.Streams[i]
+	index := 0
+	for _, old := range before.Streams {
+		if isIgnorableTimecodeTrack(old) {
+			continue
+		}
+		if index >= len(after.Streams) {
+			return false
+		}
+		current := after.Streams[index]
+		index++
 		geometry := picturePlan{}
 		if old.Type == "video" {
 			geometry = picture
@@ -126,7 +139,7 @@ func sameTrialLayout(before, after inspection, picture picturePlan) bool {
 			}
 		}
 	}
-	return true
+	return index == len(after.Streams)
 }
 
 func (c settings) trialQuality(ctx context.Context, dir, source, candidate string, seconds float64, picture picturePlan) ([]qualityWindow, error) {
@@ -265,14 +278,10 @@ func (w *workArea) prepareEncoding(ctx context.Context, path, target, mediaType 
 	return source, picture, err
 }
 
-func (w *workArea) cpuEncode(ctx context.Context, path, target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64) (time.Duration, error) {
-	tools, release, err := w.cpuTools(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer release()
+func (c settings) cpuEncodeArgs(target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64) []string {
 	video := videoStream(source)
-	threads := strconv.Itoa(tools.Threads)
+	threads := strconv.Itoa(c.Threads)
+	encodeThreads := strconv.Itoa(c.effectiveEncodeThreads(p.Threads))
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-n", "-xerror", "-err_detect", "explode",
 		"-hwaccel", "none", "-noautorotate", "-threads", threads, "-filter_threads", threads}
 	args = append(args, movInput(target)...)
@@ -286,8 +295,9 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 		pixelFormat = "yuvj420p"
 		args = append(args, "-color_range:v", "pc")
 	}
-	args = append(args, "-c:v", p.Encoder, "-preset", p.Preset, "-crf", strconv.Itoa(*p.CRF), "-threads:v", strconv.Itoa(p.Threads),
-		"-pix_fmt", pixelFormat, "-fps_mode", "passthrough", "-c:a", "copy", "-movflags", "+faststart",
+	// The MP4 muxer can create a new tmcd track from copied timecode tags.
+	args = append(args, "-c:v", p.Encoder, "-preset", p.Preset, "-crf", strconv.Itoa(*p.CRF), "-threads:v", encodeThreads,
+		"-pix_fmt", pixelFormat, "-fps_mode", "passthrough", "-c:a", "copy", "-dn", "-write_tmcd", "0", "-movflags", "+faststart",
 	)
 	if filter := picture.filter(); filter != "" {
 		args = append(args, "-vf", filter)
@@ -302,9 +312,18 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 		args = append(args, "-force_key_frames:v", fmt.Sprintf("expr:gte(t,n_forced*%d)", p.KeyframeSeconds))
 	}
 	if p.Encoder == "libx265" {
-		args = append(args, "-tag:v", "hvc1", "-x265-params", "pools="+strconv.Itoa(p.Threads))
+		args = append(args, "-tag:v", "hvc1", "-x265-params", "pools="+encodeThreads)
 	}
-	args = append(args, "-fs", strconv.FormatInt(maxBytes, 10), "-f", "mp4", "candidate.part")
+	return append(args, "-fs", strconv.FormatInt(maxBytes, 10), "-f", "mp4", "candidate.part")
+}
+
+func (w *workArea) cpuEncode(ctx context.Context, path, target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64) (time.Duration, error) {
+	tools, release, err := w.cpuTools(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	args := tools.cpuEncodeArgs(target, source, picture, p, maxBytes)
 	encode, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)
 	defer cancel()
 	encodeStart := time.Now()

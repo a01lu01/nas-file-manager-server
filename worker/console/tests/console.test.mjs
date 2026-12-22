@@ -458,6 +458,9 @@ test('intake controls and managed-only profiles are translated and cannot edit r
    assert.ok(managed.includes(t('managedHint')))
    assert.ok(!managed.includes(t('duplicate')))
    assert.ok(!managed.includes(t('new')))
+   const threadsLabel = `<span class="settings-info-label">${t('threads')}</span>`
+   assert.ok(!managed.includes(threadsLabel))
+   assert.ok(m.layout('profiles',sample,lib,lang,'light').includes(threadsLabel))
   }
 })
 test('message placeholders match across locales',()=>{

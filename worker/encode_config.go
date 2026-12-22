@@ -49,6 +49,17 @@ func (p encodingProfile) valid(cpus int) bool {
 		p.MaxFPS >= 0 && p.MaxFPS <= 240 && p.KeyframeSeconds >= 0 && p.KeyframeSeconds <= 60
 }
 
+func (c settings) effectiveEncodeThreads(requested int) int {
+	limit := max(c.Threads, 1)
+	if requested > 0 {
+		return min(requested, limit)
+	}
+	if c.Shared != nil {
+		return min(sharedEncodeThreadDefault, limit)
+	}
+	return limit
+}
+
 type profileReference struct {
 	Name     string `json:"name"`
 	Revision string `json:"revision"`

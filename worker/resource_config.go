@@ -10,6 +10,9 @@ const (
 	numa0Default = "0-17,40-57"
 	numa1Default = "20-37,60-77"
 	gpuMaxHold   = 900
+
+	// Match the default software encoding budget of the shared CPU stage.
+	sharedEncodeThreadDefault = 18
 )
 
 type resourceSettings struct {

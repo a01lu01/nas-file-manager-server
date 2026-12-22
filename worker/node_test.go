@@ -175,22 +175,30 @@ func TestIntakePersistsAndSkipsNewClaims(t *testing.T) {
 func TestManagedRevisionPinAndEligibility(t *testing.T) {
 	w := testNodeWork(t, "managed")
 	p := w.library.list()[0]
-	if n, _ := cpuCount(w.c.CPUList); n < p.Settings.Threads {
-		p.Settings.Threads = n
-		p, _ = (settings{EncodingProfiles: map[string]encodingProfile{p.Name: p.Settings}}).selectProfile(p.Name)
+	p.Settings.Threads = 0
+	p, err := (settings{EncodingProfiles: map[string]encodingProfile{p.Name: p.Settings}}).selectProfile(p.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySettings := p.Settings
+	legacySettings.Threads = maxManagedProfileThreads
+	legacy, err := (settings{EncodingProfiles: map[string]encodingProfile{"legacy": legacySettings}}).selectProfile("legacy")
+	if err != nil {
+		t.Fatal(err)
 	}
 	unsupported := p
 	unsupported.Settings.Encoder = "libx265"
 	tampered := p
 	tampered.Settings.Preset = "fastest"
 	tooLarge := p
-	tooLarge.Settings.Threads = 7000
+	tooLarge.Settings.Threads = maxManagedProfileThreads + 1
 	reply := allowedReply(w.node)
-	reply.Profiles = []selectedProfile{p, unsupported, tampered, tooLarge}
+	reply.Profiles = []selectedProfile{p, legacy, unsupported, tampered, tooLarge}
 	if err := w.acceptReply(time.Now(), testInstance, reply); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.allowedProfiles()) != 1 || w.node.state(time.Now()).Rejected != 3 {
+	if profiles := w.allowedProfiles(); len(profiles) != 2 || profiles[0] != p.profileReference ||
+		profiles[1] != legacy.profileReference || w.node.state(time.Now()).Rejected != 3 {
 		t.Fatal(w.node.state(time.Now()))
 	}
 	task := sampleLease()

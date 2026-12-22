@@ -8,7 +8,11 @@
 
 本地通过 Worker 竞态测试、Linux 目标 Vet、两项 Server 预设接口测试、控制台构建及 20 项前端测试。FFmpeg 8.1.1 合成样片复现了仅用 `-dn` 时的时间码轨重建。使用 `-write_tmcd 0` 后，MP4 保留一条视频和两条原样 AAC 音轨，两条音轨的数据摘要均与源文件一致。NVENC 已验证输出参数，实际 GPU 运行待现场验收。
 
-Linux amd64 候选产物位于 `output/releases/0.2.7/build1/worker-linux-amd64/nfm-media-worker`，SHA-256 为 `067dbc34184b21f5de7e0d6a6d06a720f2918f6202609793abdaa1f930514a51`。此记录对应本地出包，媒体机部署仍待安排。
+Linux amd64 候选产物位于 `output/releases/0.2.7/build1/worker-linux-amd64/nfm-media-worker`，SHA-256 为 `067dbc34184b21f5de7e0d6a6d06a720f2918f6202609793abdaa1f930514a51`。
+
+2026-12-22 已在专用媒体机 192.168.2.120 上线。通过用户级 systemd 服务的 `99-nfm-build027-1.conf` 切换执行文件，保留构建 9 和原启动覆盖配置作为回退。切换前无在途任务，切换后服务保持开机自启动及自动接单。控制台返回 `0.2.7` 构建 1，运行程序摘要与候选产物一致。
+
+在 120 使用现有 FFmpeg 6.1.1 实跑含 `tmcd` 的合成 MOV，成品完整解码 48 帧，两条 AAC 音轨的数据摘要一致，MP4 不含时间码轨。Worker 原绑定的 Server 0.2.6 实例核对一致，受管队列只读查询返回 HTTP 200。
 
 2026-12-17，线上专用媒体机（`192.168.2.120`）运行 `0.2.0` 构建 9（`nfm-media-worker.service` 为 `active`），已在 Server 升级至 `0.2.5 构建 1` 后确认重连（`media_node_connected managed=true build=9`）。桌面端（Windows / Mac）跨平台工作流正在独立推进（`docs/desktop-media-worker-implementation-plan.md` 与 `worker/`）。
 

@@ -161,9 +161,32 @@ jobs:
           npm install
           npx tauri icon src-tauri/icons/app-icon.png
 
-      - name: Build Tauri Desktop Installer
+      - name: Build Windows Desktop Installer
+        if: matrix.bundle == 'nsis'
         working-directory: desktop-worker
-        run: npx tauri build --bundles ${{ matrix.bundle }}
+        run: npx tauri build --bundles nsis
+
+      - name: Build and sign macOS preview
+        if: matrix.bundle == 'dmg'
+        working-directory: desktop-worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx tauri build --bundles app
+          bundle_dir=src-tauri/target/release/bundle
+          app_name="NFM Media Worker.app"
+          staging=$(mktemp -d "${RUNNER_TEMP}/nfm-desktop-macos.XXXXXXXX")
+          staged_app="$staging/$app_name"
+          ditto "$bundle_dir/macos/$app_name" "$staged_app"
+          # Sign the assembled app and leave the checksummed sidecar executables intact.
+          codesign --force --sign - --timestamp=none "$staged_app"
+          codesign --verify --deep --strict "$staged_app"
+          ln -s /Applications "$staging/Applications"
+          mkdir -p "$bundle_dir/dmg"
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          dmg="$bundle_dir/dmg/NFM Media Worker_${version}_aarch64.dmg"
+          hdiutil create -srcfolder "$staging" -volname "NFM Media Worker" -fs HFS+ -format UDZO "$dmg"
+          hdiutil verify "$dmg"
 
       - name: Collect installer artifacts & write SHA-256 checksums
         shell: bash

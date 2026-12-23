@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Activity, Check, Cpu, Server } from 'lucide-react'
-import { bytes, stamp, type NodeSnapshot, type View } from './model'
+import { bytes, meterTone, stamp, type NodeSnapshot, type View } from './model'
 import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } from './node-metrics'
 import { Refresh, OpenNAS, type Controls } from './shell'
 import { IntakePanel } from './intake'
@@ -108,8 +108,9 @@ function Compare({
 
 function Ring({ title, value, detail }: { title: string; value: number | null; detail: string }) {
   const text = displayPercent(value)
+  const tone = meterTone(value)
   return (
-    <div className="node-reading">
+    <div className={'node-reading' + (tone ? ' ' + tone : '')}>
       <div
         className="node-ring"
         role={value === null ? 'img' : 'meter'}
@@ -211,11 +212,26 @@ function Resources({ node, t, lang }: { node: NodeSnapshot; t: T; lang: string }
           />
         </div>
         {card && (card.encode != null || card.decode != null) && (
-          <div className="settings-info-strip">
-            <span className="settings-info-label">{t('driverLoad')}</span>
-            <span className="settings-info-value">{displayPercent(card.encode)}</span>
-            <span className="settings-info-label">{t('driverDecode')}</span>
-            <span className="settings-info-value">{displayPercent(card.decode)}</span>
+          <div className="engine-bars">
+            <span className="engine-title">{t('engineActivity')}</span>
+            {card.encode != null && (
+              <div className="engine-row">
+                <span className="settings-info-label">{t('driverLoad')}</span>
+                <svg className="engine-track" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+                  <rect className="engine-fill" x="0" y="0" width={Math.min(100, Math.max(0, card.encode))} height="6" />
+                </svg>
+                <span className="settings-info-value">{displayPercent(card.encode)}</span>
+              </div>
+            )}
+            {card.decode != null && (
+              <div className="engine-row">
+                <span className="settings-info-label">{t('driverDecode')}</span>
+                <svg className="engine-track" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+                  <rect className="engine-fill is-decode" x="0" y="0" width={Math.min(100, Math.max(0, card.decode))} height="6" />
+                </svg>
+                <span className="settings-info-value">{displayPercent(card.decode)}</span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -224,21 +240,36 @@ function Resources({ node, t, lang }: { node: NodeSnapshot; t: T; lang: string }
 }
 
 function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
-  const capabilities = [
-    [t('disk'), bytes(v.free)],
-    [t('reserve'), bytes(v.reserve)],
-    [t('quota'), bytes(v.quota)],
-    ['FFmpeg', v.tool],
-    [t('decoder'), String(v.threads)],
-    [t('processCpu'), v.cpus || '—'],
-    [t('cpuQuota'), v.system.limits?.milliCpu ? String(v.system.limits.milliCpu / 1000) + ' CPU' : '—'],
-    [t('processRam'), bytes(v.system.limits?.memoryBytes)],
-    [t('ramHeadroom'), bytes(v.system.limits?.remainingBytes)],
-    [t('memoryReserve'), v.memoryReserve ? bytes(v.memoryReserve) : t('disabled')],
-    [t('transferRate'), v.rate ? bytes(v.rate) + '/s' : '—'],
-    [t('encoder'), v.encoders.join(' · ') || '—'],
-    ['NVENC', v.gpu ? v.gpu + (v.gpuCQ != null ? ' · CQ ' + v.gpuCQ : '') : t('disabled')],
-    ['HEIC / HEIF', t(v.heif ? 'enabled' : 'disabled')],
+  const groups: [string, [string, string][]][] = [
+    [
+      'capGroupCompute',
+      [
+        ['FFmpeg', v.tool],
+        [t('decoder'), String(v.threads)],
+        [t('processCpu'), v.cpus || '—'],
+        [t('cpuQuota'), v.system.limits?.milliCpu ? String(v.system.limits.milliCpu / 1000) + ' CPU' : '—'],
+        [t('encoder'), v.encoders.join(' · ') || '—'],
+        ['NVENC', v.gpu ? v.gpu + (v.gpuCQ != null ? ' · CQ ' + v.gpuCQ : '') : t('disabled')],
+        ['HEIC / HEIF', t(v.heif ? 'enabled' : 'disabled')],
+      ],
+    ],
+    [
+      'capGroupStorage',
+      [
+        [t('disk'), bytes(v.free)],
+        [t('quota'), bytes(v.quota)],
+        [t('reserve'), bytes(v.reserve)],
+        [t('transferRate'), v.rate ? bytes(v.rate) + '/s' : '—'],
+      ],
+    ],
+    [
+      'capGroupMemory',
+      [
+        [t('processRam'), bytes(v.system.limits?.memoryBytes)],
+        [t('ramHeadroom'), bytes(v.system.limits?.remainingBytes)],
+        [t('memoryReserve'), v.memoryReserve ? bytes(v.memoryReserve) : t('disabled')],
+      ],
+    ],
   ]
   return (
     <section className="settings-card">
@@ -251,15 +282,20 @@ function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
           </h3>
         </div>
       </div>
-      <div className="settings-card-body">
-        <div className="settings-grid-two">
-          {capabilities.map(([key, value]) => (
-            <div key={key} className="settings-info-strip">
-              <span className="settings-info-label">{key}</span>
-              <span className="settings-info-value">{value}</span>
+      <div className="settings-card-body cap-groups">
+        {groups.map(([groupKey, items]) => (
+          <div key={groupKey} className="cap-group">
+            <h4 className="cap-group-title">{t(groupKey)}</h4>
+            <div className="settings-grid-two">
+              {items.map(([key, value]) => (
+                <div key={key} className="settings-info-strip">
+                  <span className="settings-info-label">{key}</span>
+                  <span className="settings-info-value">{value}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
     </section>
   )

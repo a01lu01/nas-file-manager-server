@@ -14,7 +14,7 @@ import {
 import { LanguageSelect, ThemeToggle, ErrorMessage } from '../../../web/src/components'
 import { formatServerVersion } from '../../../web/src/brand'
 import type { Theme } from '../../../web/src/theme'
-import type { Info, Page } from './model'
+import type { Info, Intake, Page } from './model'
 import type { Language, T } from './text'
 
 const tabs = { tasks: ListTodo, history: History, profiles: SlidersHorizontal, node: Server }
@@ -30,6 +30,9 @@ interface Common {
 interface Frame extends Common {
   page: Page
   node?: string
+  runningCount?: number
+  intake?: Intake
+  online?: boolean
   go: (page: Page) => void
   signOut: () => void
   children: ReactNode
@@ -64,7 +67,16 @@ function Preferences({ t, lang, language, theme, toggleTheme }: Common) {
 }
 
 export function Shell(props: Frame) {
-  const { page, go, node, signOut, t, children } = props
+  const { page, go, node, runningCount = 0, intake, online = true, signOut, t, children } = props
+  const dotTone = !online
+    ? 'is-danger'
+    : !intake
+      ? 'is-ok'
+      : intake.mode === 'paused' || intake.mode === 'manual' || intake.rejected > 0
+        ? 'is-warn'
+        : intake.state === 'disabled' || intake.state === 'expired'
+          ? 'is-danger'
+          : 'is-ok'
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -80,7 +92,15 @@ export function Shell(props: Frame) {
                 onClick={() => go(key)}
               >
                 <Icon size={19} />
-                {t(key)}
+                <span>{t(key)}</span>
+                {key === 'tasks' && runningCount > 0 && (
+                  <span className="nav-pill" aria-label={t('running')}>
+                    {runningCount}
+                  </span>
+                )}
+                {key === 'node' && (
+                  <span className={'nav-dot ' + dotTone} aria-hidden="true" />
+                )}
               </button>
             )
           })}
@@ -90,6 +110,17 @@ export function Shell(props: Frame) {
             <Preferences {...props} />
           </div>
           <span>{node}</span>
+          {intake && (
+            <span className="nav-intake-hint">
+              {t(
+                intake.mode === 'paused'
+                  ? 'intakePaused'
+                  : intake.mode === 'manual'
+                    ? 'intakeManual'
+                    : 'intakeAuto',
+              )}
+            </span>
+          )}
           <button className="text-button" onClick={signOut} aria-label={t('logout')}>
             <LogOut size={17} />
             {t('logout')}

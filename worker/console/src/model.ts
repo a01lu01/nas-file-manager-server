@@ -255,3 +255,88 @@ export function canSave(name: string, s: Settings, lib: Library) {
     bounds(s.keyframe_interval_seconds ?? 0, 0, 60)
   )
 }
+export function shortDuration(ms: number) {
+  if (!Number.isFinite(ms) || ms <= 0) return '0s'
+  if (ms < 1000) return Math.round(ms) + 'ms'
+  const sec = Math.round(ms / 1000)
+  if (sec < 60) return sec + 's'
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  if (h > 0) return h + 'h' + String(m).padStart(2, '0') + 'm'
+  return m + 'm' + String(s).padStart(2, '0') + 's'
+}
+export interface PhaseSegment {
+  phase: string
+  ms: number
+  pct: number
+  x: number
+}
+export function phaseBreakdown(spent: Record<string, number>): PhaseSegment[] {
+  const entries = Object.entries(spent).filter(([, ms]) => Number.isFinite(ms) && ms > 0)
+  const total = entries.reduce((sum, [, ms]) => sum + ms, 0)
+  if (total <= 0) return []
+  let offset = 0
+  return entries.map(([phase, ms]) => {
+    const pct = (ms / total) * 100
+    const seg: PhaseSegment = { phase, ms, pct, x: offset }
+    offset += pct
+    return seg
+  })
+}
+export function meterTone(value: number | null) {
+  if (value === null) return 'is-empty'
+  if (value >= 90) return 'is-danger'
+  if (value >= 70) return 'is-warn'
+  return ''
+}
+export interface PresetTemplate {
+  id: 'course' | 'archive' | 'quick'
+  name: string
+  labelKey: string
+  hintKey: string
+  encoder: string
+  preset: string
+  crf: number
+  max_short_edge: number
+  max_fps: number
+  keyframe_interval_seconds: number
+}
+export const PRESET_TEMPLATES: PresetTemplate[] = [
+  {
+    id: 'course',
+    name: 'course-avc',
+    labelKey: 'tplCourse',
+    hintKey: 'tplCourseHint',
+    encoder: 'libx264',
+    preset: 'fast',
+    crf: 27,
+    max_short_edge: 1080,
+    max_fps: 30,
+    keyframe_interval_seconds: 2,
+  },
+  {
+    id: 'archive',
+    name: 'archive-hevc',
+    labelKey: 'tplArchive',
+    hintKey: 'tplArchiveHint',
+    encoder: 'libx265',
+    preset: 'medium',
+    crf: 25,
+    max_short_edge: 1080,
+    max_fps: 30,
+    keyframe_interval_seconds: 4,
+  },
+  {
+    id: 'quick',
+    name: 'quick-720p',
+    labelKey: 'tplQuick',
+    hintKey: 'tplQuickHint',
+    encoder: 'libx264',
+    preset: 'veryfast',
+    crf: 28,
+    max_short_edge: 720,
+    max_fps: 30,
+    keyframe_interval_seconds: 2,
+  },
+]

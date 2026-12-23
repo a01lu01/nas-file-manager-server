@@ -489,3 +489,52 @@ test('Linux login keeps password spaces and sends credentials only in the sessio
   assert.equal(request.mock.calls[1].arguments[1].headers.Authorization, undefined)
   assert.equal(request.mock.calls[2].arguments[1].headers.Authorization, 'Bearer old key')
 })
+
+test('console UX enhancements: segmented intake, meter thresholds, grouped capabilities, phase bar and history chips', () => {
+  assert.equal(m.shortDuration(850), '850ms')
+  assert.equal(m.shortDuration(9000), '9s')
+  assert.equal(m.shortDuration(109000), '1m49s')
+  assert.equal(m.meterTone(null), 'is-empty')
+  assert.equal(m.meterTone(40), '')
+  assert.equal(m.meterTone(78), 'is-warn')
+  assert.equal(m.meterTone(93), 'is-danger')
+  const segs = m.phaseBreakdown({ source: 20, encode: 80 })
+  assert.equal(segs.length, 2)
+  assert.equal(segs[0].pct, 20)
+  assert.equal(segs[1].x, 20)
+
+  const richNode = {
+    ...host,
+    system: { ...host.system, cpu: 84, adapters: [{ ...board, load: 92 }] },
+  }
+  const richView = {
+    ...view,
+    nodes: [richNode],
+    intake: { mode: 'paused', revision: 3, state: 'ready', protocol: 'managed', interval: 30, rejected: 0 },
+    history: [
+      {
+        ...row,
+        state: 'interrupted',
+        reason: 'source_changed',
+        readback: false,
+        reusedBytes: 4096,
+        execution: { encode_backend: 'cpu', encode_fallback: 'gpu_busy' },
+      },
+    ],
+  }
+  const nodeHtml = m.layout('node', richView, { ...lib, remote: true }, 'zh-CN', 'dark')
+  assert.ok(nodeHtml.includes('role="radiogroup"'), 'segmented intake control')
+  assert.ok(nodeHtml.includes('aria-checked="true"'), 'active intake option')
+  assert.ok(nodeHtml.includes('is-warn'), 'CPU 84% warning ring')
+  assert.ok(nodeHtml.includes('is-danger'), 'GPU 92% danger ring')
+  assert.ok(nodeHtml.includes('算力与编码') && nodeHtml.includes('存储与带宽') && nodeHtml.includes('内存与保护'))
+  assert.ok(nodeHtml.includes('engine-bars'))
+  assert.ok(!nodeHtml.includes('style='))
+
+  const historyHtml = m.layout('history', richView, lib, 'zh-CN', 'light')
+  assert.ok(historyHtml.includes('原片已更改'), 'history exposes failure reason')
+  assert.ok(historyHtml.includes('回退 CPU'), 'history exposes fallback chip')
+  assert.ok(historyHtml.includes('缓存复用'), 'history exposes reuse chip')
+  assert.ok(historyHtml.includes('course-avc'), 'history exposes profile name chip')
+  assert.ok(!historyHtml.includes('style='))
+})

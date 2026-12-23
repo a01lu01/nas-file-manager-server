@@ -1,8 +1,17 @@
 import { useState, type FormEvent } from 'react'
 import { CheckCircle2, Plus, Settings2, SlidersHorizontal } from 'lucide-react'
-import { call, canSave, latest, speeds, type Library, type Preset, type Settings } from './model'
+import {
+  call,
+  canSave,
+  latest,
+  PRESET_TEMPLATES,
+  speeds,
+  type Library,
+  type Preset,
+  type Settings,
+} from './model'
 import { Copy } from './tasks'
-import { Refresh } from './shell'
+import { OpenNAS, Refresh } from './shell'
 import { Empty, ErrorMessage, Modal } from '../../../web/src/components'
 import type { T } from './text'
 
@@ -10,6 +19,7 @@ interface Props {
   t: T
   lib: Library
   token: string
+  home?: string
   loading: boolean
   refresh: () => void
   expire: () => void
@@ -21,8 +31,9 @@ interface Draft {
 }
 const fields = ['crf', 'threads', 'max_short_edge', 'max_fps', 'keyframe_interval_seconds'] as const
 
-export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
+export function Profiles({ t, lib, token, home = '', refresh, loading, expire }: Props) {
   const [draft, edit] = useState<Draft>()
+  const [activeTpl, setActiveTpl] = useState('')
   const [pending, busy] = useState(false)
   const [error, fail] = useState('')
   const [last, saved] = useState('')
@@ -46,6 +57,7 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
       keyframe_interval_seconds: 2,
     }
     edit({ name: copy ? '' : (p?.name ?? ''), base: copy ? '' : (p?.revision ?? ''), settings })
+    setActiveTpl('')
     fail('')
     saved('')
   }
@@ -89,6 +101,7 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
         </div>
         <div className="settings-hero-input-row">
           <Refresh t={t} loading={loading} refresh={refresh} />
+          {lib.remote && home && <OpenNAS home={home} t={t} />}
           {!lib.remote && (
             <button className="primary" disabled={!!issue} onClick={() => open()}>
               <Plus size={16} />
@@ -146,7 +159,7 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
                   </div>
                 )}
               </div>
-              <div className="settings-card-body">
+              <div className="settings-card-body profile-compact-body">
                 <div className="settings-grid-two">
                   {summaryFields.map((key) => (
                     <div className="settings-info-strip" key={key}>
@@ -157,14 +170,10 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
                     </div>
                   ))}
                 </div>
-                <dl className="tasks-detail-list">
-                  <div>
-                    <dt>{t('revision')}</dt>
-                    <dd>
-                      <Copy t={t} value={p.revision} />
-                    </dd>
-                  </div>
-                </dl>
+                <div className="profile-rev-row">
+                  <span className="settings-info-label">{t('shortRev')}</span>
+                  <Copy t={t} value={p.revision} />
+                </div>
               </div>
             </section>
           )
@@ -173,6 +182,41 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
         <Modal title={t(draft.base ? 'revise' : 'new')} t={t} busy={pending} onClose={() => edit(undefined)}>
           <form onSubmit={submit}>
             <div className="settings-stack">
+              {!draft.base && (
+                <div className="settings-field">
+                  <span>{t('quickTemplates')}</span>
+                  <div className="console-tpl-grid">
+                    {PRESET_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className={'console-tpl-card' + (activeTpl === tpl.id ? ' is-active' : '')}
+                        onClick={() => {
+                          setActiveTpl(tpl.id)
+                          edit({
+                            ...draft,
+                            name: tpl.name,
+                            settings: {
+                              ...draft.settings,
+                              encoder: lib.encoders.includes(tpl.encoder)
+                                ? tpl.encoder
+                                : draft.settings.encoder,
+                              preset: tpl.preset,
+                              crf: tpl.crf,
+                              max_short_edge: tpl.max_short_edge,
+                              max_fps: tpl.max_fps,
+                              keyframe_interval_seconds: tpl.keyframe_interval_seconds,
+                            },
+                          })
+                        }}
+                      >
+                        <strong>{t(tpl.labelKey)}</strong>
+                        <span>{t(tpl.hintKey)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <label className="settings-field">
                 <span>{t('name')}</span>
                 <input
@@ -214,6 +258,9 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
                       <option key={e}>{e}</option>
                     ))}
                   </select>
+                  {['slower', 'veryslow', 'placebo'].includes(draft.settings.preset) && (
+                    <small className="field-hint-warn">{t('slowPresetWarn')}</small>
+                  )}
                 </label>
                 {fields.map((field, i) => (
                   <label className="settings-field" key={field}>
@@ -228,6 +275,8 @@ export function Profiles({ t, lib, token, refresh, loading, expire }: Props) {
                       value={Number.isNaN(draft.settings[field]) ? '' : (draft.settings[field] ?? 0)}
                       onChange={(e) => change(field, e.target.valueAsNumber)}
                     />
+                    {i === 0 && <small className="muted">{t('crfHint')}</small>}
+                    {i >= 2 && <small className="muted">{t('zeroUnlimited')}</small>}
                   </label>
                 ))}
               </div>

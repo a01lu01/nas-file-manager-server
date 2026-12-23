@@ -161,7 +161,6 @@ function Console() {
   function go(next: Page) {
     if (page === next) return
     navigate(next)
-    show(undefined)
     message('')
     window.scrollTo(0, 0)
   }
@@ -182,7 +181,16 @@ function Console() {
     )
   if (!token) return <Login {...common} onSubmit={login} pending={pending} notice={notice} refresh={refresh} />
   return (
-    <Shell {...common} node={node} page={page} go={go} signOut={() => logout(false)}>
+    <Shell
+      {...common}
+      node={node}
+      page={page}
+      go={go}
+      signOut={() => logout(false)}
+      runningCount={view?.running.length ?? 0}
+      intake={view?.intake}
+      online={!notice}
+    >
       {notice && (
         <div className="settings-error-bar">
           <ErrorMessage code={notice} t={t} />
@@ -201,6 +209,7 @@ function Console() {
           lang={lang}
           online={!notice}
           all={page === 'tasks' ? () => go('history') : undefined}
+          openNode={() => go('node')}
         />
       )}
       {view && page === 'node' && (
@@ -214,7 +223,7 @@ function Console() {
         />
       )}
       {view && page === 'profiles' && lib && (
-        <Profiles {...controls} token={token} lib={lib} expire={() => logout(true)} />
+        <Profiles {...controls} token={token} lib={lib} home={view.home} expire={() => logout(true)} />
       )}
     </Shell>
   )

@@ -12,7 +12,19 @@ import {
   X,
 } from 'lucide-react'
 import { Empty, Modal } from '../../../web/src/components'
-import { bytes, elapsed, filterHistory, percent, phases, savings, stamp, type View, type Task } from './model'
+import {
+  bytes,
+  elapsed,
+  filterHistory,
+  percent,
+  phaseBreakdown,
+  phases,
+  savings,
+  shortDuration,
+  stamp,
+  type View,
+  type Task,
+} from './model'
 import { OpenNAS, Refresh, type Controls } from './shell'
 import type { T } from './text'
 
@@ -88,12 +100,15 @@ export function Running({
   t,
   home,
   remote = false,
+  openNode,
 }: {
-  view: Pick<View, 'now' | 'running'>
+  view: Pick<View, 'now' | 'running' | 'intake'>
   t: T
   home?: string
   remote?: boolean
+  openNode?: () => void
 }) {
+  const paused = !remote && view.intake?.mode === 'paused'
   return (
     <section className="tasks-card" aria-label={t('current')}>
       <div className="tasks-toolbar">
@@ -110,11 +125,32 @@ export function Running({
           </div>
         )}
       </div>
-      {!view.running.length && <Empty>{t('idle')}</Empty>}
+      {!view.running.length && (
+        <div className="idle-panel">
+          <Empty>{t('idle')}</Empty>
+          {paused ? (
+            <div className="idle-status is-paused">
+              <span>{t('idlePaused')}</span>
+              {openNode && (
+                <button type="button" className="button" onClick={openNode}>
+                  {t('openNode')}
+                </button>
+              )}
+            </div>
+          ) : view.intake?.state === 'ready' ? (
+            <p className="idle-status">{t('idleReady')}</p>
+          ) : null}
+        </div>
+      )}
       {view.running.map((row) => {
         const Icon = kindIcon(row)
         const pct = percent(row)
         const mode = row.execution.encode_backend
+        const modeText = mode
+          ? mode === 'cpu'
+            ? 'CPU'
+            : mode + (row.execution.gpu_cq != null ? ' CQ ' + row.execution.gpu_cq : '')
+          : null
         return (
           <article key={row.key} className="task-row">
             <div className="task-icon">
@@ -134,7 +170,7 @@ export function Running({
                 </span>
               </div>
               <p className="task-path">
-                {[row.node, row.profile?.name, mode ? (mode === 'cpu' ? 'CPU' : 'GPU') : null]
+                {[row.node, row.source > 0 ? bytes(row.source) : null, row.profile?.name, modeText]
                   .filter(Boolean)
                   .join(' · ')}
               </p>
@@ -143,6 +179,7 @@ export function Running({
                 {phases(row).map((step, i) => {
                   const current = step === row.phase
                   const done = Object.hasOwn(row.spent, step) && !current
+                  const spentMs = row.spent[step]
                   return (
                     <span key={step}>
                       {i > 0 ? ' → ' : ''}
@@ -154,6 +191,7 @@ export function Running({
                       >
                         {done && <Check size={12} />}
                         {t(step)}
+                        {done && spentMs > 0 ? ' ' + shortDuration(spentMs) : ''}
                       </span>
                     </span>
                   )
@@ -232,11 +270,42 @@ function Details({
         )}
         {exec.encode_fallback && <Detail label={t('fallback')}>{t(exec.encode_fallback)}</Detail>}
         <Detail label={t('elapsedBreakdown')}>
-          {Object.entries(row.spent).map(([phase, ms]) => (
-            <div key={phase}>
-              {t(phase)} · {ms < 1000 ? ms + ' ms' : elapsed(ms)}
-            </div>
-          ))}
+          {(() => {
+            const segments = phaseBreakdown(row.spent)
+            if (!segments.length) return '—'
+            return (
+              <div className="phase-breakdown">
+                <svg
+                  className="phase-bar"
+                  viewBox="0 0 100 10"
+                  preserveAspectRatio="none"
+                  role="img"
+                  aria-label={t('phaseTimeline')}
+                >
+                  {segments.map((seg, i) => (
+                    <rect
+                      key={seg.phase}
+                      className={'phase-seg phase-seg-' + (i % 6)}
+                      x={seg.x}
+                      y="0"
+                      width={Math.max(0.5, seg.pct)}
+                      height="10"
+                    />
+                  ))}
+                </svg>
+                <div className="phase-legend">
+                  {segments.map((seg, i) => (
+                    <span key={seg.phase} className="phase-legend-item">
+                      <span className={'phase-swatch phase-seg-' + (i % 6)} aria-hidden="true" />
+                      <span>
+                        {t(seg.phase)} · {seg.ms < 1000 ? seg.ms + ' ms' : elapsed(seg.ms)} ({Math.round(seg.pct)}%)
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )
+          })()}
         </Detail>
       </dl>
       {(row.readback || row.state === 'needs_review' || row.state === 'submitted') && (
@@ -396,6 +465,20 @@ export function History({
                             >
                               {row.id.slice(0, 8)}
                             </button>
+                            {row.profile?.name && (
+                              <span className="task-chip">{row.profile.name}</span>
+                            )}
+                            {row.execution.encode_backend && (
+                              <span className="task-chip">
+                                {row.execution.encode_backend === 'cpu' ? 'CPU' : 'GPU'}
+                              </span>
+                            )}
+                            {row.execution.encode_fallback && (
+                              <span className="task-chip is-warn">{t('gpuFallbackTag')}</span>
+                            )}
+                            {!!row.reusedBytes && (
+                              <span className="task-chip is-ok">{t('cacheHitTag')}</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -404,7 +487,12 @@ export function History({
                       <span className="tasks-path-main">{row.node}</span>
                     </td>
                     <td data-label={t('result')}>
-                      <TaskStatus row={row} t={t} />
+                      <div className="task-result-cell">
+                        <TaskStatus row={row} t={t} />
+                        {attention(row) && row.reason && (
+                          <span className="task-reason-hint">{t(row.reason)}</span>
+                        )}
+                      </div>
                     </td>
                     <td data-label={t('elapsed')} className="tasks-num-cell">
                       {elapsed((row.ended ?? view.now) - row.started)}
@@ -483,8 +571,8 @@ export function History({
   )
 }
 
-export function TaskPage(props: Props & Controls & { online: boolean }) {
-  const { view, all, lang, t, online } = props
+export function TaskPage(props: Props & Controls & { online: boolean; openNode?: () => void }) {
+  const { view, all, lang, t, online, openNode } = props
   const [group, choose] = useState<Group>('all')
   const Icon = all ? ListTodo : HistoryIcon
   const records = all ? [...view.running, ...view.history.slice(0, recentLimit)] : view.history
@@ -494,6 +582,15 @@ export function TaskPage(props: Props & Controls & { online: boolean }) {
     ['attention', 'attention', 'is-attention'],
     ['completed', 'completed', 'is-done'],
   ]
+  const intakeLabel = view.intake
+    ? t(
+        view.intake.mode === 'paused'
+          ? 'intakePaused'
+          : view.intake.mode === 'manual'
+            ? 'intakeManual'
+            : 'intakeAuto',
+      )
+    : null
   return (
     <section className="tasks-page" aria-label={t(all ? 'tasks' : 'history')}>
       <div className="tasks-hero">
@@ -512,6 +609,18 @@ export function TaskPage(props: Props & Controls & { online: boolean }) {
               <span className={'tasks-polling-dot' + (online ? ' is-live' : '')} />
               {t(online ? 'online' : 'offline')}
             </span>
+            {all && intakeLabel && (
+              <button
+                type="button"
+                className={
+                  'tasks-polling-pill intake-pill' +
+                  (view.intake?.mode === 'paused' ? ' is-paused' : '')
+                }
+                onClick={openNode}
+              >
+                {t('quickIntake')} · {intakeLabel}
+              </button>
+            )}
             <span>
               {t('updated', { time: new Date(view.now).toLocaleTimeString(lang, { hour12: false }) })}
             </span>
@@ -538,7 +647,9 @@ export function TaskPage(props: Props & Controls & { online: boolean }) {
           <Refresh {...props} />
         </div>
       </div>
-      {all && (group === 'all' || group === 'active') && <Running t={t} view={view} home={view.home} />}
+      {all && (group === 'all' || group === 'active') && (
+        <Running t={t} view={view} home={view.home} openNode={openNode} />
+      )}
       {group !== 'active' && <History {...props} group={group} reset={() => choose('all')} />}
     </section>
   )

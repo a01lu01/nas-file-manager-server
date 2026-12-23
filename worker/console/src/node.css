@@ -119,6 +119,365 @@
   }
 }
 
+/* 圆环负载阈值变色（70% 警告琥珀 / 90% 高危红） */
+.node-reading.is-empty .node-track {
+  stroke-dasharray: 4 5;
+}
+.node-reading.is-warn .node-arc {
+  stroke: #d97706;
+}
+.node-reading.is-danger .node-arc {
+  stroke: #dc2626;
+}
+
+/* 侧边栏状态胶囊、健康圆点与接单简标 */
+.main-nav button .nav-pill {
+  margin-inline-start: auto;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.main-nav button .nav-dot {
+  margin-inline-start: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+.nav-dot.is-ok {
+  background: #16a34a;
+}
+.nav-dot.is-warn {
+  background: #d97706;
+}
+.nav-dot.is-danger {
+  background: #dc2626;
+}
+.nav-intake-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* 三段式本机接单开关（Segmented Control） */
+.intake-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--brand-soft);
+  gap: 2px;
+}
+.intake-segment-btn {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.intake-segment-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.intake-segment-btn.is-active {
+  background: #ffffff;
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+.intake-segment-btn.is-paused {
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(146, 64, 14, 0.15);
+}
+
+/* 任务页接单状态快捷胶囊与场景化空闲提示 */
+.intake-pill {
+  border: 1px solid var(--line);
+  cursor: pointer;
+  font-weight: 600;
+}
+.intake-pill.is-paused {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+.idle-panel {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 14px;
+}
+.idle-status {
+  margin: 0 20px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--brand-soft);
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.idle-status.is-paused {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+/* 处理记录轻量标签与行内失败原因 */
+.task-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  border: 1px solid var(--line);
+  background: rgba(100, 116, 139, 0.08);
+  color: inherit;
+}
+.task-chip.is-warn {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+.task-chip.is-ok {
+  background: #dcfce7;
+  border-color: #4ade80;
+  color: #166534;
+}
+.task-result-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.task-reason-hint {
+  font-size: 11.5px;
+  color: #b91c1c;
+  line-height: 1.35;
+}
+
+/* 详情弹窗：CSP-safe 纯 SVG 水平分段耗时条 */
+.phase-breakdown {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+.phase-bar {
+  display: block;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+}
+.phase-seg {
+  fill: var(--brand);
+}
+.phase-seg-0 {
+  fill: #3b82f6;
+  background: #3b82f6;
+}
+.phase-seg-1 {
+  fill: #6366f1;
+  background: #6366f1;
+}
+.phase-seg-2 {
+  fill: #14b8a6;
+  background: #14b8a6;
+}
+.phase-seg-3 {
+  fill: #f59e0b;
+  background: #f59e0b;
+}
+.phase-seg-4 {
+  fill: #22c55e;
+  background: #22c55e;
+}
+.phase-seg-5 {
+  fill: #8b5cf6;
+  background: #8b5cf6;
+}
+.phase-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.phase-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.phase-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+/* 编解码引擎紧凑负载条 */
+.engine-bars {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(100, 116, 139, 0.05);
+}
+.engine-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.engine-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 110px) minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.engine-track {
+  display: block;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+}
+.engine-fill {
+  fill: var(--brand);
+}
+.engine-fill.is-decode {
+  fill: #14b8a6;
+}
+
+/* 节点能力语义分组 */
+.cap-groups {
+  display: grid;
+  gap: 18px;
+}
+.cap-group {
+  display: grid;
+  gap: 8px;
+}
+.cap-group-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+/* 压缩预设紧凑卡片与推荐模板 */
+.profile-compact-body {
+  gap: 10px;
+}
+.profile-compact-body .settings-grid-two {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.profile-rev-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.console-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.console-tpl-card {
+  display: grid;
+  gap: 3px;
+  text-align: start;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(100, 116, 139, 0.04);
+  cursor: pointer;
+  color: inherit;
+}
+.console-tpl-card:hover,
+.console-tpl-card.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.console-tpl-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.console-tpl-card span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.field-hint-warn {
+  color: #b45309;
+  font-size: 11.5px;
+}
+
+/* 暗黑模式覆盖 */
+:root[data-theme='dark'] .node-reading.is-warn .node-arc {
+  stroke: #fbbf24;
+}
+:root[data-theme='dark'] .node-reading.is-danger .node-arc {
+  stroke: #f87171;
+}
+:root[data-theme='dark'] .intake-segment {
+  background: rgba(121, 132, 232, 0.12);
+}
+:root[data-theme='dark'] .intake-segment-btn.is-active {
+  background: #232a3d;
+  color: #c7cef9;
+}
+:root[data-theme='dark'] .intake-segment-btn.is-paused,
+:root[data-theme='dark'] .intake-pill.is-paused,
+:root[data-theme='dark'] .idle-status.is-paused,
+:root[data-theme='dark'] .task-chip.is-warn {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fcd34d;
+}
+:root[data-theme='dark'] .task-chip.is-ok {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: rgba(74, 222, 128, 0.4);
+  color: #86efac;
+}
+:root[data-theme='dark'] .task-reason-hint,
+:root[data-theme='dark'] .field-hint-warn {
+  color: #fca5a5;
+}
+:root[data-theme='dark'] .engine-bars,
+:root[data-theme='dark'] .console-tpl-card {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+@media (max-width: 720px) {
+  .console-tpl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @container (max-width: 220px) {
   .node-reading {
     flex-basis: 100%;

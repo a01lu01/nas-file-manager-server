@@ -95,21 +95,30 @@ export function IntakePanel({
             </p>
           </div>
         </div>
-        <label className="settings-field">
-          {t('intakeMode')}
-          <select
-            value={current.mode}
-            disabled={!online || busy}
-            aria-busy={busy}
-            onChange={(e) => void choose(e.target.value as IntakeMode)}
-          >
-            {Object.entries(modes).map(([key, label]) => (
-              <option key={key} value={key}>
+        <div
+          className="intake-segment"
+          role="radiogroup"
+          aria-label={t('intakeMode')}
+          aria-busy={busy}
+        >
+          {(Object.entries(modes) as [IntakeMode, string][]).map(([key, label]) => {
+            const active = current.mode === key
+            const tone = active && key === 'paused' ? ' is-paused' : active ? ' is-active' : ''
+            return (
+              <button
+                key={key}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={!online || busy}
+                className={'intake-segment-btn' + tone}
+                onClick={() => void choose(key)}
+              >
                 {t(label)}
-              </option>
-            ))}
-          </select>
-        </label>
+              </button>
+            )
+          })}
+        </div>
       </div>
       <div className="settings-card-body">
         <div className="settings-info-strip">

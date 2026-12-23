@@ -63,6 +63,8 @@ func TestTwoWorkersFenceContestedLeaseAndRestart(t *testing.T) {
 		}
 		wg.Go(func() {
 			client := *api
+			client.cred = &atomic.Pointer[serverCred]{}
+			client.updateCred(api.base, keys[i])
 			client.registered, client.key, client.reports = ids[i], keys[i], true
 			l, _, _, err := node.requestLease(t.Context(), &client, 1024)
 			if err != nil {
@@ -105,6 +107,8 @@ func TestTwoWorkersFenceContestedLeaseAndRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := *api
+		client.cred = &atomic.Pointer[serverCred]{}
+		client.updateCred(api.base, keys[i])
 		client.key = keys[i]
 		result, err := node.runOnce(t.Context(), &client)
 		if err != nil || result.Status != "previous_attempt_expired" || renewals.Load() != 1 {

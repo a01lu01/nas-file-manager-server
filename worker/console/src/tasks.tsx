@@ -26,6 +26,7 @@ import {
   type Task,
 } from './model'
 import { OpenNAS, Refresh, type Controls } from './shell'
+import { PairingCard } from './pairing'
 import type { T } from './text'
 
 const recentLimit = 4
@@ -571,8 +572,10 @@ export function History({
   )
 }
 
-export function TaskPage(props: Props & Controls & { online: boolean; openNode?: () => void }) {
-  const { view, all, lang, t, online, openNode } = props
+export function TaskPage(
+  props: Props & Controls & { online: boolean; openNode?: () => void; token?: string; expire?: () => void },
+) {
+  const { view, all, lang, t, online, openNode, token = '', expire = () => {} } = props
   const [group, choose] = useState<Group>('all')
   const Icon = all ? ListTodo : HistoryIcon
   const records = all ? [...view.running, ...view.history.slice(0, recentLimit)] : view.history
@@ -647,6 +650,9 @@ export function TaskPage(props: Props & Controls & { online: boolean; openNode?:
           <Refresh {...props} />
         </div>
       </div>
+      {all && view.paired === false && (
+        <PairingCard view={view} t={t} token={token} online={online} refresh={props.refresh} expire={expire} />
+      )}
       {all && (group === 'all' || group === 'active') && (
         <Running t={t} view={view} home={view.home} openNode={openNode} />
       )}

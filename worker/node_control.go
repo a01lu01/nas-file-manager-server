@@ -146,6 +146,91 @@ func (n *nodeControl) change(mode string, rev uint64) error {
 	return nil
 }
 
+// 首次通过控制台完成配对时强制进入 paused，避免未确认目录授权前自动接单。
+func (n *nodeControl) ensurePaused() error {
+	if n == nil {
+		return nil
+	}
+	n.write.Lock()
+	defer n.write.Unlock()
+	n.mu.RLock()
+	current := n.intake
+	n.mu.RUnlock()
+	if current.Mode == "paused" {
+		return nil
+	}
+	next := intakeSetting{Mode: "paused", Revision: current.Revision + 1}
+	if err := writeState(n.root, intakeFile, next); err != nil {
+		return fault("intake_storage")
+	}
+	n.mu.Lock()
+	n.intake = next
+	n.mu.Unlock()
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// 热换绑到新实例时重置本地身份绑定（调用方须先确认无活跃任务）。
+func (n *nodeControl) resetBinding(instance, nodeID string) error {
+	if n == nil {
+		return nil
+	}
+	if instance != "" && !hexToken(instance, 32) || nodeID != "" && !hexToken(nodeID, 32) {
+		return fault("node_identity_invalid")
+	}
+	n.write.Lock()
+	defer n.write.Unlock()
+	n.mu.Lock()
+	next := n.identity
+	next.Instance = instance
+	next.NodeID = nodeID
+	n.mu.Unlock()
+	if err := writeState(n.root, identityFile, next); err != nil {
+		return fault("node_identity_storage")
+	}
+	n.mu.Lock()
+	n.identity = next
+	if n.status == "disabled" {
+		n.status = "waiting"
+		n.reason = ""
+	}
+	n.mu.Unlock()
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (n *nodeControl) setUnpaired() {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	n.status = "waiting"
+	n.reason = "unpaired"
+	n.mu.Unlock()
+}
+
+func (n *nodeControl) recoverAfterRepairing() {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	if n.status == "disabled" || n.reason == "unpaired" {
+		n.status = "waiting"
+		n.reason = ""
+	}
+	n.mu.Unlock()
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
+}
+
 func (n *nodeControl) state(now time.Time) nodeView {
 	if n == nil {
 		return nodeView{State: "legacy", Protocol: "legacy", intakeSetting: intakeSetting{Mode: "auto"}}

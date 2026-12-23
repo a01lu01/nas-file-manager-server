@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -109,18 +110,49 @@ func (l lease) encoding() bool { return l.Check.Kind == "encoding" }
 
 func (l lease) assessing() bool { return l.Check.Kind == "assessment" }
 
+type serverCred struct {
+	base string
+	key  string
+}
+
 type apiClient struct {
 	registered    string
 	nodes         bool
 	renewals      *apiClient
 	base          string
 	key           string
+	cred          *atomic.Pointer[serverCred]
 	http          *http.Client
 	reports       bool
 	reportBackend bool
 	outputs       bool
 	assessments   bool
 	autoEncodes   bool
+}
+
+func (c *apiClient) currentCred() serverCred {
+	if c == nil {
+		return serverCred{}
+	}
+	if c.cred != nil {
+		if v := c.cred.Load(); v != nil {
+			return *v
+		}
+	}
+	return serverCred{base: c.base, key: c.key}
+}
+
+func (c *apiClient) updateCred(base, key string) {
+	if c == nil {
+		return
+	}
+	next := &serverCred{base: strings.TrimRight(base, "/"), key: key}
+	if c.cred != nil {
+		c.cred.Store(next)
+		return
+	}
+	c.base = next.base
+	c.key = next.key
 }
 
 func newAPI(base, key string) (*apiClient, error) {
@@ -137,13 +169,16 @@ func newAPI(base, key string) (*apiClient, error) {
 	if len(key) < 32 || len(key) > 256 || strings.ContainsAny(key, " \t\r\n") {
 		return nil, fault("node_key_invalid")
 	}
+	normalized := strings.TrimRight(u.String(), "/")
+	cred := &atomic.Pointer[serverCred]{}
+	cred.Store(&serverCred{base: normalized, key: key})
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DisableCompression = true
 	transport.MaxConnsPerHost = 2
 	transport.MaxIdleConnsPerHost = 2
 	transport.ResponseHeaderTimeout = 15 * time.Second
-	return &apiClient{base: strings.TrimRight(u.String(), "/"), key: key, http: &http.Client{
+	return &apiClient{base: normalized, key: key, cred: cred, http: &http.Client{
 		Transport: transport,
 		Timeout:   28 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -153,11 +188,12 @@ func newAPI(base, key string) (*apiClient, error) {
 }
 
 func (c *apiClient) request(ctx context.Context, method, route string, body []byte, headers ...[2]string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.base+route, bytes.NewReader(body))
+	cred := c.currentCred()
+	req, err := http.NewRequestWithContext(ctx, method, cred.base+route, bytes.NewReader(body))
 	if err != nil {
 		return nil, fault("server_url_invalid")
 	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
+	req.Header.Set("Authorization", "Bearer "+cred.key)
 	req.Header.Set("Accept-Encoding", "identity")
 	if c.registered != "" {
 		req.Header.Set("X-NFM-Node-ID", c.registered)

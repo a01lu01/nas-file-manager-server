@@ -4,6 +4,7 @@ import { bytes, meterTone, stamp, type NodeSnapshot, type View } from './model'
 import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } from './node-metrics'
 import { Refresh, OpenNAS, type Controls } from './shell'
 import { IntakePanel } from './intake'
+import { PairingCard } from './pairing'
 import { Running } from './tasks'
 import type { T } from './text'
 
@@ -336,6 +337,9 @@ export function Node({ view, t, lang, refresh, loading, online, token, expire }:
           <OpenNAS home={view.home} t={t} />
         </div>
       </section>
+      {local && (
+        <PairingCard view={view} t={t} token={token} online={online} refresh={refresh} expire={expire} />
+      )}
       {local && view.intake && (
         <IntakePanel value={view.intake} {...{ t, lang, token, online, refresh, expire }} />
       )}

@@ -20,7 +20,7 @@ const bundle = await build({
   const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh,linux},online}
   if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
   const body=page==='profiles'?<Profiles {...props} lib={lib}/>:page==='node'?<Node {...props}/>:<TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
-  return renderToStaticMarkup(<Shell {...props} node={view.node} page={page}>{body}</Shell>)
+  return renderToStaticMarkup(<Shell {...props} node={view.node} paired={view.paired} page={page}>{body}</Shell>)
  }
  import {Profiles} from './src/profiles'
  import {Node} from './src/node'
@@ -95,7 +95,7 @@ test('language preference and labels used in all views', () => {
       key,
     )
   }
-  for (const page of ['main', 'tasks', 'node', 'profiles', 'shell', 'intake']) {
+  for (const page of ['main', 'tasks', 'node', 'profiles', 'shell', 'intake', 'pairing']) {
     const text = readFileSync('src/' + page + '.tsx', 'utf8')
     for (const [, key] of text.matchAll(/\bt\(['"](\w+)['"]\)/g)) assert.ok(m.words[key], key)
   }
@@ -195,7 +195,7 @@ test('the console uses the Server styles in cascade order and the same icon', ()
   ])
   assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
   const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
-  for (const file of ['main', 'shell', 'tasks', 'profiles', 'node', 'intake']) {
+  for (const file of ['main', 'shell', 'tasks', 'profiles', 'node', 'intake', 'pairing']) {
     const markup = readFileSync('src/' + file + '.tsx', 'utf8')
     for (const [, names] of markup.matchAll(/className="([^"]+)"/g)) {
       for (const name of names.split(' ')) {
@@ -537,4 +537,76 @@ test('console UX enhancements: segmented intake, meter thresholds, grouped capab
   assert.ok(historyHtml.includes('缓存复用'), 'history exposes reuse chip')
   assert.ok(historyHtml.includes('course-avc'), 'history exposes profile name chip')
   assert.ok(!historyHtml.includes('style='))
+})
+
+test('pairing URI parser, unbound guide, console hot-rotate and env read-only states', () => {
+  const secretKey = 'k'.repeat(40)
+  const payload = {
+    url: 'https://nas.example:5301/nfm-dev/',
+    instance_id: '1'.repeat(32),
+    node_id: '9'.repeat(32),
+    key: secretKey,
+    label: '办公室 Linux',
+  }
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
+  const ok = m.parsePairingUri('nfm-worker://pair?v=1&data=' + encoded)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.preview.url, 'https://nas.example:5301/nfm-dev')
+  assert.equal(ok.preview.label, '办公室 Linux')
+  assert.equal(ok.preview.instanceId, '1'.repeat(32))
+  assert.ok(!JSON.stringify(ok).includes(secretKey), 'preview must never expose plaintext key')
+
+  for (const bad of [
+    '',
+    'http://nas.example/nfm',
+    'nfm-worker://pair?v=2&data=' + encoded,
+    'nfm-worker://pair?v=1&data=' +
+      Buffer.from(JSON.stringify({ url: 'http://nas.example/nfm', key: secretKey })).toString('base64url'),
+    'nfm-worker://pair?v=1&data=' +
+      Buffer.from(JSON.stringify({ url: 'https://nas.example/nfm', key: 'short' })).toString('base64url'),
+    'nfm-worker://pair?v=1&data=' +
+      Buffer.from(JSON.stringify({ url: 'https://nas.example/nfm', key: secretKey, instance_id: 'bad' })).toString('base64url'),
+  ]) {
+    assert.equal(m.parsePairingUri(bad).ok, false, bad)
+  }
+
+  for (const lang of m.locales) {
+    const t = m.translator(lang)
+    const unbound = {
+      ...view,
+      home: '',
+      paired: false,
+      pairingSource: 'none',
+      intake: { mode: 'auto', revision: 1, state: 'waiting', protocol: 'managed', rejected: 0, reason: 'unpaired' },
+    }
+    const tasksHtml = m.layout('tasks', unbound, lib, lang, 'light')
+    assert.ok(tasksHtml.includes(t('pairTitle')))
+    assert.ok(tasksHtml.includes(t('pairDefaultPausedNote')))
+    assert.ok(tasksHtml.includes('nav-dot is-warn'))
+    assert.ok(!tasksHtml.includes('style='))
+
+    const consoleBound = {
+      ...view,
+      paired: true,
+      pairingSource: 'console',
+      serverURL: 'https://nas.example:5301/nfm-dev',
+    }
+    const consoleHtml = m.layout('node', consoleBound, lib, lang, 'dark')
+    assert.ok(consoleHtml.includes(t('pairSourceConsole')))
+    assert.ok(consoleHtml.includes(t('pairRotateBtn')))
+    assert.ok(!consoleHtml.includes(t('pairEnvReadonly')))
+    assert.ok(!consoleHtml.includes('style='))
+
+    const envBound = {
+      ...view,
+      paired: true,
+      pairingSource: 'env',
+      serverURL: 'https://nas.example:5301/nfm-dev',
+    }
+    const envHtml = m.layout('node', envBound, lib, lang, 'dark')
+    assert.ok(envHtml.includes(t('pairSourceEnv')))
+    assert.ok(envHtml.includes(t('pairEnvReadonly')))
+    assert.ok(!envHtml.includes(t('pairRotateBtn')))
+    assert.ok(!envHtml.includes('style='))
+  }
 })

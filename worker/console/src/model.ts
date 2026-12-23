@@ -4,6 +4,9 @@ export interface Info {
   build: string
   ssh: boolean
   linux?: boolean
+  paired?: boolean
+  pairingSource?: 'env' | 'console' | 'none'
+  serverURL?: string
 }
 export interface Ref {
   name: string
@@ -119,7 +122,97 @@ export interface View extends Resources {
   warnings: string[]
   lastNAS: number
   home: string
+  paired?: boolean
+  pairingSource?: 'env' | 'console' | 'none'
+  serverURL?: string
   nodes?: NodeSnapshot[]
+}
+
+export interface PairingPreview {
+  url: string
+  instanceId?: string
+  nodeId?: string
+  label?: string
+}
+
+export type PairingParseResult =
+  | { ok: true; preview: PairingPreview }
+  | { ok: false; code: string }
+
+function decodeBase64UrlUTF8(input: string): string {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/')
+  const padLen = (4 - (padded.length % 4)) % 4
+  const binary = atob(padded + '='.repeat(padLen))
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+}
+
+function isHexToken(value: string, length: number): boolean {
+  return value.length === length && /^[0-9a-f]+$/.test(value)
+}
+
+// 离线解析 nfm-worker://pair?v=1&data=... 仅返回脱敏预览，绝不在预览对象中暴露明文 key。
+export function parsePairingUri(raw: string): PairingParseResult {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 2048) return { ok: false, code: 'pair_code_invalid' }
+  let uri: URL
+  try {
+    uri = new URL(trimmed)
+  } catch {
+    return { ok: false, code: 'pair_code_invalid' }
+  }
+  if (uri.protocol !== 'nfm-worker:' || uri.hostname !== 'pair' || uri.username || uri.password || uri.hash) {
+    return { ok: false, code: 'pair_code_invalid' }
+  }
+  if (uri.searchParams.get('v') !== '1') return { ok: false, code: 'pair_code_invalid' }
+  const data = uri.searchParams.get('data')
+  if (!data) return { ok: false, code: 'pair_code_invalid' }
+  let payload: Record<string, unknown>
+  try {
+    payload = JSON.parse(decodeBase64UrlUTF8(data)) as Record<string, unknown>
+  } catch {
+    return { ok: false, code: 'pair_code_invalid' }
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, code: 'pair_code_invalid' }
+  }
+  const urlText = typeof payload.url === 'string' ? payload.url.trim() : ''
+  const keyText = typeof payload.key === 'string' ? payload.key.trim() : ''
+  const instanceId = typeof payload.instance_id === 'string' ? payload.instance_id.trim().toLowerCase() : ''
+  const nodeId = typeof payload.node_id === 'string' ? payload.node_id.trim().toLowerCase() : ''
+  const label = typeof payload.label === 'string' ? payload.label.trim() : ''
+  let target: URL
+  try {
+    target = new URL(urlText)
+  } catch {
+    return { ok: false, code: 'server_url_invalid' }
+  }
+  if (
+    target.protocol !== 'https:' ||
+    !target.hostname ||
+    target.username ||
+    target.password ||
+    target.search ||
+    target.hash ||
+    urlText.includes('\\')
+  ) {
+    return { ok: false, code: 'server_url_invalid' }
+  }
+  if (keyText.length < 32 || keyText.length > 256 || /[\s]/.test(keyText)) {
+    return { ok: false, code: 'pair_key_invalid' }
+  }
+  if (instanceId && !isHexToken(instanceId, 32)) return { ok: false, code: 'node_identity_invalid' }
+  if (nodeId && !isHexToken(nodeId, 32)) return { ok: false, code: 'node_identity_invalid' }
+  return {
+    ok: true,
+    preview: {
+      url: urlText.replace(/\/+$/, ''),
+      ...(instanceId ? { instanceId } : {}),
+      ...(nodeId ? { nodeId } : {}),
+      ...(label ? { label } : {}),
+    },
+  }
 }
 
 export function createSession(info: Info, fields: FormData) {

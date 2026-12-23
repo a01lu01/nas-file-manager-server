@@ -33,7 +33,38 @@ type mediaConsole struct {
 }
 
 func newConsole(w *workArea, home string, assets fs.FS) *mediaConsole {
-	return &mediaConsole{work: w, samples: &w.samples, home: strings.TrimRight(home, "/") + "/", assets: assets, sessions: make(map[[32]byte]time.Time)}
+	normalized := ""
+	if home != "" {
+		normalized = strings.TrimRight(home, "/") + "/"
+	}
+	return &mediaConsole{work: w, samples: &w.samples, home: normalized, assets: assets, sessions: make(map[[32]byte]time.Time)}
+}
+
+func (c *mediaConsole) homeURL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.home
+}
+
+func (c *mediaConsole) setHome(home string) {
+	c.mu.Lock()
+	if home == "" {
+		c.home = ""
+	} else {
+		c.home = strings.TrimRight(home, "/") + "/"
+	}
+	c.mu.Unlock()
+}
+
+func (c *mediaConsole) effectivePairing() (bool, string, string) {
+	paired, source, serverURL := c.work.pairingState()
+	if source == "" {
+		if home := c.homeURL(); home != "" {
+			return true, "env", strings.TrimRight(home, "/")
+		}
+		return false, "none", ""
+	}
+	return paired, source, serverURL
 }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -91,7 +122,16 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	route := r.Method + " " + r.URL.Path
 	if route == "GET /api/info" {
-		respond(w, 200, map[string]any{"version": version, "build": buildNumber, "ssh": c.origin == "", "linux": c.linux != nil})
+		paired, source, serverURL := c.effectivePairing()
+		respond(w, 200, map[string]any{
+			"version":       version,
+			"build":         buildNumber,
+			"ssh":           c.origin == "",
+			"linux":         c.linux != nil,
+			"paired":        paired,
+			"pairingSource": source,
+			"serverURL":     serverURL,
+		})
 		return
 	}
 	auth, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -120,6 +160,8 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	case "GET /api/overview":
 		c.overview(w, r)
+	case "POST /api/pair":
+		c.pair(w, r)
 	case "POST /api/intake":
 		c.setIntake(w, r)
 	case "GET /api/profiles":
@@ -240,12 +282,49 @@ func (c *mediaConsole) save(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, saved)
 }
 
+func (c *mediaConsole) pair(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Content-Type") != "application/json" {
+		deny(w, 415, "pair_code_invalid")
+		return
+	}
+	var req pairingRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		deny(w, 400, "pair_code_invalid")
+		return
+	}
+	result, err := c.work.applyPairing(r.Context(), req)
+	if err != nil {
+		code := codeOf(err)
+		status := 400
+		switch code {
+		case "pair_managed_by_env", "pair_busy":
+			status = 409
+		case "unauthorized":
+			status = 401
+		case "permission_denied", "node_disabled":
+			status = 403
+		case "network_interrupted", "timeout", "worker_capability_missing":
+			status = 502
+		case "pair_storage", "intake_storage", "node_identity_storage":
+			status = 503
+		}
+		deny(w, status, code)
+		return
+	}
+	respond(w, 200, result)
+}
+
 type consoleView struct {
 	Intake nodeView `json:"intake"`
 	activitySnapshot
 	nodeResources
-	Home  string        `json:"home"`
-	Nodes []consoleNode `json:"nodes,omitempty"`
+	Home          string        `json:"home"`
+	Paired        bool          `json:"paired"`
+	PairingSource string        `json:"pairingSource,omitempty"`
+	ServerURL     string        `json:"serverURL,omitempty"`
+	Nodes         []consoleNode `json:"nodes,omitempty"`
 }
 
 // Node IDs are assigned by the hub. Names and old history entries are
@@ -284,8 +363,10 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	area := c.work
 	cfg := area.c
+	paired, source, serverURL := c.effectivePairing()
 	view := consoleView{
-		Intake: area.node.state(time.Now()), activitySnapshot: area.board.snapshot(limit), Home: c.home,
+		Intake: area.node.state(time.Now()), activitySnapshot: area.board.snapshot(limit),
+		Home: c.homeURL(), Paired: paired, PairingSource: source, ServerURL: serverURL,
 		nodeResources: nodeResources{
 			CPUs: cfg.CPUList, Rate: cfg.Rate, MemoryReserve: cfg.MemoryReserve, Container: cfg.Container,
 			Capacity: area.capacity(), Quota: cfg.Quota, Reserve: cfg.FreeReserve, Threads: cfg.Threads,

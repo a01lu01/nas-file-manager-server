@@ -72,17 +72,27 @@ func (c *mediaConsole) listen(apiKey string) (net.Listener, error) {
 }
 
 func (w *workArea) serveConsole(ctx context.Context, api *apiClient, assets fs.FS) func() {
-	if os.Getenv("NFM_MEDIA_CONSOLE_SOCKET") == "" && os.Getenv("NFM_MEDIA_CONSOLE_ADDR") == "" {
+	if !consoleEnabled() {
 		return func() {}
 	}
-	c := newConsole(w, api.base, assets)
-	listener, err := c.listen(api.key)
+	base, key := "", ""
+	if api != nil {
+		cred := api.currentCred()
+		base, key = cred.base, cred.key
+	}
+	c := newConsole(w, base, assets)
+	listener, err := c.listen(key)
 	if err != nil {
 		// An optional UI must never take processing or recovery down with it.
 		fmt.Fprintln(os.Stderr, "media_console_disabled", safeReason(err))
 		return func() {}
 	}
-	c.encoders = w.node.tools
+	w.pairingMu.Lock()
+	w.pairConsole = c
+	w.pairingMu.Unlock()
+	if w.node != nil {
+		c.encoders = w.node.tools
+	}
 	server := &http.Server{Handler: c, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 12 << 10}
 	finished := make(chan struct{})
 	go func() {

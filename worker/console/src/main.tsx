@@ -189,6 +189,7 @@ function Console() {
       signOut={() => logout(false)}
       runningCount={view?.running.length ?? 0}
       intake={view?.intake}
+      paired={view?.paired ?? info?.paired}
       online={!notice}
     >
       {notice && (
@@ -208,6 +209,8 @@ function Console() {
           view={view}
           lang={lang}
           online={!notice}
+          token={token}
+          expire={() => logout(true)}
           all={page === 'tasks' ? () => go('history') : undefined}
           openNode={() => go('node')}
         />

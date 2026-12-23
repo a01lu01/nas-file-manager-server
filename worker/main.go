@@ -111,8 +111,8 @@ func command(ctx context.Context, args []string) (any, error) {
 	if args[0] == "heif-local" {
 		return settings.convertHEIF(ctx, *source, *destination, *jpegQuality)
 	}
-	serverURL := os.Getenv("NFM_SERVER_URL")
-	var key, ipcToken string
+	var pairing startupPairing
+	var ipcToken string
 	var desktopCancel context.CancelCauseFunc
 	if desktopIPC != nil && *desktopIPC {
 		stdinReader := bufio.NewReader(os.Stdin)
@@ -120,21 +120,17 @@ func command(ctx context.Context, args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		serverURL, key, ipcToken = boot.ServerURL, boot.APIKey, boot.IPCToken
+		pairing = startupPairing{Source: "env", ServerURL: boot.ServerURL, APIKey: boot.APIKey}
+		ipcToken = boot.IPCToken
 		ctx, desktopCancel = context.WithCancelCause(ctx)
 		defer desktopCancel(nil)
 		go watchDesktopStdin(stdinReader, desktopCancel)
 	} else {
-		key, err = nodeKey()
+		pairing, err = loadStartupPairing(work.root, args[0] == "run" && consoleEnabled())
 		if err != nil {
 			return nil, err
 		}
 	}
-	api, err := newAPI(serverURL, key)
-	if err != nil {
-		return nil, err
-	}
-	defer api.http.CloseIdleConnections()
 	if args[0] == "run" {
 		if settings.Shared != nil {
 			resourceKey, _ := readWorkerKey(os.Getenv("NFM_RESOURCE_KEY_FILE"))
@@ -148,9 +144,35 @@ func command(ctx context.Context, args []string) (any, error) {
 	if err := work.attachControl(ctx); err != nil {
 		return nil, err
 	}
+	if pairing.Source == "none" {
+		// 待配对模式：不退出进程，先挂起本地控制台等待管理员粘贴配对码。
+		work.initPairing("none", "", "", nil)
+		work.node.setUnpaired()
+		stopRecorder := work.startRecorder()
+		defer stopRecorder()
+		stopConsole := work.serveConsole(ctx, nil, consoleAssets())
+		defer stopConsole()
+		select {
+		case <-ctx.Done():
+			return runResult{Status: "stopped"}, nil
+		case <-work.pairReady:
+		}
+		api := work.currentPairedAPI()
+		defer api.http.CloseIdleConnections()
+		defer api.renewals.http.CloseIdleConnections()
+		stopReporting := work.startReporting(ctx, api)
+		defer stopReporting()
+		return work.runManaged(ctx, api)
+	}
+	api, err := newAPI(pairing.ServerURL, pairing.APIKey)
+	if err != nil {
+		return nil, err
+	}
+	defer api.http.CloseIdleConnections()
 	api.renewals = api.separate()
 	defer api.renewals.http.CloseIdleConnections()
-	if work.node.protocol != "legacy" || args[0] == "run" && (os.Getenv("NFM_MEDIA_CONSOLE_ADDR") != "" || os.Getenv("NFM_MEDIA_CONSOLE_SOCKET") != "" || ipcToken != "") {
+	work.initPairing(pairing.Source, pairing.ServerURL, pairing.InstanceID, api)
+	if work.node.protocol != "legacy" || args[0] == "run" && (consoleEnabled() || ipcToken != "") {
 		stopRecorder := work.startRecorder()
 		defer stopRecorder()
 	}

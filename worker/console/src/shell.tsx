@@ -32,6 +32,7 @@ interface Frame extends Common {
   node?: string
   runningCount?: number
   intake?: Intake
+  paired?: boolean
   online?: boolean
   go: (page: Page) => void
   signOut: () => void
@@ -67,16 +68,18 @@ function Preferences({ t, lang, language, theme, toggleTheme }: Common) {
 }
 
 export function Shell(props: Frame) {
-  const { page, go, node, runningCount = 0, intake, online = true, signOut, t, children } = props
+  const { page, go, node, runningCount = 0, intake, paired, online = true, signOut, t, children } = props
   const dotTone = !online
     ? 'is-danger'
-    : !intake
-      ? 'is-ok'
-      : intake.mode === 'paused' || intake.mode === 'manual' || intake.rejected > 0
-        ? 'is-warn'
-        : intake.state === 'disabled' || intake.state === 'expired'
-          ? 'is-danger'
-          : 'is-ok'
+    : paired === false
+      ? 'is-warn'
+      : !intake
+        ? 'is-ok'
+        : intake.mode === 'paused' || intake.mode === 'manual' || intake.rejected > 0
+          ? 'is-warn'
+          : intake.state === 'disabled' || intake.state === 'expired'
+            ? 'is-danger'
+            : 'is-ok'
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -110,7 +113,9 @@ export function Shell(props: Frame) {
             <Preferences {...props} />
           </div>
           <span>{node}</span>
-          {intake && (
+          {paired === false ? (
+            <span className="nav-intake-hint">{t('unpaired')}</span>
+          ) : intake ? (
             <span className="nav-intake-hint">
               {t(
                 intake.mode === 'paused'
@@ -120,7 +125,7 @@ export function Shell(props: Frame) {
                     : 'intakeAuto',
               )}
             </span>
-          )}
+          ) : null}
           <button className="text-button" onClick={signOut} aria-label={t('logout')}>
             <LogOut size={17} />
             {t('logout')}

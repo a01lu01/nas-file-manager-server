@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -15,18 +16,27 @@ import (
 )
 
 type workArea struct {
-	node      *nodeControl
-	samples   sampler
-	library   *profileLibrary
-	board     *activityBoard
-	imageMu   sync.Mutex
-	sweepMu   sync.Mutex
-	nextSweep time.Time
-	root      *os.Root
-	lock      *os.File
-	mount     os.FileInfo
-	c         settings
-	shared    *sharedScheduler
+	node            *nodeControl
+	samples         sampler
+	library         *profileLibrary
+	board           *activityBoard
+	imageMu         sync.Mutex
+	sweepMu         sync.Mutex
+	nextSweep       time.Time
+	root            *os.Root
+	lock            *os.File
+	mount           os.FileInfo
+	c               settings
+	shared          *sharedScheduler
+	pairingMu       sync.Mutex
+	pairingSource   string
+	pairedServerURL string
+	pairedInstance  string
+	pairedAPI       *apiClient
+	pairReady       chan struct{}
+	pairOnce        sync.Once
+	pairConsole     *mediaConsole
+	pairProbe       func(context.Context, string, string, string) (*apiClient, string, error)
 }
 
 func openWorkArea(c settings) (*workArea, error) {

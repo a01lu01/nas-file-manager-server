@@ -21,6 +21,15 @@ func testNodeWork(t *testing.T, protocol string) *workArea {
 	w.c.NodeProtocol = protocol
 	if l := localLimits(); l.CPUs != "" {
 		w.c.CPUList = l.CPUs
+		if n, ok := cpuCount(w.c.CPUList); ok && n > 0 {
+			for name, p := range w.c.EncodingProfiles {
+				if p.Threads > n {
+					p.Threads = n
+					w.c.EncodingProfiles[name] = p
+				}
+			}
+			w.library = loadLibrary(w.root, w.c)
+		}
 	}
 	w.c.Quota = 100 << 20
 	w.c.Threads = 1

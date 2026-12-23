@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -103,6 +104,9 @@ func TestConsoleLANRequiresDedicatedKey(t *testing.T) {
 	}
 }
 func TestConsolePrivateSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix domain socket is not used on Windows")
+	}
 	dir, err := os.MkdirTemp("/tmp", "nfm-ui-")
 	if err != nil {
 		t.Fatal(err)

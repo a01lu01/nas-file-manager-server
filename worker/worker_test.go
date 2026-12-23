@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,6 +125,9 @@ func TestLeaseRevocationStopsActiveWork(t *testing.T) {
 }
 
 func TestOrdinaryDirectoryCannotReplaceHDDMount(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux dedicated worker requires a separate mount point")
+	}
 	mount := t.TempDir()
 	if _, err := openWorkArea(settings{Mount: mount, Directory: filepath.Join(mount, "work")}); codeOf(err) != "work_mount_missing" {
 		t.Fatal(err)

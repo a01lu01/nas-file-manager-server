@@ -36,10 +36,11 @@ type settings struct {
 }
 
 func readSettings(path string) (settings, error) {
+	mount, dir, ffmpeg, ffprobe := defaultSettingsPaths()
 	c := settings{
-		CacheHours: 24, Mount: "/data", Directory: "/data/nfm-media-worker/work",
+		CacheHours: 24, Mount: mount, Directory: dir,
 		Quota: 128 * gibibyte, FreeReserve: 20 * gibibyte, RangeBytes: 4 << 20, Rate: 24 << 20,
-		FFmpeg: "/usr/bin/ffmpeg", FFprobe: "/usr/bin/ffprobe", DecodeLimitS: 4 * 60 * 60,
+		FFmpeg: ffmpeg, FFprobe: ffprobe, DecodeLimitS: 4 * 60 * 60,
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -68,11 +69,11 @@ func readSettings(path string) (settings, error) {
 		return c, err
 	}
 	cpus, ok := cpuCount(c.CPUList)
-	if !filepath.IsAbs(c.Mount) || c.Mount == "/" || filepath.Clean(c.Mount) != c.Mount ||
+	if !filepath.IsAbs(c.Mount) || invalidMountRoot(c.Mount) || filepath.Clean(c.Mount) != c.Mount ||
 		!filepath.IsAbs(c.Directory) || filepath.Clean(c.Directory) != c.Directory ||
-		!strings.HasPrefix(c.Directory, c.Mount+"/") || !filepath.IsAbs(c.FFprobe) ||
+		!pathWithin(c.Mount, c.Directory) || !filepath.IsAbs(c.FFprobe) ||
 		c.HEIFFmpeg != "" && !filepath.IsAbs(c.HEIFFmpeg) ||
-		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 ||
+		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 || canonicalToolVersion(c.ToolVersion) == "" ||
 		!ok || c.Threads < 1 || c.Threads > cpus || c.DecodeLimitS < 30 || c.DecodeLimitS > 24*60*60 ||
 		c.RangeBytes < 256<<10 || c.RangeBytes > maxRange ||
 		c.Rate < 1<<20 || c.Rate > 256<<20 || c.Quota <= 0 || c.Quota > 4*1024*gibibyte || c.FreeReserve < gibibyte {
@@ -127,4 +128,13 @@ func cpuSet(spec string) (map[int]bool, bool) {
 		}
 	}
 	return seen, true
+}
+
+// pathWithin 判断 child 是否严格位于 parent 目录之下，同时兼容 POSIX "/" 与 Windows "\" 分隔符。
+func pathWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

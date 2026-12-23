@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +50,50 @@ func TestOversizedCheckpointFreesSlotWithoutRenewal(t *testing.T) {
 	}
 	if res, err := work.runOnce(t.Context(), api); err != nil || res.Status != "no_task" {
 		t.Fatal(res, err)
+	}
+}
+
+func TestResumeReleasesOnlyInvalidAttempts(t *testing.T) {
+	for _, tc := range []struct {
+		code   string
+		status int
+		keep   bool
+	}{
+		{"source_changed", http.StatusConflict, false},
+		{"not_found", http.StatusNotFound, false},
+		{"precondition_failed", http.StatusPreconditionFailed, false},
+		{"timeout", http.StatusGatewayTimeout, true},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			task := sampleLease()
+			work, dir := testWork(t, task)
+			work.c.Quota = 16 << 20
+			active := activeCheck{testInstance, task}
+			if err := writeState(work.root, "active.json", active); err != nil {
+				t.Fatal(err)
+			}
+			if err := dir.WriteFile("source.part", []byte("partial"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			api := recordingAPI(t, active, func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/renew") {
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprintf(w, `{"error":{"code":%q}}`, tc.code)
+			})
+			if _, err := work.runOnce(t.Context(), api); codeOf(err) != tc.code {
+				t.Fatalf("renew error = %v, want %s", err, tc.code)
+			}
+			var saved activeCheck
+			found, err := readState(work.root, "active.json", &saved)
+			if err != nil || found != tc.keep || found && saved.Task.AttemptID != task.AttemptID {
+				t.Fatalf("checkpoint found=%t, attempt=%q, err=%v", found, saved.Task.AttemptID, err)
+			}
+			if data, err := dir.ReadFile("source.part"); err != nil || string(data) != "partial" {
+				t.Fatal("partial input changed", err)
+			}
+		})
 	}
 }
 
@@ -172,7 +216,7 @@ func TestBudgetRespectsOtherSlot(t *testing.T) {
 	if err := dir.WriteFile("source.media", make([]byte, 32), 0600); err != nil {
 		t.Fatal(err)
 	}
-	w.shared = &sharedScheduler{reserved: map[string]int64{filepath.Join(task.Check.ID, task.AttemptID): 2 << 20}}
+	w.shared = &sharedScheduler{reserved: map[string]int64{path.Join(task.Check.ID, task.AttemptID): 2 << 20}}
 	budget, err := w.workBudget(32)
 	if err != nil || budget != 6<<20 {
 		t.Fatal(budget, err)

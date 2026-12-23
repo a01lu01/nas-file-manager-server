@@ -66,10 +66,14 @@ func TestTrialAllowsOnlyQuickTimeTimecodeData(t *testing.T) {
 	}
 	crf, cq := 27, 24.0
 	p := encodingProfile{Encoder: "libx264", Preset: "fast", CRF: &crf}
-	args := nvencArgs("source.mov", source, picturePlan{}, p, &resourceSettings{GPUPreset: "p5", GPUCQ: &cq}, 10<<20)
-	i := slices.Index(args, "-write_tmcd")
-	if !slices.Contains(args, "-dn") || i < 0 || i+1 >= len(args) || args[i+1] != "0" {
-		t.Fatalf("NVENC must omit timecode: %v", args)
+	for backend, args := range map[string][]string{
+		"CPU":   (settings{Threads: 2}).cpuEncodeArgs("source.mov", source, picturePlan{}, p, 10<<20),
+		"NVENC": nvencArgs("source.mov", source, picturePlan{}, p, &resourceSettings{GPUPreset: "p5", GPUCQ: &cq}, 10<<20),
+	} {
+		i := slices.Index(args, "-write_tmcd")
+		if !slices.Contains(args, "-dn") || i < 0 || i+1 >= len(args) || args[i+1] != "0" {
+			t.Fatalf("%s must omit timecode: %v", backend, args)
+		}
 	}
 }
 

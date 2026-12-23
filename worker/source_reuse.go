@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"time"
 )
 
@@ -41,13 +41,13 @@ func (w *workArea) previousSource(a activeCheck) (*os.File, cacheStamp) {
 		return nil, miss
 	}
 	defer w.sweepMu.Unlock()
-	old, err := w.root.OpenRoot(filepath.Join(grant.Check, grant.Attempt))
+	old, err := w.root.OpenRoot(path.Join(grant.Check, grant.Attempt))
 	if err != nil {
 		return nil, miss
 	}
 	defer old.Close()
 	info, err := old.Stat(".")
-	if err != nil || !private(info, 0700) || device(info) != device(w.mount) {
+	if err != nil || !private(info, 0700) || !w.sameMountDevice(info) {
 		return nil, miss
 	}
 	var receipt cacheReceipt
@@ -59,7 +59,7 @@ func (w *workArea) previousSource(a activeCheck) (*os.File, cacheStamp) {
 		return nil, miss
 	}
 	stamp, err := localStamp(old, "source.media")
-	if err != nil || stamp != receipt.Files["source.media"] || stamp.Bytes != l.Source.Bytes || stamp.Device != device(w.mount) {
+	if err != nil || stamp != receipt.Files["source.media"] || stamp.Bytes != l.Source.Bytes || stamp.Device != w.mountDevice() {
 		return nil, miss
 	}
 	f, err := openRegular(old, "source.media", os.O_RDONLY)

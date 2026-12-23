@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -42,7 +41,7 @@ type trialResult struct {
 }
 
 func digestTrialFile(ctx context.Context, name string) (os.FileInfo, string, error) {
-	file, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := openNoFollow(name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, "", fault("sample_unavailable")
 	}
@@ -456,7 +455,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
 	if w.shared != nil || w.node.managed() {
-		out.Execution = encodeExecution{Backend: "cpu", Version: w.c.ToolVersion, Fallback: fallback, Preset: p.Preset}
+		out.Execution = encodeExecution{Backend: "cpu", Version: canonicalToolVersion(w.c.ToolVersion), Fallback: fallback, Preset: p.Preset}
 		if gpu {
 			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}
 		}

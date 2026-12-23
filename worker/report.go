@@ -57,7 +57,7 @@ type reportPayload struct {
 }
 
 func (c *apiClient) submitReport(ctx context.Context, report checkReport) (string, error) {
-	payload := reportPayload{SchemaVersion: report.SchemaVersion, ToolVersion: report.ToolVersion,
+	payload := reportPayload{SchemaVersion: report.SchemaVersion, ToolVersion: canonicalToolVersion(report.ToolVersion),
 		Source: reportMediaInput(report.Source), Candidate: reportMediaInput(report.Candidate),
 		FailedInput: report.FailedInput, FailureCode: report.FailureCode,
 		LayoutDiffers: slices.Contains(report.Observations, "media_layout_differs"),

@@ -1,0 +1,230 @@
+name: Desktop Media Worker Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_channel:
+        description: "内部测试构建标签（仅用于 Artifact 命名）"
+        required: false
+        default: "internal-preview"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin-arm64
+            target_triple: aarch64-apple-darwin
+            goos: darwin
+            goarch: arm64
+            ext: ""
+            bundle: dmg
+          - os: windows-latest
+            platform: windows-amd64
+            target_triple: x86_64-pc-windows-msvc
+            goos: windows
+            goarch: amd64
+            ext: ".exe"
+            bundle: nsis
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: worker/go.mod
+          cache: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Go vet & unit tests
+        working-directory: worker
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Build Go Worker Sidecar
+        shell: bash
+        run: |
+          mkdir -p desktop-worker/src-tauri/binaries
+          cd worker
+          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build \
+            -trimpath -ldflags="-s -w" \
+            -o "../desktop-worker/src-tauri/binaries/nfm-media-worker-${{ matrix.target_triple }}${{ matrix.ext }}" .
+
+      - name: Download static FFmpeg / FFprobe (macOS arm64)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_URL="https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release"
+          curl -fsSL "${BASE_URL}/ffmpeg.zip" -o /tmp/ffmpeg.zip
+          curl -fsSL "${BASE_URL}/ffprobe.zip" -o /tmp/ffprobe.zip
+          unzip -o /tmp/ffmpeg.zip -d /tmp/ffmpeg_bin
+          unzip -o /tmp/ffprobe.zip -d /tmp/ffprobe_bin
+          cp /tmp/ffmpeg_bin/ffmpeg "desktop-worker/src-tauri/binaries/ffmpeg-${{ matrix.target_triple }}"
+          cp /tmp/ffprobe_bin/ffprobe "desktop-worker/src-tauri/binaries/ffprobe-${{ matrix.target_triple }}"
+          chmod +x desktop-worker/src-tauri/binaries/*
+
+      - name: Download static FFmpeg / FFprobe (Windows x64)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dlDir = "$env:TEMP\ffmpeg-dl"
+          New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
+          gh release download latest --repo BtbN/FFmpeg-Builds --pattern "ffmpeg-master-latest-win64-gpl.zip" --dir $dlDir
+          $zipFile = Get-ChildItem -Path $dlDir -Filter "*.zip" | Select-Object -First 1
+          if (-not $zipFile) { throw "Downloaded FFmpeg zip archive not found" }
+          $extractDir = "$env:TEMP\ffmpeg-win64"
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          Expand-Archive -Path $zipFile.FullName -DestinationPath $extractDir -Force
+          $ffmpegExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffprobeExe) { throw "ffmpeg.exe or ffprobe.exe not found in archive" }
+          Copy-Item $ffmpegExe.FullName "desktop-worker\src-tauri\binaries\ffmpeg-${{ matrix.target_triple }}.exe" -Force
+          Copy-Item $ffprobeExe.FullName "desktop-worker\src-tauri\binaries\ffprobe-${{ matrix.target_triple }}.exe" -Force
+
+      - name: Verify Sidecar binaries & generate SHA-256 manifest
+        shell: bash
+        run: |
+          node - << 'EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const crypto = require("crypto");
+          const { execFileSync } = require("child_process");
+
+          const triple = "${{ matrix.target_triple }}";
+          const ext = "${{ matrix.ext }}";
+          const binDir = path.join("desktop-worker", "src-tauri", "binaries");
+
+          function sha256(filePath) {
+            const hash = crypto.createHash("sha256");
+            hash.update(fs.readFileSync(filePath));
+            return hash.digest("hex");
+          }
+
+          function firstLine(filePath, args) {
+            const out = execFileSync(filePath, args, { encoding: "utf8" });
+            return out.split(/\r?\n/)[0].trim();
+          }
+
+          const workerBin = path.join(binDir, `nfm-media-worker-${triple}${ext}`);
+          const ffmpegBin = path.join(binDir, `ffmpeg-${triple}${ext}`);
+          const ffprobeBin = path.join(binDir, `ffprobe-${triple}${ext}`);
+
+          const workerVer = firstLine(workerBin, ["version"]);
+          const ffmpegVerLine = firstLine(ffmpegBin, ["-version"]);
+          const ffprobeVerLine = firstLine(ffprobeBin, ["-version"]);
+          console.log("worker:", workerVer);
+          console.log("ffmpeg:", ffmpegVerLine);
+          console.log("ffprobe:", ffprobeVerLine);
+
+          const m = ffmpegVerLine.match(/^ffmpeg version (\S+)/);
+          const ffmpegVer = m ? m[1] : "";
+
+          const manifest = {
+            ffmpeg_version: ffmpegVer,
+            binaries: {
+              "nfm-media-worker": sha256(workerBin),
+              "ffmpeg": sha256(ffmpegBin),
+              "ffprobe": sha256(ffprobeBin),
+            },
+          };
+
+          const manifestPath = path.join("desktop-worker", "src-tauri", "resources", "sidecar-checksums.json");
+          fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          console.log("Wrote manifest:", manifestPath);
+          console.log(JSON.stringify(manifest, null, 2));
+          EOF
+
+      - name: Install frontend dependencies & generate Tauri icons
+        working-directory: desktop-worker
+        run: |
+          npm install
+          npx tauri icon src-tauri/icons/app-icon.png
+
+      - name: Build Windows Desktop Installer
+        if: matrix.bundle == 'nsis'
+        working-directory: desktop-worker
+        run: npx tauri build --bundles nsis
+
+      - name: Build and sign macOS preview
+        if: matrix.bundle == 'dmg'
+        working-directory: desktop-worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx tauri build --bundles app
+          bundle_dir=src-tauri/target/release/bundle
+          app_name="NFM Media Worker.app"
+          staging=$(mktemp -d "${RUNNER_TEMP}/nfm-desktop-macos.XXXXXXXX")
+          staged_app="$staging/$app_name"
+          ditto "$bundle_dir/macos/$app_name" "$staged_app"
+          # Sign the assembled app and leave the checksummed sidecar executables intact.
+          codesign --force --sign - --timestamp=none "$staged_app"
+          codesign --verify --deep --strict "$staged_app"
+          ln -s /Applications "$staging/Applications"
+          mkdir -p "$bundle_dir/dmg"
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          dmg="$bundle_dir/dmg/NFM Media Worker_${version}_aarch64.dmg"
+          hdiutil create -srcfolder "$staging" -volname "NFM Media Worker" -fs HFS+ -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+
+      - name: Collect installer artifacts & write SHA-256 checksums
+        shell: bash
+        run: |
+          node - << 'EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const crypto = require("crypto");
+
+          const bundleType = "${{ matrix.bundle }}";
+          const srcDir = path.join("desktop-worker", "src-tauri", "target", "release", "bundle", bundleType);
+          const outDir = path.join("dist-artifacts");
+          fs.mkdirSync(outDir, { recursive: true });
+
+          const entries = fs.readdirSync(srcDir).filter((f) => f.endsWith(".dmg") || f.endsWith(".exe"));
+          if (entries.length === 0) {
+            throw new Error(`No installer found in ${srcDir}`);
+          }
+
+          const lines = [];
+          for (const file of entries) {
+            const src = path.join(srcDir, file);
+            const dst = path.join(outDir, file);
+            fs.copyFileSync(src, dst);
+            const digest = crypto.createHash("sha256").update(fs.readFileSync(dst)).digest("hex");
+            lines.push(`${digest}  ${file}`);
+          }
+          fs.copyFileSync(
+            path.join("desktop-worker", "THIRD_PARTY_LICENSES.md"),
+            path.join(outDir, "THIRD_PARTY_LICENSES.md")
+          );
+          fs.writeFileSync(path.join(outDir, "SHA256SUMS.txt"), lines.join("\n") + "\n", "utf8");
+          console.log("Artifacts ready:\n" + lines.join("\n"));
+          EOF
+
+      - name: Upload Desktop Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfm-media-worker-desktop-${{ matrix.platform }}-${{ inputs.release_channel || 'internal-preview' }}
+          path: dist-artifacts/
+          retention-days: 14

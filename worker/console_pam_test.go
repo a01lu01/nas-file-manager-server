@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,9 @@ import (
 
 func fixtureLogin(t *testing.T) *mediaConsole {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux PAM helper fixture requires POSIX /bin/sh")
+	}
 	c := consoleFixture(t)
 	c.origin = "https://worker.example"
 	// Test with a private stand-in instead of ever submitting test data to a real account.

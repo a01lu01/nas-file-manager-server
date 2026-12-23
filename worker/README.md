@@ -1,12 +1,14 @@
 # NFM 媒体核验 Worker
 
-独立的 Linux 媒体节点，当前源码版本为 `0.2.7` 构建 1，与 Docker Server 的 0.2.7 发布批次对齐。节点在本地工作盘处理视频核验、压缩和 HEIC 主图转换，通过任务租约回传结果。[服务端核验接口](../docs/media-verification-api.md)
+Linux 专用媒体机与 macOS、Windows 桌面端共用这个 Go 模块。当前源码为 `0.2.7` 构建 2，节点在本地工作盘处理视频核验、压缩和 HEIC 主图转换，通过任务租约回传结果。[服务端核验接口](../docs/media-verification-api.md)
+
+在 `codex/media-worker` 上维护共用代码。Linux 服务和桌面安装包从同一提交的 `worker/` 构建。平台差异放在对应的 Go 平台文件中。[桌面工程](../desktop-worker/)负责窗口、配对和进程管理，安装包版本单独维护。[三平台验证](../.github/workflows/worker-desktop-build.yml)和[桌面打包](../.github/workflows/desktop-worker-package.yml)均使用所选提交。
 
 Server 的画质预设可以省略 `threads`。Worker 根据本机 `decode_threads` 限制 CPU 编码线程，云龙共享资源模式下无指定值时沿用最多 18 个编码线程的默认配置。历史预设保留原修订，执行时将其中的线程数限制在本机上限内。
 
 视频源含纯 QuickTime `tmcd` 时间码数据轨时可以压缩。CPU 和 NVENC 都使用 `-dn -write_tmcd 0` 生成 MP4，避免封装器从元数据重新生成时间码轨。轨道布局、时间戳和帧数仍参与核验，AAC 音轨直接复制。其他数据轨、字幕及不支持的编解码格式仍按原规则处理。
 
-## 构建与运行
+## Linux 构建与运行
 
 在本目录使用 Go 1.27 构建。程序依赖媒体机已有的 `taskset`、FFmpeg 和 ffprobe。当前配置样例经过 Ubuntu 24.04 amd64 的实际检查。
 
@@ -55,6 +57,14 @@ Worker 保持源时间轴和全部 AAC 音轨，生成 faststart MP4。覆盖单
 ## 按作用域自动压缩
 
 Docker 设置页可为已有媒体策略切换派发方式。手动模式继续保留已明确提交的任务，自动模式由 NAS 决定哪些已完成写入的候选可以领取。媒体机在本地检查格式和压缩收益，适合处理的任务沿用同一份源文件压缩、回传及回读。结果在 Docker 的「任务」页查看和核查。审核通过的成品可在对应视频的发布页选择，源文件保留。
+
+## Server 文件页转换与领取等待
+
+Server 0.2.0 构建 1 的「转为 JPEG」复用本节点的 HEIF 主照片处理。输入上限 24 MiB，主图最多 6400 万像素，JPEG 上限 16 MiB。Worker 应用照片方向，输出去除 EXIF、GPS、XMP。Server 核对源版本和写回内容后，用不覆盖的名称存入原目录，保留原图。HDR 与色彩可能变化。
+
+HEIC／HEIF 可通过 `heif_ffmpeg` 指向单独安装、支持 HEIF 的 FFmpeg 可执行文件。受管节点须配置该项才能领取主照片导出任务。原生旧协议节点也可使用支持 HEIF 的主 `ffmpeg`。图片解码工具的配置独立于视频编码工具及预设。
+
+`gallery_wait_seconds` 默认 0，可设为 1 至 10，让空闲节点有界等候图像任务。旧 Server 忽略等待参数，旧 Worker 继续领取图库派生，同版 Worker 可领取 HEIF 主图导出。
 
 ## HEIC／HEIF 主照片转换
 

@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"fmt"
 	"maps"
-	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -28,22 +24,48 @@ type sampler struct {
 	probe       func(context.Context) []adapterSample
 }
 
+type hostCPUInjection struct {
+	mu        sync.Mutex
+	total     uint64
+	idle      uint64
+	updatedAt time.Time
+}
+
+var injectedHostCPU hostCPUInjection
+
+const injectedHostCPUTTL = 15 * time.Second
+
+// setInjectedHostCPU 接收桌面宿主（如 macOS Rust Mach host_statistics）低开销采集的主机 CPU 累计时钟。
+func setInjectedHostCPU(total, idle uint64, at time.Time) {
+	if total == 0 || idle > total {
+		return
+	}
+	injectedHostCPU.mu.Lock()
+	injectedHostCPU.total = total
+	injectedHostCPU.idle = idle
+	injectedHostCPU.updatedAt = at
+	injectedHostCPU.mu.Unlock()
+}
+
+func readInjectedHostCPU(now time.Time) (uint64, uint64, bool) {
+	injectedHostCPU.mu.Lock()
+	defer injectedHostCPU.mu.Unlock()
+	if injectedHostCPU.total == 0 || injectedHostCPU.updatedAt.IsZero() || now.Sub(injectedHostCPU.updatedAt) > injectedHostCPUTTL {
+		return 0, 0, false
+	}
+	return injectedHostCPU.total, injectedHostCPU.idle, true
+}
+
 // CPU load is a delta across two snapshots of the same counters.
 func (s *sampler) cpuLoad() *float64 {
-	f, err := os.Open("/proc/stat")
-	if err != nil {
+	total, idle, ok := hostCPUTimes()
+	if !ok {
+		total, idle, ok = readInjectedHostCPU(time.Now())
+	}
+	if !ok {
 		return nil
 	}
-	defer f.Close()
-	var v [8]uint64
-	if n, _ := fmt.Fscanf(f, "cpu %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]); n != 8 {
-		return nil
-	}
-	var total uint64
-	for _, value := range v {
-		total += value
-	}
-	return s.cpuDelta(total, v[3]+v[4])
+	return s.cpuDelta(total, idle)
 }
 
 func (s *sampler) cpuDelta(total, idle uint64) *float64 {
@@ -71,24 +93,8 @@ func (s *sampler) sample(ctx context.Context) hostSample {
 	if age > 15*time.Second {
 		s.total, s.idle = 0, 0
 	}
-	s.stats = hostSample{Limits: localLimits(), SampledAt: now.UnixMilli(), Available: -1, CPU: s.cpuLoad()}
-	if f, err := os.Open("/proc/meminfo"); err == nil {
-		defer f.Close()
-		scan := bufio.NewScanner(f)
-		for scan.Scan() {
-			line := scan.Text()
-			if strings.HasPrefix(line, "MemTotal:") {
-				fmt.Sscanf(line, "MemTotal: %d", &s.stats.RAM)
-			}
-			if strings.HasPrefix(line, "MemAvailable:") {
-				var available int64
-				if n, _ := fmt.Sscanf(line, "MemAvailable: %d", &available); n == 1 && available >= 0 {
-					s.stats.Available = available * 1024
-				}
-			}
-		}
-		s.stats.RAM *= 1024
-	}
+	ram, avail := hostMemory()
+	s.stats = hostSample{Limits: localLimits(), SampledAt: now.UnixMilli(), RAM: ram, Available: avail, CPU: s.cpuLoad()}
 	probe := s.probe
 	if probe == nil {
 		probe = readAdapters

@@ -3,14 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"math"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -27,32 +23,54 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 }
 
 func (c settings) runTool(ctx context.Context, directory, program string, limit int, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/taskset", append([]string{"-c", c.CPUList, program}, args...)...)
-	cmd.Dir = directory
-	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin", "TMPDIR=" + directory, "XDG_CACHE_HOME=" + directory}
-	cmd.Stdin, cmd.Stderr = nil, io.Discard
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	setToolGroup(cmd, c.toolGroup)
-	cmd.WaitDelay = 2 * time.Second
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
 	out := &boundedOutput{limit: limit}
-	cmd.Stdout = out
+	var stdout io.Writer = out
 	if c.progressSink != nil {
-		cmd.Stdout = c.progressSink
+		stdout = c.progressSink
 	}
-	if err := cmd.Run(); err != nil {
+	if err := c.runToolProcess(ctx, directory, program, stdout, args...); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}
 		return nil, fault("tool_failed")
 	}
 	return out.buffer.Bytes(), nil
+}
+
+// canonicalToolVersion 将第三方静态构建的 FFmpeg 版本串规范化为满足服务端白名单 ^[A-Za-z0-9.+_~:-]{1,80}$ 的安全标识。
+// 例如 macOS Martin Riedl 静态包输出的 "9.1-https://www.martin-riedl.de" 会规范化为 "9.1-www.martin-riedl.de"；
+// 标准发行版串（如 "6.1.1-3ubuntu5"、"8.1.1"）保持原样不变。
+func canonicalToolVersion(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, "https://", "")
+	s = strings.ReplaceAll(s, "http://", "")
+	var b strings.Builder
+	b.Grow(min(len(s), 80))
+	prevDash := false
+	for _, r := range s {
+		allowed := (r >= 'A' && r <= 'Z') ||
+			(r >= 'a' && r <= 'z') ||
+			(r >= '0' && r <= '9') ||
+			r == '.' || r == '+' || r == '_' || r == '~' || r == ':' || r == '-'
+		if allowed {
+			if r == '-' {
+				if prevDash {
+					continue
+				}
+				prevDash = true
+			} else {
+				prevDash = false
+			}
+			b.WriteRune(r)
+		} else if !prevDash {
+			b.WriteByte('-')
+			prevDash = true
+		}
+		if b.Len() >= 80 {
+			break
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }
 
 func (c settings) checkTools(ctx context.Context) error {

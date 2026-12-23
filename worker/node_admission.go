@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -57,6 +58,18 @@ func (w *workArea) allowedProfiles() []profileReference {
 	return out
 }
 
+// 对硬件编码器执行 1 秒合成帧短试编码验证，避免驱动列出编码器名但实际不可用导致线上批量失败。
+func (c settings) probeHardwareEncoder(ctx context.Context, program, encoder string) bool {
+	call, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	_, err := c.runTool(call, c.Directory, program, 64<<10,
+		"-hide_banner", "-nostdin", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=s=128x128:r=10:d=1",
+		"-frames:v", "10", "-pix_fmt", "yuv420p",
+		"-c:v", encoder, "-f", "null", "-")
+	return err == nil
+}
+
 func (w *workArea) attachControl(ctx context.Context) error {
 	n, err := newControl(w, w.c.availableEncoders(ctx))
 	if err != nil {
@@ -67,6 +80,18 @@ func (w *workArea) attachControl(ctx context.Context) error {
 		n.decoders = w.c.videoCodecs(ctx, w.c.FFmpeg, "-decoders", "hevc", "h264", "vp9", "av1", "mpeg4", "mjpeg", "png", "webp")
 		if w.shared != nil && w.shared.client != nil && w.c.Shared.GPUFFmpeg != "" {
 			n.nvenc = len(w.c.videoCodecs(ctx, w.c.Shared.GPUFFmpeg, "-encoders", "h264_nvenc")) > 0
+		} else if runtime.GOOS == "windows" {
+			// Windows 桌面节点探测硬件编码器并通过 1 秒合成帧短试编码确认真实可用。
+			for _, enc := range w.c.videoCodecs(ctx, w.c.FFmpeg, "-encoders", "h264_nvenc", "h264_amf", "h264_qsv") {
+				if w.c.probeHardwareEncoder(ctx, w.c.FFmpeg, enc) {
+					if enc == "h264_nvenc" {
+						n.nvenc = true
+					}
+					if !slices.Contains(n.tools, enc) {
+						n.tools = append(n.tools, enc)
+					}
+				}
+			}
 		}
 	}
 	return nil

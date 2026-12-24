@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
 import type { T } from './text'
 import { bytes } from './model'
 import {
+  tabFor,
   kinds,
   updateKinds,
   GiB,
@@ -16,9 +18,32 @@ import {
   type Policy,
 } from './policy-model'
 
-export function Card({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+// A stable callback ref targets the shortcut only when the card mounts,
+// without scrolling back to it on each background refresh or field edit.
+function revealCard(card: HTMLElement | null) {
+  if (!card) return
+  card.focus({ preventScroll: true })
+  card.scrollIntoView({ block: 'start' })
+}
+
+export function Card({
+  title,
+  hint,
+  children,
+  target,
+}: {
+  title: string
+  hint?: string
+  children: ReactNode
+  target?: boolean
+}) {
   return (
-    <section className="settings-card">
+    <section
+      className="settings-card"
+      ref={target ? revealCard : undefined}
+      tabIndex={target ? -1 : undefined}
+      aria-label={target ? title : undefined}
+    >
       <div className="settings-card-header">
         <div className="settings-card-title">
           <div>
@@ -29,6 +54,20 @@ export function Card({ title, hint, children }: { title: string; hint?: string; 
       </div>
       <div className="settings-card-body">{children}</div>
     </section>
+  )
+}
+
+function Advanced({ title, expanded, children }: { title: string; expanded: boolean; children: ReactNode }) {
+  return (
+    <details className="settings-accordion policy-advanced" open={expanded}>
+      <summary className="settings-accordion-trigger">
+        <span className="settings-accordion-title">
+          <ChevronDown size={16} aria-hidden="true" />
+          {title}
+        </span>
+      </summary>
+      <div className="settings-accordion-panel">{children}</div>
+    </details>
   )
 }
 
@@ -111,8 +150,9 @@ function Schedule({
 }
 
 type NumberKey = { [K in keyof Values]: Values[K] extends number ? K : never }[keyof Values]
-type EditProps = { t: T; v: Values; p: Policy; edit: (patch: Partial<Values>) => void; tab: Section }
-export function PolicyFields({ t, v, p, edit, tab }: EditProps) {
+type EditProps = { t: T; v: Values; p: Policy; edit: (patch: Partial<Values>) => void; section: Section }
+export function PolicyFields({ t, v, p, edit, section }: EditProps) {
+  const tab = tabFor(section)
   const limit = cpuLimit(v.cpuSet, p.maxThreads)
   const number = (
     key: NumberKey,
@@ -191,17 +231,22 @@ export function PolicyFields({ t, v, p, edit, tab }: EditProps) {
         <Schedule t={t} label={t('workHours')} value={v.hours} change={(hours) => edit({ hours })} />
       </Card>
     )
-  if (tab === 'compute')
+  if (tab === 'performance') {
+    const activeTier = selectedTier(v, limit)
     return (
       <>
-        <Card title={t('policyThreads')} hint={t('threadHint', { count: limit })}>
+        <Card
+          target={section === 'compute'}
+          title={t('policyThreads')}
+          hint={t('threadHint', { count: limit })}
+        >
           <div className="settings-hero-input-row" role="group" aria-label={t('tier')}>
             {[...tiers, 'custom' as const].map((k) => (
               <button
                 key={k}
                 type="button"
-                aria-pressed={selectedTier(v, limit) === k}
-                className={selectedTier(v, limit) === k ? 'primary' : 'button'}
+                aria-pressed={activeTier === k}
+                className={activeTier === k ? 'primary' : 'button'}
                 disabled={k === 'custom'}
                 onClick={() => k !== 'custom' && edit(preset(k, limit))}
               >
@@ -214,108 +259,120 @@ export function PolicyFields({ t, v, p, edit, tab }: EditProps) {
             {number('encodeThreads', 'threadCap', 0, limit, '', 1, 1, t('followPreset'))}
             {number('maxLoad', 'loadCap', 0, 100, '%', 1, 1, t('loadHint'))}
             {number('memory', 'memoryReserve', 0, 1024, 'GiB', GiB, 'any')}
-            {number('timeout', 'decodeTimeout', 30, 86400, 's')}
-            {p.shared ? (
+          </div>
+          <Advanced title={t('cpuAdvanced')} expanded={section === 'compute'}>
+            <div className="settings-grid-two">
+              {number('timeout', 'decodeTimeout', 30, 86400, 's')}
+              {p.shared ? (
+                <label className="settings-field">
+                  <span>NUMA</span>
+                  <select value={v.numa} onChange={(e) => edit({ numa: e.target.value })}>
+                    <option value="auto">{t('policyAuto')}</option>
+                    <option value="0">NUMA 0</option>
+                    <option value="1">NUMA 1</option>
+                  </select>
+                </label>
+              ) : (
+                <label className="settings-field">
+                  <span>{t('processCpu')}</span>
+                  <input
+                    maxLength={256}
+                    placeholder={p.cpuList}
+                    disabled={!p.affinity}
+                    value={v.cpuSet}
+                    onChange={(e) => edit({ cpuSet: e.target.value })}
+                  />
+                  <small className="settings-card-desc">{t('cpuHint', { set: p.cpuList })}</small>
+                </label>
+              )}
+            </div>
+            <div>
+              <strong>{t('encoder')}</strong>
+              <p className="settings-card-desc">{t('codecHint')}</p>
+            </div>
+            <div className="settings-grid-two">
+              {(['x264', 'x265'] as const).map((k) => (
+                <Toggle
+                  key={k}
+                  label={k === 'x264' ? 'H.264 · libx264' : 'H.265 · libx265'}
+                  disabled={!p.encoders.includes('lib' + k)}
+                  value={p.encoders.includes('lib' + k) && v[k]}
+                  hint={t(p.encoders.includes('lib' + k) ? 'enabled' : 'noTool')}
+                  change={(on) => edit({ [k]: on })}
+                />
+              ))}
+            </div>
+          </Advanced>
+        </Card>
+        <Card title={t('gpuPolicy')} hint={t('gpuHint')} target={section === 'acceleration'}>
+          <Toggle
+            label={t('gpuPrefer')}
+            value={v.gpu}
+            disabled={!p.acceleration || !v.coordinate}
+            hint={t(!p.acceleration ? 'noGPU' : !v.coordinate ? 'enableCoordination' : 'preferHint')}
+            change={(gpu) => edit({ gpu })}
+          />
+          <fieldset disabled={!v.gpu} className="policy-controls">
+            <div className="settings-grid-two">
               <label className="settings-field">
-                <span>NUMA</span>
-                <select value={v.numa} onChange={(e) => edit({ numa: e.target.value })}>
-                  <option value="auto">{t('policyAuto')}</option>
-                  <option value="0">NUMA 0</option>
-                  <option value="1">NUMA 1</option>
+                <span>{t('whichGPU')}</span>
+                <select value={v.device} onChange={(e) => edit({ device: Number(e.target.value) })}>
+                  <option value="-1">{t('gpuAuto')}</option>
+                  {v.device >= 0 && !p.hardware.some((g) => g.index === v.device) && (
+                    <option value={v.device}>
+                      GPU {v.device} · {t('unconfirmed')}
+                    </option>
+                  )}
+                  {p.hardware.map((g) => (
+                    <option value={g.index} key={g.index}>
+                      GPU {g.index} · {g.name}
+                    </option>
+                  ))}
                 </select>
               </label>
-            ) : (
-              <label className="settings-field">
-                <span>{t('processCpu')}</span>
-                <input
-                  maxLength={256}
-                  placeholder={p.cpuList}
-                  disabled={!p.affinity}
-                  value={v.cpuSet}
-                  onChange={(e) => edit({ cpuSet: e.target.value })}
-                />
-                <small className="settings-card-desc">{t('cpuHint', { set: p.cpuList })}</small>
-              </label>
-            )}
-          </div>
-        </Card>
-        <Card title={t('encoder')} hint={t('codecHint')}>
-          <div className="settings-grid-two">
-            {(['x264', 'x265'] as const).map((k) => (
-              <Toggle
-                key={k}
-                label={k === 'x264' ? 'H.264 · libx264' : 'H.265 · libx265'}
-                disabled={!p.encoders.includes('lib' + k)}
-                value={p.encoders.includes('lib' + k) && v[k]}
-                hint={t(p.encoders.includes('lib' + k) ? 'enabled' : 'noTool')}
-                change={(on) => edit({ [k]: on })}
+              {number('cq', 'gpuQuality', 1, 51, 'CQ', 1, 'any')}
+            </div>
+          </fieldset>
+          <Advanced title={t('gpuAdvanced')} expanded={section === 'acceleration'}>
+            <fieldset disabled={!v.gpu} className="policy-controls">
+              <div className="settings-grid-two">
+                <label className="settings-field">
+                  <span>{t('speed')}</span>
+                  <select value={v.preset} onChange={(e) => edit({ preset: e.target.value })}>
+                    {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                      <option key={n} value={'p' + n}>
+                        P{n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {number('gpuFree', 'minVRAM', 0, 8192, 'MiB')}
+                {number('gpuHold', 'holdLimit', 1, 900, 's', 1, 1, t('holdHint'))}
+                {number('gpuWait', 'busyWait', 0, 300, 's', 1, 1, t('busyHint'))}
+              </div>
+              <Schedule
+                t={t}
+                label={t('gpuHours')}
+                value={v.gpuHours}
+                change={(gpuHours) => edit({ gpuHours })}
               />
-            ))}
-          </div>
+            </fieldset>
+          </Advanced>
+        </Card>
+        <Card title={t('scheduling')}>
+          <Toggle
+            label={t('coordinate')}
+            value={v.coordinate}
+            disabled={!p.coordinator}
+            hint={!p.coordinator ? t('noCoordinator') : t('coordinateHint')}
+            change={(on) => edit({ coordinate: on, gpu: on && v.gpu })}
+          />
         </Card>
       </>
     )
-  if (tab === 'acceleration')
-    return (
-      <Card title={t('gpuPolicy')} hint={t('gpuHint')}>
-        <Toggle
-          label={t('coordinate')}
-          value={v.coordinate}
-          disabled={!p.coordinator}
-          hint={!p.coordinator ? t('noCoordinator') : t('coordinateHint')}
-          change={(on) => edit({ coordinate: on, gpu: on && v.gpu })}
-        />
-        <Toggle
-          label={t('gpuPrefer')}
-          value={v.gpu}
-          disabled={!p.acceleration || !v.coordinate}
-          hint={!p.acceleration ? t('noGPU') : t('preferHint')}
-          change={(gpu) => edit({ gpu })}
-        />
-        <fieldset disabled={!v.gpu} className="policy-controls">
-          <div className="settings-grid-two">
-            <label className="settings-field">
-              <span>{t('whichGPU')}</span>
-              <select value={v.device} onChange={(e) => edit({ device: Number(e.target.value) })}>
-                <option value="-1">{t('gpuAuto')}</option>
-                {v.device >= 0 && !p.hardware.some((g) => g.index === v.device) && (
-                  <option value={v.device}>
-                    GPU {v.device} · {t('unconfirmed')}
-                  </option>
-                )}
-                {p.hardware.map((g) => (
-                  <option value={g.index} key={g.index}>
-                    GPU {g.index} · {g.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="settings-field">
-              <span>{t('speed')}</span>
-              <select value={v.preset} onChange={(e) => edit({ preset: e.target.value })}>
-                {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-                  <option key={n} value={'p' + n}>
-                    P{n}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {number('cq', 'gpuQuality', 1, 51, 'CQ', 1, 'any')}
-            {number('gpuFree', 'minVRAM', 0, 8192, 'MiB')}
-            {number('gpuHold', 'holdLimit', 1, 900, 's', 1, 1, t('holdHint'))}
-            {number('gpuWait', 'busyWait', 0, 300, 's', 1, 1, t('busyHint'))}
-          </div>
-          <Schedule
-            t={t}
-            label={t('gpuHours')}
-            value={v.gpuHours}
-            change={(gpuHours) => edit({ gpuHours })}
-          />
-        </fieldset>
-      </Card>
-    )
-  if (tab === 'storage')
-    return (
+  }
+  return (
+    <>
       <Card title={t('diskPolicy')} hint={t('diskHint')}>
         <div className="settings-grid-two">
           <label className="settings-field">
@@ -351,10 +408,7 @@ export function PolicyFields({ t, v, p, edit, tab }: EditProps) {
           />
         </div>
       </Card>
-    )
-  if (tab === 'transfer')
-    return (
-      <Card title={t('policyTraffic')} hint={t('transferHint')}>
+      <Card target={section === 'transfer'} title={t('policyTraffic')} hint={t('transferHint')}>
         <div className="settings-grid-two">
           {number('rate', 'transferRate', 1, 256, 'MiB/s', MiB, 'any')}
           {number('range', 'blockSize', 256, 8192, 'KiB', 1024, 'any')}
@@ -375,6 +429,6 @@ export function PolicyFields({ t, v, p, edit, tab }: EditProps) {
           </div>
         </div>
       </Card>
-    )
-  return null
+    </>
+  )
 }

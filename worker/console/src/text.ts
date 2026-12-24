@@ -520,6 +520,7 @@ export const words: Record<string, [string, string, string]> = {
     'Choose display language and light or dark theme.',
   ],
   themeLabel: ['外观主题', '外觀主題', 'Theme'],
+  connOpenSettings: ['点击前往「设置 · 常规」', '點擊前往「設定 · 一般」', 'Open Settings · General'],
 }
 export function languageOf(value: string | null): Language {
   if (value?.match(/^zh-(hk|tw|hant|mo)/i)) return 'zh-HK'

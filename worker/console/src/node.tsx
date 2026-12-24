@@ -300,7 +300,7 @@ function Capabilities({
     ],
     [
       'capGroupMemory',
-      'compute',
+      'performance',
       [
         [t('processRam'), bytes(v.system.limits?.memoryBytes)],
         [t('ramHeadroom'), bytes(v.system.limits?.remainingBytes)],

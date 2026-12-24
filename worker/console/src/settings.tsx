@@ -11,7 +11,8 @@ import { PolicyEditor } from './policy'
 import type { Section } from './policy-model'
 
 type SettingsProps = Controls & {
-  initial?: Section
+  section: Section
+  selectSection: (section: Section) => void
   view: View
   lib?: Library
   lang: Language
@@ -24,7 +25,8 @@ type SettingsProps = Controls & {
 }
 
 export function SettingsPage({
-  initial,
+  section,
+  selectSection,
   view,
   lib,
   t,
@@ -56,7 +58,10 @@ export function SettingsPage({
         </div>
       </section>
 
-      <PolicyEditor initial={initial} policy={view.policy} {...{ t, token, online, refresh, expire }}>
+      <PolicyEditor
+        policy={view.policy}
+        {...{ section, selectSection, t, token, online, loading, refresh, expire }}
+      >
         <PairingCard view={view} t={t} token={token} online={online} refresh={refresh} expire={expire} />
 
         {view.intake && (

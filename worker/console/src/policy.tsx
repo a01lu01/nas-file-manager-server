@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { Cable, Cpu, MonitorCog, HardDrive, ArrowLeftRight, Wrench, Download } from 'lucide-react'
+import { SlidersHorizontal, Cpu, HardDrive, Wrench, Download } from 'lucide-react'
 import { Modal } from '../../../web/src/components'
 import { call, bytes } from './model'
 import { words, type T } from './text'
 import { Card, PolicyFields } from './policy-fields'
 import {
-  sections,
+  tabs,
+  tabFor,
   diagnostic,
   filterNeeded,
   type Section,
@@ -13,11 +14,13 @@ import {
   type Values,
   type Policy,
 } from './policy-model'
-const icons = [Cable, Cpu, MonitorCog, HardDrive, ArrowLeftRight, Wrench]
+const icons = { connection: SlidersHorizontal, performance: Cpu, storage: HardDrive }
 const probes = ['server', 'disk', 'tools', 'encoders', 'gpu'] as const
 interface Props {
   policy?: Policy
-  initial?: Section
+  section: Section
+  selectSection: (section: Section) => void
+  loading: boolean
   t: T
   online: boolean
   token: string
@@ -39,7 +42,9 @@ function download(p: Policy, checks: Checks) {
 type Totals = { files: number; bytes: number }
 export function PolicyEditor({
   policy,
-  initial = 'connection',
+  section,
+  selectSection,
+  loading,
   t,
   token,
   online,
@@ -47,20 +52,25 @@ export function PolicyEditor({
   refresh,
   expire,
 }: Props) {
-  const [tab, select] = useState<Section>(initial)
+  const tab = tabFor(section)
   const [draft, setDraft] = useState<{ revision: number; values: Values }>()
   const [saved, setSaved] = useState<Policy>()
   const [notice, notify] = useState('')
   const [error, fail] = useState('')
   const [busy, working] = useState('')
-  const [dialog, confirm] = useState<{ action: 'reset' | 'clear'; revision: number }>()
+  const [dialog, setDialog] = useState<
+    { action: 'maintenance' } | { action: 'reset' | 'clear'; revision: number }
+  >()
   const [stats, setStats] = useState<{ total: Totals; revision: number; cleared: boolean }>()
-  const [results, setResults] = useState<Checks>({})
-  const [details, setDetails] = useState<Record<string, string>>({})
-  if (!policy) return <>{children}</>
+  const [report, setReport] = useState<Report>()
+  if (!policy) {
+    if (tab !== 'connection' && loading) return <p role="status">{t('loading')}</p>
+    return <>{children}</>
+  }
   // A late overview must not revert a saved form. A conflicting revision never
   // overwrites an unsaved draft, even during the periodic background refresh.
   const p = saved && saved.revision > policy.revision ? saved : policy
+  const currentReport = report?.revision === p.revision ? report : undefined
   const v = draft?.values ?? p.values
   const stale = !!draft && draft.revision !== p.revision
   const disabled = !online || !!busy
@@ -106,24 +116,25 @@ export function PolicyEditor({
       }
     } finally {
       working('')
-      confirm(undefined)
+      if (key === 'save' || key === 'cache') setDialog(undefined)
     }
   }
-  function save(reset = false) {
-    const payload = reset ? { reset: true, revision: dialog?.revision } : draft
+  function save(resetRevision?: number) {
+    const reset = resetRevision !== undefined
+    const payload = reset ? { reset: true, revision: resetRevision } : draft
     void execute('save', async () => {
       const updated = await call<Policy>('settings', token, 'POST', payload)
       setSaved(updated)
       setDraft(undefined)
       setStats(undefined)
-      setResults({})
-      setDetails({})
+      setReport(undefined)
       notify(reset ? 'policyResetDone' : 'policySaved')
       refresh()
     })
   }
-  function cache(clear: boolean) {
-    const revision = clear ? dialog?.revision : p.revision
+  function cache(clearRevision?: number) {
+    const clear = clearRevision !== undefined
+    const revision = clearRevision ?? p.revision
     void execute('cache', async () => {
       const total = await call<Totals>('settings/cache', token, 'POST', {
         action: clear ? 'clear' : 'inspect',
@@ -135,62 +146,87 @@ export function PolicyEditor({
     })
   }
   function check(probe: keyof Checks) {
+    function remember(ok: boolean, details?: string[]) {
+      setReport({
+        revision: p.revision,
+        results: { ...currentReport?.results, [probe]: ok },
+        details: { ...currentReport?.details, [probe]: details?.join(' · ') || '' },
+      })
+    }
     void execute(probe, async () => {
       try {
         const r = await call<{ ok: boolean; details?: string[] }>('settings/checks', token, 'POST', { probe })
-        setResults((prev) => ({ ...prev, [probe]: r.ok }))
-        setDetails((old) => ({ ...old, [probe]: r.details?.join(' · ') || '' }))
+        remember(r.ok, r.details)
       } catch (e) {
-        setResults((prev) => ({ ...prev, [probe]: false }))
-        setDetails((old) => ({ ...old, [probe]: '' }))
+        remember(false)
         throw e
       }
     })
+  }
+  function closeConfirmation() {
+    setDialog(dialog?.action === 'reset' ? { action: 'maintenance' } : undefined)
   }
   const status =
     error || problem || (draft ? 'policyDraft' : p.pending ? 'policyPending' : notice || 'policyCurrent')
   return (
     <>
-      <nav className="settings-tabs" aria-label={t('settingsTitle')}>
-        {sections.map((k, i) => {
-          const Icon = icons[i]
-          return (
-            <button
-              type="button"
-              key={k}
-              className={'settings-tab' + (k === tab ? ' active' : '')}
-              aria-current={tab === k ? 'page' : undefined}
-              onClick={() => {
-                select(k)
-                fail('')
-                notify('')
-              }}
-            >
-              <Icon size={16} aria-hidden="true" />
-              {t('section_' + k)}
-            </button>
-          )
-        })}
-      </nav>
+      <div className="policy-navigation">
+        <nav className="settings-tabs" aria-label={t('settingsTitle')}>
+          {tabs.map((k) => {
+            const Icon = icons[k]
+            return (
+              <button
+                type="button"
+                key={k}
+                className={'settings-tab' + (k === tab ? ' active' : '')}
+                aria-pressed={tab === k}
+                onClick={() => {
+                  selectSection(k)
+                  fail('')
+                  notify('')
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {t('tab_' + k)}
+              </button>
+            )
+          })}
+        </nav>
+        <button
+          className="button policy-maintain"
+          type="button"
+          aria-haspopup="dialog"
+          disabled={!!busy}
+          onClick={() => {
+            fail('')
+            setDialog({ action: 'maintenance' })
+          }}
+        >
+          <Wrench size={15} aria-hidden="true" />
+          {t('maintenance')}
+        </button>
+      </div>
       {p.reason && !problem && (
         <div className="settings-banner settings-banner-warning" role="status">
           {t(p.reason)}
         </div>
       )}
       {tab === 'connection' && children}
-      {tab !== 'advanced' && (
-        <form
-          id="policy-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (draft && !problem && !disabled) save()
-          }}
-        >
-          <fieldset className="policy-controls" disabled={disabled || p.damaged || stale}>
-            <PolicyFields {...{ p, v, edit, t, tab }} />
-          </fieldset>
-        </form>
-      )}
+      <form
+        id="policy-form"
+        onInvalidCapture={(e) => {
+          const group = (e.target as HTMLElement).closest('details')
+          if (group) group.open = true
+        }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (draft && !problem && !disabled) save()
+        }}
+      >
+        <fieldset className="policy-controls" disabled={disabled || p.damaged || stale}>
+          <PolicyFields key={tab} {...{ p, v, edit, t, section }} />
+        </fieldset>
+      </form>
       {tab === 'storage' && (
         <Card title={t('cleanTitle')} hint={t('cleanHint')}>
           <div className="settings-hero-input-row">
@@ -198,7 +234,7 @@ export function PolicyEditor({
               type="button"
               className="button"
               disabled={disabled || p.pending || !!draft || p.damaged}
-              onClick={() => cache(false)}
+              onClick={() => cache()}
             >
               {t('inspectCache')}
             </button>
@@ -215,7 +251,7 @@ export function PolicyEditor({
                     type="button"
                     className="button"
                     disabled={disabled || p.pending || !!draft || p.damaged}
-                    onClick={() => confirm({ action: 'clear', revision: p.revision })}
+                    onClick={() => setDialog({ action: 'clear', revision: p.revision })}
                   >
                     {t('clearCache')}
                   </button>
@@ -225,58 +261,13 @@ export function PolicyEditor({
           </div>
         </Card>
       )}
-      {tab === 'advanced' && (
-        <>
-          <Card title={t('probeTitle')} hint={t('probeHint')}>
-            <div className="settings-toggle-list">
-              {probes.map((k) => (
-                <div className="settings-toggle-row" key={k}>
-                  <div className="settings-toggle-text">
-                    <strong>{t('probe_' + k)}</strong>
-                    <span role="status">
-                      {busy === k
-                        ? t('loading')
-                        : results[k] !== undefined
-                          ? [t(results[k] ? 'probePassed' : 'probeFailed'), details[k]]
-                              .filter(Boolean)
-                              .join(' · ')
-                          : k === 'gpu' && !p.values.gpu
-                            ? t('gpuOff')
-                            : t('notChecked')}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={disabled || p.pending || (k === 'gpu' && !p.values.gpu)}
-                    onClick={() => check(k)}
-                  >
-                    {t('runProbe')}
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="settings-hero-input-row">
-              <button className="button" type="button" disabled={!!busy} onClick={() => download(p, results)}>
-                <Download size={15} aria-hidden="true" />
-                {t('exportChecks')}
-              </button>
-              <small className="settings-card-desc">{t('reportHint')}</small>
-            </div>
-          </Card>
-          <Card title={t('policyReset')} hint={t('resetHint')}>
-            <div>
-              <button
-                type="button"
-                className="button"
-                disabled={disabled || stale}
-                onClick={() => confirm({ action: 'reset', revision: p.revision })}
-              >
-                {t('policyReset')}
-              </button>
-            </div>
-          </Card>
-        </>
+      {dialog?.action === 'maintenance' && (
+        <MaintenanceDialog
+          {...{ p, t, busy, disabled, stale, check, error }}
+          report={currentReport}
+          onClose={() => setDialog(undefined)}
+          onReset={() => setDialog({ action: 'reset', revision: p.revision })}
+        />
       )}
       <div className="settings-save-bar">
         <div className="settings-save-info" role="status">
@@ -299,33 +290,36 @@ export function PolicyEditor({
             </button>
           )}
           <button
-            type={tab === 'advanced' ? 'button' : 'submit'}
+            type="submit"
             className="primary"
             form="policy-form"
             disabled={disabled || !draft || !!problem}
-            onClick={tab === 'advanced' ? () => save() : undefined}
           >
             {t(busy === 'save' ? 'loading' : 'policySave')}
           </button>
         </div>
       </div>
-      {dialog && (
+      {dialog && dialog.action !== 'maintenance' && (
         <Modal
           title={t(dialog.action === 'reset' ? 'policyReset' : 'clearCache')}
           busy={!!busy}
           t={t}
-          onClose={() => confirm(undefined)}
+          onClose={closeConfirmation}
         >
           <p>{t(dialog.action === 'reset' ? 'resetConfirm' : 'clearConfirm')}</p>
           <div className="modal-actions">
-            <button type="button" className="button" disabled={!!busy} onClick={() => confirm(undefined)}>
+            <button type="button" className="button" disabled={!!busy} onClick={closeConfirmation}>
               {t('close')}
             </button>
             <button
               type="button"
               className="primary"
-              disabled={disabled || p.revision !== dialog.revision}
-              onClick={() => (dialog.action === 'reset' ? save(true) : cache(true))}
+              disabled={
+                disabled ||
+                p.revision !== dialog.revision ||
+                (dialog.action === 'clear' && (p.pending || p.damaged))
+              }
+              onClick={() => (dialog.action === 'reset' ? save(dialog.revision) : cache(dialog.revision))}
             >
               {t(dialog.action === 'reset' ? 'policyReset' : 'clearCache')}
             </button>
@@ -333,5 +327,104 @@ export function PolicyEditor({
         </Modal>
       )}
     </>
+  )
+}
+
+type Report = {
+  revision: number
+  results: Checks
+  details: Partial<Record<keyof Checks, string>>
+}
+interface MaintenanceProps {
+  p: Policy
+  t: T
+  busy: string
+  disabled: boolean
+  stale: boolean
+  error: string
+  report?: Report
+  check: (probe: keyof Checks) => void
+  onReset: () => void
+  onClose: () => void
+}
+
+export function MaintenanceDialog({
+  p,
+  t,
+  busy,
+  disabled,
+  stale,
+  error,
+  report,
+  check,
+  onReset,
+  onClose,
+}: MaintenanceProps) {
+  const { results = {}, details = {} } = report ?? {}
+  return (
+    <Modal title={t('maintenance')} busy={!!busy} t={t} onClose={onClose}>
+      <div className="settings-stack policy-maintenance">
+        {error && (
+          <div role="alert" className="settings-banner settings-banner-warning">
+            {t(error)}
+          </div>
+        )}
+        {p.pending && (
+          <p role="status" className="settings-card-desc">
+            {t('policyPending')}
+          </p>
+        )}
+        <Card title={t('probeTitle')} hint={t('probeHint')}>
+          <div className="settings-toggle-list">
+            {probes.map((k) => (
+              <div className="settings-toggle-row" key={k}>
+                <div className="settings-toggle-text">
+                  <strong>{t('probe_' + k)}</strong>
+                  <span role="status">
+                    {busy === k
+                      ? t('loading')
+                      : results[k] !== undefined
+                        ? [t(results[k] ? 'probePassed' : 'probeFailed'), details[k]]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : k === 'gpu' && !p.values.gpu
+                          ? t('gpuOff')
+                          : t('notChecked')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={disabled || p.pending || (k === 'gpu' && !p.values.gpu)}
+                  onClick={() => check(k)}
+                >
+                  {t('runProbe')}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="settings-hero-input-row">
+            <button className="button" type="button" disabled={!!busy} onClick={() => download(p, results)}>
+              <Download size={15} aria-hidden="true" />
+              {t('exportChecks')}
+            </button>
+            <small className="settings-card-desc">{t('reportHint')}</small>
+          </div>
+        </Card>
+        <Card title={t('policyReset')} hint={t('resetHint')}>
+          <div>
+            <button
+              type="button"
+              className="button"
+              aria-haspopup="dialog"
+              disabled={disabled || stale}
+              onClick={onReset}
+            >
+              {t('policyReset')}
+            </button>
+          </div>
+        </Card>
+      </div>
+    </Modal>
   )
 }

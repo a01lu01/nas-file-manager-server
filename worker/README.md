@@ -1,10 +1,10 @@
 # NFM 媒体核验 Worker
 
-Linux 专用媒体机与 macOS、Windows 桌面端共用这个 Go 模块。当前源码为 `0.2.9` 构建 1，节点在本地工作盘处理视频核验、压缩和 HEIC 主图转换，通过任务租约回传结果。[服务端核验接口](../docs/media-verification-api.md)
+Linux 专用媒体机与 macOS、Windows 桌面端共用这个 Go 模块。当前源码为 `0.2.9` 构建 2，节点在本地工作盘处理视频核验、压缩和 HEIC 主图转换，通过任务租约回传结果。[服务端核验接口](../docs/media-verification-api.md)
 
 在 `codex/media-worker` 上维护共用代码。Linux 服务和桌面安装包从同一提交的 `worker/` 构建。平台差异放在对应的 Go 平台文件中。[桌面工程](../desktop-worker/)负责窗口、配对和进程管理，安装包版本单独维护。[三平台验证](../.github/workflows/worker-desktop-build.yml)和[桌面打包](../.github/workflows/desktop-worker-package.yml)均使用所选提交。
 
-Linux 常驻媒体机可在[设置](../docs/media-console.md#本机设置)管理连接与接单、CPU 与内存、GPU 与调度、存储与缓存、传输与图库，以及自检和恢复。在「本机」查看生效值，点击对应分区的「配置本机」进入设置。桌面 IPC 与离线命令沿用各自的启动配置。
+Linux 常驻媒体机的[设置](../docs/media-console.md#本机设置)分为「常规」「性能」「存储与传输」三页。在「本机」查看生效值，点击「配置本机」直达对应区域。自检、导出诊断和恢复默认值集中在设置页右侧的「维护」中。桌面 IPC 与离线命令沿用各自的启动配置。
 
 Server 的画质预设可以省略 `threads`。编码线程上限设为 0 时沿用本机 `decode_threads`，云龙共享资源模式下无指定值时沿用最多 18 个编码线程的默认配置。设置独立上限后，无指定值的预设使用该上限，已指定值的取两者较小值。历史预设保留原修订，执行时将其中的线程数限制在本机上限内。
 

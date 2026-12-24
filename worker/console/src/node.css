@@ -965,3 +965,72 @@
 .settings-save-info { flex: 1 1 260px; }
 .settings-save-info .policy-problem { color: #c15037; }
 [data-theme="dark"] .settings-save-info .policy-problem { color: #ffb59c; }
+
+/* Keep the maintenance action outside the scrollable tab strip. */
+.policy-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.policy-navigation .settings-tabs {
+  flex: 1 1 max-content;
+  min-width: 0;
+}
+.policy-maintain {
+  margin-inline-start: auto;
+}
+.policy-advanced > summary {
+  cursor: pointer;
+  list-style: none;
+  outline-offset: -3px;
+}
+.policy-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.policy-advanced[open] .settings-accordion-title svg {
+  transform: rotate(0);
+}
+.policy-controls .settings-card[tabindex] {
+  scroll-margin-top: 16px;
+}
+.policy-controls .settings-card[tabindex]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+dialog:has(.policy-maintenance) {
+  width: 600px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.policy-maintenance .settings-toggle-row {
+  cursor: default;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.policy-maintenance .button {
+  flex-shrink: 0;
+  white-space: normal;
+}
+@media (max-width: 640px) {
+  .policy-navigation {
+    gap: 6px;
+  }
+  .policy-navigation .settings-tabs {
+    gap: 2px;
+  }
+  .policy-navigation .settings-tab {
+    padding-inline: 8px;
+    white-space: normal;
+  }
+  .policy-navigation .settings-tab svg {
+    display: none;
+  }
+  .policy-maintain {
+    padding-inline: 9px;
+  }
+  dialog:has(.policy-maintenance) {
+    padding: 14px;
+  }
+}

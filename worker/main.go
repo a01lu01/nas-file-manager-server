@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.2.9"
-const buildNumber = "1"
+const buildNumber = "2"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")

@@ -19,13 +19,18 @@ const bundle = await build({
  export {translator as serverTranslator} from '../../web/src/i18n'
  import {Shell,Login} from './src/shell'
  import {SettingsPage} from './src/settings'
+ import {MaintenanceDialog} from './src/policy'
+ export function maintenance(p, lang, overrides={}) {
+  const props={p,t:translator(lang),busy:'',disabled:false,stale:false,error:'',check:()=>{},onReset:()=>{},onClose:()=>{},...overrides}
+  return renderToStaticMarkup(<MaintenanceDialog {...props}/>)
+ }
  export function layout(page,view,lib,lang,theme,ssh=true,online=true,linux=false) {
   const props={t:translator(lang),view,lang,language:()=>{},theme,setTheme:()=>{},toggleTheme:()=>{},info:{version:'0.2.0',build:'5',ssh,linux},online,token:'t',expire:()=>{},refresh:()=>{},loading:false}
   if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
   const body=
     page==='dashboard' ? <Dashboard {...props} openHistory={()=>{}} openHost={()=>{}} openSettings={()=>{}}/> :
     page==='host' ? <Node {...props} lib={lib}/> :
-    page==='settings' ? <SettingsPage {...props} initial={view.section} lib={lib}/> :
+    page==='settings' ? <SettingsPage {...props} section={view.section ?? 'connection'} selectSection={()=>{}} lib={lib}/> :
     page==='profiles' ? <Profiles {...props} lib={lib}/> :
     page==='node' ? <Node {...props} lib={lib}/> :
     <TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
@@ -720,29 +725,84 @@ test('assessment, automatic compression and mixed legacy types',()=>{
  for(const v of [['encoding'],['verification','assessment'],['heif']])assert.equal(m.filterNeeded(v),true)
  for(const v of [[],m.kinds,['preview','heif'],['verification','preview']])assert.equal(m.filterNeeded(v),false)
 })
-test('all six settings sections use translated Server controls and respect deployment',()=>{
- const policy=samplePolicy()
- for(const labels of Object.values(m.words)) {
-   const vars=s=>(s.match(/\{\w+\}/g)||[]).sort()
-   for(const text of labels)assert.deepEqual(vars(text),vars(labels[0]))
- }
- for(const lang of m.locales){
-  const t=m.translator(lang)
-  for(const [i,section] of m.sections.entries()){
-   const html=m.layout('settings',{...view,policy,section},{...lib,remote:true},lang,'dark').replaceAll('&amp;', '&')
-   const title=['policyTasks','policyThreads','gpuPolicy','diskPolicy','policyTraffic','probeTitle'][i]
-   assert.ok(html.includes(t(title)),title)
-   assert.ok(html.includes(t('policySave')))
-   assert.ok(!html.includes('style='))
-   assert.ok(!html.includes('undefined'))
-   for(const k of m.sections)assert.ok(m.words['section_'+k]&&html.includes(t('section_'+k)))
-   if(section==='connection')for(const k of m.kinds)assert.ok(html.includes(t(k)))
-   if(section==='acceleration')assert.ok(html.includes(t('noGPU'))&&html.includes('<fieldset disabled=""'))
-   if(section==='advanced')assert.ok(html.includes(t('exportChecks')))
-   const damaged=m.layout('settings',{...view,policy:{...policy,damaged:true},section},lib,lang,'light')
-   assert.ok(damaged.includes(t('policy_damaged')))
+test('three localized tabs keep related controls together with one shared save action', () => {
+  const policy = samplePolicy()
+  const groups = {
+    connection: ['pairConnTitle', 'appearanceTitle', 'policyTasks', 'workHours'],
+    performance: ['policyThreads', 'cpuAdvanced', 'gpuPolicy', 'gpuAdvanced', 'scheduling'],
+    storage: ['diskPolicy', 'policyTraffic', 'inspectCache'],
   }
- }
+  assert.deepEqual(m.tabs, Object.keys(groups))
+  for (const labels of Object.values(m.words)) {
+    const vars = (s) => (s.match(/\{\w+\}/g) || []).sort()
+    for (const text of labels) assert.deepEqual(vars(text), vars(labels[0]))
+  }
+  for (const lang of m.locales) {
+    const t = m.translator(lang)
+    for (const section of m.tabs) {
+      const html = m.layout('settings', { ...view, policy, section, paired: true, pairingSource: 'console' }, { ...lib, remote: true }, lang, 'dark').replaceAll('&amp;', '&')
+      assert.equal(html.match(/class="settings-tab(?: active)?"/g)?.length, 3)
+      assert.equal(html.match(/class="settings-tab active" aria-pressed="true"/g)?.length, 1)
+      assert.equal(html.match(/form="policy-form"/g)?.length, 1)
+      assert.ok(html.includes(t('policySave')) && html.includes(t('maintenance')))
+      assert.ok(!html.includes('style=') && !html.includes('undefined'))
+      assert.ok(!html.includes(t('probeTitle')) && !html.includes(t('exportChecks')) && !html.includes(t('policyReset')))
+      for (const tab of m.tabs) {
+        assert.ok(m.words['tab_' + tab] && html.includes(t('tab_' + tab)))
+        for (const key of groups[tab]) assert.equal(html.includes(t(key)), tab === section, lang + '/' + section + '/' + key)
+      }
+      if (section === 'connection') for (const k of m.kinds) assert.ok(html.includes(t(k)))
+      if (section === 'performance') {
+        assert.ok(html.includes(t('noGPU')) && html.includes('<fieldset disabled=""'))
+        assert.equal(html.match(/<details class="settings-accordion policy-advanced"/g)?.length, 2)
+        assert.ok(!html.includes('policy-advanced" open'))
+        for (const key of [...m.tiers, 'custom']) assert.ok(html.includes(t('tier_' + key)))
+      }
+      const damaged = m.layout('settings', { ...view, policy: { ...policy, damaged: true }, section }, lib, lang, 'light')
+      assert.ok(damaged.includes(t('policy_damaged')) && damaged.includes(t('maintenance')))
+    }
+  }
+})
+test('host shortcuts target the right card and only expand the requested advanced controls', () => {
+  const policy = samplePolicy()
+  const t = m.translator('zh-CN')
+  for (const [section, tab, card, advanced] of [
+    ['compute', 'performance', 'policyThreads', 'cpuAdvanced'],
+    ['acceleration', 'performance', 'gpuPolicy', 'gpuAdvanced'],
+    ['transfer', 'storage', 'policyTraffic', null],
+  ]) {
+    assert.equal(m.tabFor(section), tab)
+    const html = m.layout('settings', { ...view, policy, section }, lib, 'zh-CN', 'light')
+    assert.match(html, new RegExp('class="settings-tab active"[^>]*>.*?</svg>' + t('tab_' + tab) + '</button>'))
+    assert.ok(html.includes('tabindex="-1" aria-label="' + t(card) + '"'))
+    const opened = [...html.matchAll(/<details[^>]* open=""[^>]*>(.*?)<\/summary>/g)]
+    assert.equal(opened.length, advanced ? 1 : 0)
+    if (advanced) assert.ok(opened[0][1].includes(t(advanced)))
+  }
+  const shared = { ...policy, shared: true, coordinator: true, acceleration: true, values: { ...policy.values, coordinate: true, gpu: true } }
+  const html = m.layout('settings', { ...view, section: 'performance', policy: shared }, lib, 'zh-CN', 'light')
+  assert.ok(html.includes('NUMA 1') && !html.includes(t('processCpu')))
+  for (const k of ['gpuQuality', 'gpuHours', 'minVRAM', 'busyWait', 'coordinate']) assert.ok(html.includes(t(k)))
+})
+test('maintenance keeps five checks, diagnostic export and a separate reset confirmation', () => {
+  const policy = samplePolicy()
+  for (const lang of m.locales) {
+    const t = m.translator(lang)
+    const html = m.maintenance(policy, lang).replaceAll('&amp;', '&')
+    assert.ok(html.includes('<dialog aria-label="' + t('maintenance') + '"'))
+    for (const k of ['server', 'disk', 'tools', 'encoders', 'gpu']) assert.ok(html.includes(t('probe_' + k)))
+    assert.ok(html.includes(t('gpuOff')) && html.includes(t('exportChecks')))
+    assert.ok(html.includes('aria-haspopup="dialog">' + t('policyReset')))
+    assert.ok(!html.includes(t('resetConfirm')) && !html.includes(t('clearCache')) && !html.includes('style='))
+    const pending = m.maintenance({ ...policy, pending: true }, lang, { stale: true })
+    assert.ok(pending.includes(t('policyPending')))
+    assert.equal(pending.match(/<button type="button" class="button" disabled="">/g)?.length, 5)
+    assert.ok(pending.includes('aria-haspopup="dialog" disabled=""'))
+    const report = { revision: policy.revision, results: { server: false, tools: true }, details: { tools: 'ffmpeg' } }
+    const failed = m.maintenance(policy, lang, { report, error: 'offline' })
+    assert.ok(failed.includes(t('probeFailed')) && failed.includes(t('probePassed') + ' · ffmpeg'))
+    assert.ok(failed.includes('role="alert"') && failed.includes(t('offline')))
+  }
 })
 test('diagnostic export is an allowlist with no host or credential details',()=>{
  const policy=samplePolicy()

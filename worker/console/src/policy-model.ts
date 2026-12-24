@@ -1,7 +1,15 @@
 import type { Adapter } from './model'
 
-export const sections = ['connection', 'compute', 'acceleration', 'storage', 'transfer', 'advanced'] as const
-export type Section = (typeof sections)[number]
+export const tabs = ['connection', 'performance', 'storage'] as const
+export type Tab = (typeof tabs)[number]
+
+// Host shortcuts can target a specific card within a tab.
+export type Section = Tab | 'compute' | 'acceleration' | 'transfer'
+export function tabFor(section: Section): Tab {
+  if (section === 'compute' || section === 'acceleration') return 'performance'
+  return section === 'transfer' ? 'storage' : section
+}
+
 export const kinds = [
   'verification',
   'encoding',

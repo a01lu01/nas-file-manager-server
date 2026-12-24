@@ -176,8 +176,11 @@ function Console() {
     }
   }
   function go(next: Page, section: Section = 'connection') {
-    setSection(section)
-    if (page === next) return
+    if (next === 'settings') setSection(section)
+    if (page === next) {
+      if (next === 'settings') window.scrollTo(0, 0)
+      return
+    }
     navigate(next)
     message('')
     window.scrollTo(0, 0)
@@ -258,7 +261,8 @@ function Console() {
       )}
       {view && page === 'settings' && (
         <SettingsPage
-          initial={section}
+          section={section}
+          selectSection={setSection}
           {...controls}
           view={view}
           lib={lib}

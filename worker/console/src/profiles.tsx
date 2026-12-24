@@ -23,6 +23,7 @@ interface Props {
   loading: boolean
   refresh: () => void
   expire: () => void
+  embedded?: boolean
 }
 interface Draft {
   name: string
@@ -31,7 +32,7 @@ interface Draft {
 }
 const fields = ['crf', 'threads', 'max_short_edge', 'max_fps', 'keyframe_interval_seconds'] as const
 
-export function Profiles({ t, lib, token, home = '', refresh, loading, expire }: Props) {
+export function Profiles({ t, lib, token, home = '', refresh, loading, expire, embedded = false }: Props) {
   const [draft, edit] = useState<Draft>()
   const [activeTpl, setActiveTpl] = useState('')
   const [pending, busy] = useState(false)
@@ -83,33 +84,58 @@ export function Profiles({ t, lib, token, home = '', refresh, loading, expire }:
   }
   const max = [51, lib.maxThreads, 8192, 240, 60]
   const summaryFields = fields.slice(lib.remote ? 2 : 1)
-  return (
-    <div className="settings-page">
-      <section className="settings-hero">
-        <div className="settings-hero-intro">
-          <div className="settings-hero-heading">
-            <SlidersHorizontal size={18} />
-            <h2>{t('metric')}</h2>
+  const content = (
+    <>
+      {embedded ? (
+        <section className="settings-card">
+          <div className="settings-card-header">
+            <div className="settings-card-title">
+              <SlidersHorizontal size={18} aria-hidden="true" />
+              <div>
+                <h3>
+                  {t('metric')}{' '}
+                  <span className="settings-count-pill">
+                    {lib.items.length} / {lib.limit}
+                  </span>
+                </h3>
+                <p className="settings-card-desc">{t('profileHint')}</p>
+              </div>
+            </div>
+            {!lib.remote && (
+              <button className="primary" disabled={!!issue} onClick={() => open()}>
+                <Plus size={16} />
+                {t('new')}
+              </button>
+            )}
           </div>
-          <p className="settings-hero-desc">{t(lib.remote ? 'managedHint' : 'profileHint')}</p>
-          <div className="settings-hero-active">
-            <span>{t('revisions')}</span>
-            <code>
-              {lib.items.length} / {lib.limit}
-            </code>
+        </section>
+      ) : (
+        <section className="settings-hero">
+          <div className="settings-hero-intro">
+            <div className="settings-hero-heading">
+              <SlidersHorizontal size={18} />
+              <h2>{t('metric')}</h2>
+            </div>
+            <p className="settings-hero-desc">{t(lib.remote ? 'managedHint' : 'profileHint')}</p>
+            <div className="settings-hero-active">
+              <span>{t('revisions')}</span>
+              <code>
+                {lib.items.length} / {lib.limit}
+              </code>
+            </div>
           </div>
-        </div>
-        <div className="settings-hero-input-row">
-          <Refresh t={t} loading={loading} refresh={refresh} />
-          {lib.remote && home && <OpenNAS home={home} t={t} />}
-          {!lib.remote && (
-            <button className="primary" disabled={!!issue} onClick={() => open()}>
-              <Plus size={16} />
-              {t('new')}
-            </button>
-          )}
-        </div>
-      </section>
+          <div className="settings-hero-input-row">
+            <Refresh t={t} loading={loading} refresh={refresh} />
+            {lib.remote && home && <OpenNAS home={home} t={t} />}
+            {!lib.remote && (
+              <button className="primary" disabled={!!issue} onClick={() => open()}>
+                <Plus size={16} />
+                {t('new')}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       {issue && <ErrorMessage code={issue} t={t} />}
       {last && (
         <div className="settings-banner settings-banner-success" role="status">
@@ -295,6 +321,7 @@ export function Profiles({ t, lib, token, home = '', refresh, loading, expire }:
           </form>
         </Modal>
       )}
-    </div>
+    </>
   )
+  return embedded ? content : <div className="settings-page">{content}</div>
 }

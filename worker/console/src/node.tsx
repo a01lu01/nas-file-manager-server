@@ -1,14 +1,17 @@
 import { useState } from 'react'
-import { Activity, Check, Cpu, Server } from 'lucide-react'
-import { bytes, meterTone, stamp, type NodeSnapshot, type View } from './model'
+import { Activity, Check, Cpu, Server, SlidersHorizontal } from 'lucide-react'
+import { bytes, meterTone, stamp, type Library, type NodeSnapshot, type View } from './model'
 import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } from './node-metrics'
 import { Refresh, OpenNAS, type Controls } from './shell'
-import { IntakePanel } from './intake'
-import { PairingCard } from './pairing'
-import { Running } from './tasks'
+import { Copy, Running } from './tasks'
 import type { T } from './text'
 
-type NodeProps = Controls & { view: View; lang: string; online: boolean; token: string; expire: () => void }
+type NodeProps = Controls & {
+  view: View
+  lib?: Library
+  lang: string
+  online: boolean
+}
 
 function Availability({ state, t }: { state: ReturnType<typeof nodeState>; t: T }) {
   return (
@@ -147,6 +150,20 @@ function Ring({ title, value, detail }: { title: string; value: number | null; d
   )
 }
 
+function EngineBar({ label, value }: { label: string; value: number }) {
+  const tone = meterTone(value)
+  const width = Math.min(100, Math.max(0, value))
+  return (
+    <div className={'engine-row' + (tone ? ' ' + tone : '')}>
+      <span className="settings-info-label">{label}</span>
+      <svg className="engine-track" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+        {width > 0 && <rect className="engine-fill" x="0" y="0" width={width} height="6" />}
+      </svg>
+      <span className="settings-info-value">{displayPercent(value)}</span>
+    </div>
+  )
+}
+
 function Resources({ node, t, lang }: { node: NodeSnapshot; t: T; lang: string }) {
   const [device, choose] = useState(0)
   const { ram, available, adapters = [], sampledAt } = node.system
@@ -215,24 +232,8 @@ function Resources({ node, t, lang }: { node: NodeSnapshot; t: T; lang: string }
         {card && (card.encode != null || card.decode != null) && (
           <div className="engine-bars">
             <span className="engine-title">{t('engineActivity')}</span>
-            {card.encode != null && (
-              <div className="engine-row">
-                <span className="settings-info-label">{t('driverLoad')}</span>
-                <svg className="engine-track" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
-                  <rect className="engine-fill" x="0" y="0" width={Math.min(100, Math.max(0, card.encode))} height="6" />
-                </svg>
-                <span className="settings-info-value">{displayPercent(card.encode)}</span>
-              </div>
-            )}
-            {card.decode != null && (
-              <div className="engine-row">
-                <span className="settings-info-label">{t('driverDecode')}</span>
-                <svg className="engine-track" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
-                  <rect className="engine-fill is-decode" x="0" y="0" width={Math.min(100, Math.max(0, card.decode))} height="6" />
-                </svg>
-                <span className="settings-info-value">{displayPercent(card.decode)}</span>
-              </div>
-            )}
+            {card.encode != null && <EngineBar label={t('driverLoad')} value={card.encode} />}
+            {card.decode != null && <EngineBar label={t('driverDecode')} value={card.decode} />}
           </div>
         )}
       </div>
@@ -302,7 +303,76 @@ function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
   )
 }
 
-export function Node({ view, t, lang, refresh, loading, online, token, expire }: NodeProps) {
+const presetFields = ['max_short_edge', 'max_fps', 'keyframe_interval_seconds'] as const
+
+function ManagedPresets({
+  lib,
+  rejected = 0,
+  home,
+  t,
+}: {
+  lib: Library
+  rejected?: number
+  home: string
+  t: T
+}) {
+  return (
+    <section className="settings-card" aria-label={t('syncedPresets')}>
+      <div className="settings-card-header">
+        <div className="settings-card-title">
+          <SlidersHorizontal size={18} aria-hidden="true" />
+          <div>
+            <h3>
+              {t('syncedPresets')} <span className="settings-count-pill">{lib.items.length}</span>
+            </h3>
+            <p className="settings-card-desc">{t('managedHint')}</p>
+          </div>
+        </div>
+        {home && <OpenNAS home={home} t={t} />}
+      </div>
+      <div className="settings-card-body profile-compact-body">
+        {rejected > 0 && (
+          <div role="status" className="pair-note">
+            {t('unsupportedProfiles', { count: String(rejected) })}
+          </div>
+        )}
+        {!lib.items.length ? (
+          <p className="settings-card-desc">{t('noProfiles')}</p>
+        ) : (
+          <div className="managed-preset-list">
+            {lib.items.map((p) => {
+              const s = p.settings
+              return (
+                <div key={p.name + p.revision} className="managed-preset-item">
+                  <div className="managed-preset-head">
+                    <strong>{p.name}</strong>
+                    <span className="task-chip">
+                      {s.encoder} · CRF {s.crf} · {s.preset}
+                    </span>
+                  </div>
+                  <div className="managed-preset-meta">
+                    {presetFields.map((key) => (
+                      <span key={key} className="settings-card-desc">
+                        {t(key)}:{' '}
+                        {s[key] || t(key === 'keyframe_interval_seconds' ? 'default' : 'unlimited')}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="profile-rev-row">
+                    <span className="settings-info-label">{t('shortRev')}</span>
+                    <Copy t={t} value={p.revision} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export function Node({ view, lib, t, lang, refresh, loading, online }: NodeProps) {
   const [picked, choose] = useState('local')
   const nodes = nodeList(view)
   const node = pickNode(nodes, picked)
@@ -337,18 +407,15 @@ export function Node({ view, t, lang, refresh, loading, online, token, expire }:
           <OpenNAS home={view.home} t={t} />
         </div>
       </section>
-      {local && (
-        <PairingCard view={view} t={t} token={token} online={online} refresh={refresh} expire={expire} />
-      )}
-      {local && view.intake && (
-        <IntakePanel value={view.intake} {...{ t, lang, token, online, refresh, expire }} />
-      )}
       {live && (
         <>
           <Resources key={node.id} node={node} t={t} lang={lang} />
-          <Running view={{ now: view.now, running: node.running }} t={t} remote={!local} />
+          {!local && <Running view={{ now: view.now, running: node.running }} t={t} remote={true} />}
           <Capabilities node={node} t={t} />
         </>
+      )}
+      {local && lib?.remote && (
+        <ManagedPresets lib={lib} rejected={view.intake?.rejected ?? 0} home={view.home} t={t} />
       )}
     </div>
   )

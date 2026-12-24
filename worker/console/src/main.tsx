@@ -5,9 +5,10 @@ import { applyTheme, initialTheme, type Theme } from '../../../web/src/theme'
 import { Login, Shell, Refresh } from './shell'
 import { call, createSession, type Info, type Page, type View, type Library } from './model'
 import { languageOf, translator } from './text'
+import { Dashboard } from './dashboard'
 import { TaskPage } from './tasks'
-import { Profiles } from './profiles'
 import { Node } from './node'
+import { SettingsPage } from './settings'
 // Keep Server's cascade order for the shared shell and controls.
 import '../../../web/src/tasks/tasks.css'
 import '../../../web/src/settings.css'
@@ -37,7 +38,7 @@ function Console() {
   })
   const [token, setToken] = useState(() => sessionStorage.getItem(session) ?? '')
   const [info, setInfo] = useState<Info>()
-  const [page, navigate] = useState<Page>('tasks')
+  const [page, navigate] = useState<Page>('dashboard')
   const [node, setNode] = useState('')
   const [view, show] = useState<View>()
   const [lib, setLibrary] = useState<Library>()
@@ -65,7 +66,7 @@ function Console() {
       show(undefined)
       setNode('')
       setLibrary(undefined)
-      navigate('tasks')
+      navigate('dashboard')
       setToken('')
       message(expired ? 'session_expired' : '')
     },
@@ -89,10 +90,16 @@ function Console() {
           if (!signal.aborted) message((n) => (n === 'offline' ? '' : n))
           return
         }
-        const query = page === 'history' ? '?history=all' : page === 'node' ? '?node=1' : ''
+        const query =
+          page === 'history'
+            ? '?history=all'
+            : page === 'host' || page === 'dashboard'
+              ? '?node=1'
+              : ''
+        const needProfiles = page === 'host' || page === 'settings'
         const [v, p] = await Promise.all([
           call<View>('overview' + query, token, 'GET', undefined, signal),
-          page === 'profiles' ? call<Library>('profiles', token, 'GET', undefined, signal) : undefined,
+          needProfiles ? call<Library>('profiles', token, 'GET', undefined, signal) : undefined,
         ])
         if (signal.aborted) return
         show(v)
@@ -102,13 +109,13 @@ function Console() {
         delay =
           page === 'history'
             ? 30000
-            : page === 'profiles'
-              ? 60000
-              : page === 'node'
+            : page === 'settings'
+              ? 15000
+              : page === 'host'
                 ? 5000
                 : v.running.length
                   ? 2500
-                  : 10000
+                  : 5000
       } catch (e) {
         if (signal.aborted) return
         if ((e as Error).message === 'session_expired') logout(true)
@@ -202,31 +209,43 @@ function Console() {
         <ErrorMessage key={code} t={t} code={code} />
       ))}
       {!view && !notice && <Empty loading>{t('loading')}</Empty>}
-      {view && (page === 'tasks' || page === 'history') && (
+      {view && page === 'dashboard' && (
+        <Dashboard
+          {...controls}
+          view={view}
+          lang={lang}
+          online={!notice}
+          token={token}
+          expire={() => logout(true)}
+          openHistory={() => go('history')}
+          openHost={() => go('host')}
+          openSettings={() => go('settings')}
+        />
+      )}
+      {view && page === 'history' && (
         <TaskPage
-          key={page}
           {...controls}
           view={view}
           lang={lang}
           online={!notice}
           token={token}
           expire={() => logout(true)}
-          all={page === 'tasks' ? () => go('history') : undefined}
-          openNode={() => go('node')}
+          openNode={() => go('settings')}
         />
       )}
-      {view && page === 'node' && (
-        <Node
+      {view && page === 'host' && (
+        <Node {...controls} view={view} lib={lib} lang={lang} online={!notice} />
+      )}
+      {view && page === 'settings' && (
+        <SettingsPage
           {...controls}
           view={view}
+          lib={lib}
           lang={lang}
           online={!notice}
           token={token}
           expire={() => logout(true)}
         />
-      )}
-      {view && page === 'profiles' && lib && (
-        <Profiles {...controls} token={token} lib={lib} home={view.home} expire={() => logout(true)} />
       )}
     </Shell>
   )

@@ -3,13 +3,13 @@ import {
   ChevronRight,
   ExternalLink,
   History,
-  ListTodo,
+  LayoutDashboard,
   LoaderCircle,
   LockKeyhole,
   LogOut,
   RotateCw,
   Server,
-  SlidersHorizontal,
+  Settings,
 } from 'lucide-react'
 import { LanguageSelect, ThemeToggle, ErrorMessage } from '../../../web/src/components'
 import { formatServerVersion } from '../../../web/src/brand'
@@ -17,7 +17,12 @@ import type { Theme } from '../../../web/src/theme'
 import type { Info, Intake, Page } from './model'
 import type { Language, T } from './text'
 
-const tabs = { tasks: ListTodo, history: History, profiles: SlidersHorizontal, node: Server }
+const tabs = {
+  dashboard: LayoutDashboard,
+  history: History,
+  host: Server,
+  settings: Settings,
+}
 
 interface Common {
   info?: Info
@@ -96,13 +101,14 @@ export function Shell(props: Frame) {
               >
                 <Icon size={19} />
                 <span>{t(key)}</span>
-                {key === 'tasks' && runningCount > 0 && (
+                {key === 'dashboard' && runningCount > 0 && (
                   <span className="nav-pill" aria-label={t('running')}>
                     {runningCount}
                   </span>
                 )}
-                {key === 'node' && (
-                  <span className={'nav-dot ' + dotTone} aria-hidden="true" />
+                {key === 'host' && <span className={'nav-dot ' + dotTone} aria-hidden="true" />}
+                {key === 'settings' && paired === false && (
+                  <span className="nav-dot is-warn" aria-hidden="true" />
                 )}
               </button>
             )

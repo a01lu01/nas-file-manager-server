@@ -159,7 +159,7 @@ export const words: Record<string, [string, string, string]> = {
   utilization: ['资源占用', '資源用量', 'Resource usage'],
   loading: ['正在加载', '載入中', 'Loading'],
   tasks: ['任务', '工作', 'Tasks'],
-  history: ['处理记录', '處理記錄', 'History'],
+  history: ['记录', '記錄', 'History'],
   profiles: ['压缩预设', '壓縮預設', 'Presets'],
   node: ['节点', '節點', 'Nodes'],
   language: ['语言', '語言', 'Language'],
@@ -406,9 +406,9 @@ export const words: Record<string, [string, string, string]> = {
   quickIntake: ['接单状态', '接單狀態', 'Intake'],
   openNode: ['调整接单', '調整接單', 'Manage intake'],
   idlePaused: [
-    '当前已暂停接单，不会领取新任务；可前往节点页恢复。',
-    '目前已暫停接單，不會領取新工作；可前往節點頁恢復。',
-    'Intake is paused. Go to Node to resume claiming new jobs.',
+    '当前已暂停接单，不会领取新任务；可前往设置页恢复。',
+    '目前已暫停接單，不會領取新工作；可前往設定頁恢復。',
+    'Intake is paused. Go to Settings to resume claiming new jobs.',
   ],
   idleReady: [
     '已连接 Server，等待派单。',
@@ -477,9 +477,9 @@ export const words: Record<string, [string, string, string]> = {
   ],
   pairRotateSubmit: ['验证并更新密钥', '驗證並更新密鑰', 'Verify and update key'],
   pairSuccessPaused: [
-    '配对成功，当前默认处于「暂停接单」。核对授权后可在节点页恢复接单。',
-    '配對成功，目前預設處於「暫停接單」。核對授權後可在節點頁恢復接單。',
-    'Paired successfully. Intake is paused by default until you resume it on the Nodes page.',
+    '配对成功，当前默认处于「暂停接单」。核对授权后可在下方恢复接单。',
+    '配對成功，目前預設處於「暫停接單」。核對授權後可在下方恢復接單。',
+    'Paired successfully. Intake is paused by default until you resume it in Settings.',
   ],
   pairRotateDone: [
     '密钥已验证并即时生效。',
@@ -494,6 +494,23 @@ export const words: Record<string, [string, string, string]> = {
   pair_storage: ['无法写入配对文件，请检查工作区权限与空间', '無法寫入配對檔案，請檢查工作區權限與空間', 'Cannot write pairing file. Check workspace permissions and disk space'],
   server_url_invalid: ['请输入合法的 HTTPS Server 地址（不含查询参数或片段）', '請輸入合法的 HTTPS Server 位址（不含查詢參數或片段）', 'Enter a valid HTTPS Server URL without query or fragment'],
   node_identity_invalid: ['实例或节点标识格式无效（需 32 位小写十六进制）', '實例或節點識別碼格式無效（須 32 位小寫十六進位）', 'Invalid instance or node ID (expected 32 lowercase hex characters)'],
+  dashboard: ['总览', '總覽', 'Overview'],
+  settings: ['设置', '設定', 'Settings'],
+  dashboardOverview: ['运行总览', '運行總覽', 'Status Overview'],
+  dashConn: ['连接状态', '連線狀態', 'Connection'],
+  dashTasks: ['任务与接单', '工作與接單', 'Tasks & intake'],
+  dashHardware: ['硬件状态', '硬體狀態', 'Hardware'],
+  dashServer: ['Server 地址', 'Server 位址', 'Server URL'],
+  dashManageConn: ['管理连接', '管理連線', 'Manage connection'],
+  dashViewHost: ['查看详情', '查看詳情', 'View details'],
+  dashRejectedCount: ['{count} 个不兼容预设', '{count} 個不相容預設', '{count} unsupported'],
+  syncedPresets: ['Server 同步预设', 'Server 同步預設', 'Synced Server presets'],
+  settingsTitle: ['节点与连接设置', '節點與連線設定', 'Node & connection settings'],
+  settingsDesc: [
+    '集中管理 Server 配对密钥与本机接单策略。硬件规格与同步预设可在「本机」页只读查看。',
+    '集中管理 Server 配對密鑰與本機接單策略。硬體規格與同步預設可在「本機」頁唯讀查看。',
+    'Manage Server pairing credentials and local intake rules. Hardware specs and synced presets are read-only on Host.',
+  ],
 }
 export function languageOf(value: string | null): Language {
   if (value?.match(/^zh-(hk|tw|hant|mo)/i)) return 'zh-HK'

@@ -1,4 +1,4 @@
-export type Page = 'tasks' | 'history' | 'profiles' | 'node'
+export type Page = 'dashboard' | 'history' | 'host' | 'settings'
 export interface Info {
   version: string
   build: string
@@ -380,7 +380,8 @@ export function phaseBreakdown(spent: Record<string, number>): PhaseSegment[] {
 export function meterTone(value: number | null) {
   if (value === null) return 'is-empty'
   if (value >= 90) return 'is-danger'
-  if (value >= 70) return 'is-warn'
+  if (value >= 75) return 'is-warn'
+  if (value >= 55) return 'is-mid'
   return ''
 }
 export interface PresetTemplate {

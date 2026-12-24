@@ -12,15 +12,24 @@ const bundle = await build({
  export * from './src/node-metrics'
  export * from './src/text'
  import {renderToStaticMarkup} from 'react-dom/server'
+ import {Dashboard} from './src/dashboard'
  import {Running,History,TaskPage} from './src/tasks'
  export {matchesGroup} from './src/tasks'
  export {translator as serverTranslator} from '../../web/src/i18n'
  import {Shell,Login} from './src/shell'
+ import {SettingsPage} from './src/settings'
  export function layout(page,view,lib,lang,theme,ssh=true,online=true,linux=false) {
-  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh,linux},online}
+  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh,linux},online,token:'t',expire:()=>{},refresh:()=>{},loading:false}
   if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
-  const body=page==='profiles'?<Profiles {...props} lib={lib}/>:page==='node'?<Node {...props}/>:<TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
-  return renderToStaticMarkup(<Shell {...props} node={view.node} paired={view.paired} page={page}>{body}</Shell>)
+  const body=
+    page==='dashboard' ? <Dashboard {...props} openHistory={()=>{}} openHost={()=>{}} openSettings={()=>{}}/> :
+    page==='host' ? <Node {...props} lib={lib}/> :
+    page==='settings' ? <SettingsPage {...props} lib={lib}/> :
+    page==='profiles' ? <Profiles {...props} lib={lib}/> :
+    page==='node' ? <Node {...props} lib={lib}/> :
+    <TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
+  const navPage = page==='tasks' ? 'dashboard' : page==='node' ? 'host' : page==='profiles' ? 'settings' : page
+  return renderToStaticMarkup(<Shell {...props} node={view.node} paired={view.paired} page={navPage}>{body}</Shell>)
  }
  import {Profiles} from './src/profiles'
  import {Node} from './src/node'
@@ -95,7 +104,7 @@ test('language preference and labels used in all views', () => {
       key,
     )
   }
-  for (const page of ['main', 'tasks', 'node', 'profiles', 'shell', 'intake', 'pairing']) {
+  for (const page of ['main', 'dashboard', 'tasks', 'node', 'profiles', 'settings', 'shell', 'intake', 'pairing']) {
     const text = readFileSync('src/' + page + '.tsx', 'utf8')
     for (const [, key] of text.matchAll(/\bt\(['"](\w+)['"]\)/g)) assert.ok(m.words[key], key)
   }
@@ -195,7 +204,7 @@ test('the console uses the Server styles in cascade order and the same icon', ()
   ])
   assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
   const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
-  for (const file of ['main', 'shell', 'tasks', 'profiles', 'node', 'intake', 'pairing']) {
+  for (const file of ['main', 'dashboard', 'shell', 'tasks', 'profiles', 'node', 'settings', 'intake', 'pairing']) {
     const markup = readFileSync('src/' + file + '.tsx', 'utf8')
     for (const [, names] of markup.matchAll(/className="([^"]+)"/g)) {
       for (const name of names.split(' ')) {
@@ -275,8 +284,10 @@ test('Server language, version, theme toggle and all login paths work in three l
 test('four pages use Server task and settings components with labelled narrow-screen cells', () => {
   const sample = { ...view, running: [{ ...row, state: 'running' }], history: [row] }
   for (const [page, classes] of Object.entries({
-    tasks: ['tasks-page', 'tasks-hero', 'tasks-kpi-grid', 'task-row', 'tasks-card', 'tasks-table'],
+    dashboard: ['tasks-page', 'tasks-hero', 'dash-status-grid', 'dash-card', 'task-row', 'tasks-card', 'tasks-table'],
     history: ['tasks-toolbar', 'tasks-search-box', 'tasks-table', 'tasks-pagination'],
+    host: ['settings-page', 'settings-hero', 'settings-card', 'settings-info-strip'],
+    settings: ['settings-page', 'settings-hero', 'settings-card'],
     profiles: [
       'settings-page',
       'settings-hero',
@@ -285,7 +296,6 @@ test('four pages use Server task and settings components with labelled narrow-sc
       'settings-grid-two',
       'tasks-detail-id-row',
     ],
-    node: ['settings-page', 'settings-hero', 'settings-card', 'settings-info-strip', 'task-body'],
   })) {
     const html = m.layout(page, sample, lib, 'zh-CN', 'dark')
     for (const name of classes) assert.ok(html.includes('class="' + name + '"'), name)
@@ -311,7 +321,7 @@ test('overview filters keep active jobs, failed attempts and readbacks distinct'
     assert.equal([active, failed, row].filter((r) => m.matchesGroup(r, group)).length, expected)
   }
   const history = Array.from({ length: 5 }, (_, i) => ({ ...row, id: 'example' + i, key: String(i) }))
-  const html = m.layout('tasks', { ...view, history }, lib, 'en', 'light')
+  const html = m.layout('dashboard', { ...view, history }, lib, 'en', 'light')
   assert.ok(html.includes('example3') && !html.includes('example4'))
   assert.ok(m.layout('history', { ...view, history }, lib, 'en', 'light').includes('example4'))
 })
@@ -451,15 +461,17 @@ test('intake controls and managed-only profiles are translated and cannot edit r
   for(const lang of m.locales){
    const t=m.translator(lang)
    const sample={...view,intake:{mode:'paused',revision:1,state:'ready',protocol:'managed',interval:30,lastReport:1000,rejected:2}}
-   const html=m.layout('node',sample,remote,lang,'dark')
+   const html=m.layout('settings',sample,remote,lang,'dark')
    for(const key of ['localIntake','intakePaused','pausedHint','nodeReady','managedMode'])assert.ok(html.includes(t(key)),key)
    assert.ok(html.includes(t('beatPeriod',{seconds:'30'})))
-   const managed=m.layout('profiles',sample,remote,lang,'light')
-   assert.ok(managed.includes(t('managedHint')))
-   assert.ok(!managed.includes(t('duplicate')))
-   assert.ok(!managed.includes(t('new')))
+   assert.ok(!html.includes(t('duplicate')))
+   assert.ok(!html.includes(t('new')))
+   const hostHtml=m.layout('host',sample,remote,lang,'light')
+   assert.ok(hostHtml.includes(t('syncedPresets')))
+   assert.ok(hostHtml.includes(t('managedHint')))
    const threadsLabel = `<span class="settings-info-label">${t('threads')}</span>`
-   assert.ok(!managed.includes(threadsLabel))
+   assert.ok(!hostHtml.includes(threadsLabel))
+   assert.ok(m.layout('settings',sample,lib,lang,'light').includes(t('new')))
    assert.ok(m.layout('profiles',sample,lib,lang,'light').includes(threadsLabel))
   }
 })
@@ -496,6 +508,7 @@ test('console UX enhancements: segmented intake, meter thresholds, grouped capab
   assert.equal(m.shortDuration(109000), '1m49s')
   assert.equal(m.meterTone(null), 'is-empty')
   assert.equal(m.meterTone(40), '')
+  assert.equal(m.meterTone(65), 'is-mid')
   assert.equal(m.meterTone(78), 'is-warn')
   assert.equal(m.meterTone(93), 'is-danger')
   const segs = m.phaseBreakdown({ source: 20, encode: 80 })
@@ -522,9 +535,10 @@ test('console UX enhancements: segmented intake, meter thresholds, grouped capab
       },
     ],
   }
-  const nodeHtml = m.layout('node', richView, { ...lib, remote: true }, 'zh-CN', 'dark')
-  assert.ok(nodeHtml.includes('role="radiogroup"'), 'segmented intake control')
-  assert.ok(nodeHtml.includes('aria-checked="true"'), 'active intake option')
+  const settingsHtml = m.layout('settings', richView, { ...lib, remote: true }, 'zh-CN', 'dark')
+  assert.ok(settingsHtml.includes('role="radiogroup"'), 'segmented intake control')
+  assert.ok(settingsHtml.includes('aria-checked="true"'), 'active intake option')
+  const nodeHtml = m.layout('host', richView, { ...lib, remote: true }, 'zh-CN', 'dark')
   assert.ok(nodeHtml.includes('is-warn'), 'CPU 84% warning ring')
   assert.ok(nodeHtml.includes('is-danger'), 'GPU 92% danger ring')
   assert.ok(nodeHtml.includes('算力与编码') && nodeHtml.includes('存储与带宽') && nodeHtml.includes('内存与保护'))
@@ -579,7 +593,7 @@ test('pairing URI parser, unbound guide, console hot-rotate and env read-only st
       pairingSource: 'none',
       intake: { mode: 'auto', revision: 1, state: 'waiting', protocol: 'managed', rejected: 0, reason: 'unpaired' },
     }
-    const tasksHtml = m.layout('tasks', unbound, lib, lang, 'light')
+    const tasksHtml = m.layout('dashboard', unbound, lib, lang, 'light')
     assert.ok(tasksHtml.includes(t('pairTitle')))
     assert.ok(tasksHtml.includes(t('pairDefaultPausedNote')))
     assert.ok(tasksHtml.includes('nav-dot is-warn'))
@@ -591,7 +605,7 @@ test('pairing URI parser, unbound guide, console hot-rotate and env read-only st
       pairingSource: 'console',
       serverURL: 'https://nas.example:5301/nfm-dev',
     }
-    const consoleHtml = m.layout('node', consoleBound, lib, lang, 'dark')
+    const consoleHtml = m.layout('settings', consoleBound, lib, lang, 'dark')
     assert.ok(consoleHtml.includes(t('pairSourceConsole')))
     assert.ok(consoleHtml.includes(t('pairRotateBtn')))
     assert.ok(!consoleHtml.includes(t('pairEnvReadonly')))
@@ -603,10 +617,73 @@ test('pairing URI parser, unbound guide, console hot-rotate and env read-only st
       pairingSource: 'env',
       serverURL: 'https://nas.example:5301/nfm-dev',
     }
-    const envHtml = m.layout('node', envBound, lib, lang, 'dark')
+    const envHtml = m.layout('settings', envBound, lib, lang, 'dark')
     assert.ok(envHtml.includes(t('pairSourceEnv')))
     assert.ok(envHtml.includes(t('pairEnvReadonly')))
     assert.ok(!envHtml.includes(t('pairRotateBtn')))
     assert.ok(!envHtml.includes('style='))
   }
+})
+
+test('4-page IA separation: dashboard summary, host telemetry+presets, settings controls', () => {
+  const richNode = {
+    ...host,
+    running: [{ ...row, state: 'running' }],
+    system: { ...host.system, cpu: 76, adapters: [{ ...board, load: 91 }] },
+  }
+  const richView = {
+    ...view,
+    paired: true,
+    pairingSource: 'console',
+    serverURL: 'https://nas.example:5301/nfm-dev',
+    running: [{ ...row, state: 'running' }],
+    history: [row],
+    nodes: [richNode],
+    intake: { mode: 'auto', revision: 4, state: 'ready', protocol: 'managed', interval: 30, lastReport: view.now - 3000, rejected: 1 },
+  }
+  const remoteLib = { ...lib, remote: true }
+
+  const dashHtml = m.layout('dashboard', richView, remoteLib, 'zh-CN', 'light')
+  assert.ok(dashHtml.includes('连接状态') && dashHtml.includes('dash-hero-url'), 'hero shows connection status')
+  assert.ok(!dashHtml.includes('tasks-polling-pill'), 'hero removes redundant online pill')
+  assert.ok(dashHtml.includes('dash-alert-bar'), 'rejected preset triggers standalone alert bar')
+  assert.ok(!dashHtml.includes('dash-hero-meta') || dashHtml.includes('控制台配对 · 每 30 秒 · 上次上报'))
+  const cleanDash = m.layout(
+    'dashboard',
+    { ...richView, intake: { ...richView.intake, rejected: 0 } },
+    remoteLib,
+    'zh-CN',
+    'light',
+  )
+  assert.ok(!cleanDash.includes('dash-alert-bar'), 'normal state hides alert bar')
+  assert.ok(dashHtml.includes('dash-status-grid'))
+  assert.ok(dashHtml.indexOf('硬件状态') < dashHtml.indexOf('任务与接单'), 'hardware card appears left of tasks & intake')
+  assert.equal(m.translator('zh-CN')('history'), '记录')
+  assert.equal(dashHtml.match(/class="dash-meter-track"/g)?.length, 4)
+  assert.ok(!dashHtml.includes('<linearGradient'), 'horizontal meters use uniform threshold color')
+  assert.ok(dashHtml.includes('dash-meter-row is-warn'), 'CPU 76% row uses warning threshold')
+  assert.ok(dashHtml.includes('dash-meter-row is-danger'), 'GPU 91% row uses danger threshold')
+  assert.ok(dashHtml.includes('task-body'), 'dashboard owns active task progress')
+  assert.ok(dashHtml.includes('course-avc'), 'dashboard shows recent history')
+  assert.ok(!dashHtml.includes('node-ring'), 'dashboard uses compact bars instead of big rings')
+  assert.ok(!dashHtml.includes('style='))
+
+  const hostHtml = m.layout('host', richView, remoteLib, 'zh-CN', 'dark')
+  assert.equal(hostHtml.match(/class="node-ring"/g)?.length, 5)
+  assert.ok(hostHtml.includes('Server 同步预设'))
+  assert.ok(hostHtml.includes('1 个不兼容预设') || hostHtml.includes('本机无法执行 1 个预设修订'))
+  assert.ok(!hostHtml.includes('task-body'), 'host page omits duplicate local active task card')
+  assert.ok(!hostHtml.includes('role="radiogroup"'), 'host page omits intake control')
+  assert.ok(!hostHtml.includes('更换密钥'), 'host page omits pairing controls')
+  assert.ok(!hostHtml.includes('style='))
+
+  const settingsManaged = m.layout('settings', richView, remoteLib, 'zh-CN', 'light')
+  assert.ok(settingsManaged.includes('更换密钥'))
+  assert.ok(settingsManaged.includes('role="radiogroup"'))
+  assert.ok(!settingsManaged.includes('新建预设'), 'managed settings hides legacy preset editor')
+  assert.ok(!settingsManaged.includes('style='))
+
+  const settingsLegacy = m.layout('settings', richView, lib, 'zh-CN', 'light')
+  assert.ok(settingsLegacy.includes('新建预设'), 'legacy settings keeps local preset editor')
+  assert.ok(!settingsLegacy.includes('style='))
 })

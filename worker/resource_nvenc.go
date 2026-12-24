@@ -36,13 +36,13 @@ func nvencCompatible(source inspection, picture picturePlan, profile encodingPro
 
 func nvencArgs(path string, source inspection, picture picturePlan, profile encodingProfile, resources *resourceSettings, maxBytes int64) []string {
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-n", "-xerror", "-err_detect", "explode",
-		"-hwaccel", "cuda", "-hwaccel_device", "0", "-hwaccel_output_format", "cuda",
+		"-hwaccel", "cuda", "-hwaccel_device", strconv.Itoa(resources.device), "-hwaccel_output_format", "cuda",
 		"-extra_hw_frames", "16", "-noautorotate", "-threads", "1"}
 	args = append(args, movInput(path)...)
 	for _, stream := range source.TrackIndexes {
 		args = append(args, "-map", "0:"+strconv.Itoa(stream))
 	}
-	args = append(args, "-c:v", "h264_nvenc", "-gpu", "0", "-preset", resources.GPUPreset, "-tune", "hq", "-rc", "vbr",
+	args = append(args, "-c:v", "h264_nvenc", "-gpu", strconv.Itoa(resources.device), "-preset", resources.GPUPreset, "-tune", "hq", "-rc", "vbr",
 		"-cq", strconv.FormatFloat(*resources.GPUCQ, 'f', -1, 64), "-b:v", "0", "-profile:v", "high",
 		"-bf", "3", "-b_ref_mode", "middle", "-rc-lookahead", "20", "-spatial-aq", "1", "-temporal-aq", "1",
 		"-pix_fmt", "cuda", "-fps_mode", "passthrough", "-enc_time_base:v", "demux", "-c:a", "copy",
@@ -71,6 +71,25 @@ func nvencArgs(path string, source inspection, picture picturePlan, profile enco
 }
 
 func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source inspection, picture picturePlan, profile encodingProfile, maxBytes int64) (bool, string) {
+	wait := time.Duration(0)
+	if w.c.local != nil {
+		wait = time.Duration(w.c.local.GPUWait) * time.Second
+	}
+	until := time.Now().Add(wait)
+	for {
+		ok, why := w.tryGPUOnce(ctx, directory, input, source, picture, profile, maxBytes)
+		remaining := time.Until(until)
+		if ok || why != "gpu_busy" || remaining <= 0 {
+			return ok, why
+		}
+		stage(ctx, "wait_yunlong")
+		if pause(ctx, min(5*time.Second, remaining)) != nil {
+			return false, why
+		}
+	}
+}
+
+func (w *workArea) tryGPUOnce(ctx context.Context, directory, input string, source inspection, picture picturePlan, profile encodingProfile, maxBytes int64) (bool, string) {
 	s, r := w.shared, w.c.Shared
 	if ctx.Value(cpuOnlyKey{}) == true || s == nil || r.GPUFFmpeg == "" {
 		return false, ""
@@ -78,7 +97,7 @@ func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source
 	if !nvencCompatible(source, picture, profile) {
 		return false, "gpu_input_unsupported"
 	}
-	if s.client == nil {
+	if s.client == nil || w.c.local != nil && !w.c.local.Coordinate {
 		return false, "gpu_coordinator_unavailable"
 	}
 	now := time.Now()
@@ -132,14 +151,10 @@ func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source
 		stopProbe()
 		return false, "gpu_tool_unavailable"
 	}
-	if r.GPUFreeMiB > 0 {
-		data, readErr := c.runTool(probe, directory, "/usr/bin/nvidia-smi", 128,
-			"-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits")
-		free, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
-		if readErr != nil || parseErr != nil || free < r.GPUFreeMiB {
-			stopProbe()
-			return false, "gpu_memory_unavailable"
-		}
+	r, err = c.gpuDevice(probe, directory)
+	if err != nil {
+		stopProbe()
+		return false, safeReason(err)
 	}
 	stopProbe()
 	err = c.runEncoder(gpuCtx, directory, r.GPUFFmpeg, "nvdec-nvenc", source.Format.Duration, nvencArgs(input, source, picture, profile, r, maxBytes))
@@ -153,6 +168,34 @@ func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source
 		return false, "gpu_encode_failed"
 	}
 	return true, ""
+}
+
+// Both the self-test and real encodes use the same selected card and
+// minimum free memory. Never mutate the settings shared by the other slot.
+func (c settings) gpuDevice(ctx context.Context, directory string) (*resourceSettings, error) {
+	choice := *c.Shared
+	if c.local != nil && c.local.Device < 0 {
+		choice.device = selectGPU(readAdapters(ctx))
+	}
+	if choice.GPUFreeMiB > 0 {
+		data, err := c.runTool(ctx, directory, "/usr/bin/nvidia-smi", 128, "-i", strconv.Itoa(choice.device), "--query-gpu=memory.free", "--format=csv,noheader,nounits")
+		free, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil || parseErr != nil || free < choice.GPUFreeMiB {
+			return nil, fault("gpu_memory_unavailable")
+		}
+	}
+	return &choice, nil
+}
+
+func selectGPU(cards []adapterSample) int {
+	id := 0
+	var best int64 = -1
+	for _, card := range cards {
+		if card.Total != nil && card.Used != nil && *card.Total-*card.Used > best {
+			id, best = card.Index, *card.Total-*card.Used
+		}
+	}
+	return id
 }
 
 func minTime(a, b time.Time) time.Time {

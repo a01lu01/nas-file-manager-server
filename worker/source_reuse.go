@@ -29,7 +29,7 @@ type sourceReceipt struct {
 func (w *workArea) previousSource(a activeCheck) (*os.File, cacheStamp) {
 	miss := cacheStamp{}
 	l, d := a.Task, a.Task.Dispatch
-	if w.c.CacheHours == 0 || !w.node.managed() || !l.encoding() || d == nil || d.Reuse == nil || !w.node.owns(d.NodeID) || !hexToken(d.SourceID, 64) {
+	if w.c.local != nil && !w.c.local.Reuse || w.c.CacheHours == 0 || !w.node.managed() || !l.encoding() || d == nil || d.Reuse == nil || !w.node.owns(d.NodeID) || !hexToken(d.SourceID, 64) {
 		return nil, miss
 	}
 	grant := d.Reuse
@@ -37,10 +37,10 @@ func (w *workArea) previousSource(a activeCheck) (*os.File, cacheStamp) {
 		return nil, miss
 	}
 	// A cleanup in progress is a cache miss. Do not block another slot's renewal.
-	if !w.sweepMu.TryLock() {
+	if !w.owner().sweepMu.TryLock() {
 		return nil, miss
 	}
-	defer w.sweepMu.Unlock()
+	defer w.owner().sweepMu.Unlock()
 	old, err := w.root.OpenRoot(path.Join(grant.Check, grant.Attempt))
 	if err != nil {
 		return nil, miss

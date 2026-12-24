@@ -272,6 +272,12 @@ func (t *attemptTrace) complete(result runResult, err error) {
 	}
 }
 func (w *workArea) observedSlot(ctx context.Context, api *apiClient, checkpoint string) (runResult, error) {
+	a, done := w.beginSlot(checkpoint)
+	if a == nil {
+		return runResult{Status: "waiting", RetryAfter: 5}, nil
+	}
+	defer done()
+	w = a
 	if w.board == nil {
 		return w.runSlot(ctx, api, checkpoint)
 	}

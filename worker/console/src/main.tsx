@@ -9,6 +9,7 @@ import { Dashboard } from './dashboard'
 import { TaskPage } from './tasks'
 import { Node } from './node'
 import { SettingsPage } from './settings'
+import type { Section } from './policy-model'
 // Keep Server's cascade order for the shared shell and controls.
 import '../../../web/src/tasks/tasks.css'
 import '../../../web/src/settings.css'
@@ -39,6 +40,7 @@ function Console() {
   const [token, setToken] = useState(() => sessionStorage.getItem(session) ?? '')
   const [info, setInfo] = useState<Info>()
   const [page, navigate] = useState<Page>('dashboard')
+  const [section, setSection] = useState<Section>('connection')
   const [node, setNode] = useState('')
   const [view, show] = useState<View>()
   const [lib, setLibrary] = useState<Library>()
@@ -95,7 +97,9 @@ function Console() {
             ? '?history=all'
             : page === 'host' || page === 'dashboard'
               ? '?node=1'
-              : ''
+              : page === 'settings'
+                ? '?settings=1'
+                : ''
         const needProfiles = page === 'host' || page === 'settings'
         const [v, p] = await Promise.all([
           call<View>('overview' + query, token, 'GET', undefined, signal),
@@ -157,7 +161,13 @@ function Console() {
       setToken(res.token)
     } catch (err) {
       const why = (err as Error).message
-      const loginErrors = ['invalid_key', 'invalid_credentials', 'login_busy', 'login_unavailable', 'sessions_full']
+      const loginErrors = [
+        'invalid_key',
+        'invalid_credentials',
+        'login_busy',
+        'login_unavailable',
+        'sessions_full',
+      ]
       message(loginErrors.includes(why) ? why : 'offline')
     } finally {
       const secret = form.elements.namedItem(info.linux ? 'password' : 'key')
@@ -165,7 +175,8 @@ function Console() {
       sending(false)
     }
   }
-  function go(next: Page) {
+  function go(next: Page, section: Section = 'connection') {
+    setSection(section)
     if (page === next) return
     navigate(next)
     message('')
@@ -186,7 +197,8 @@ function Console() {
         <Empty loading>{t('loading')}</Empty>
       </main>
     )
-  if (!token) return <Login {...common} onSubmit={login} pending={pending} notice={notice} refresh={refresh} />
+  if (!token)
+    return <Login {...common} onSubmit={login} pending={pending} notice={notice} refresh={refresh} />
   return (
     <Shell
       {...common}
@@ -234,10 +246,18 @@ function Console() {
         />
       )}
       {view && page === 'host' && (
-        <Node {...controls} view={view} lib={lib} lang={lang} online={!notice} />
+        <Node
+          {...controls}
+          configure={(target) => go('settings', target)}
+          view={view}
+          lib={lib}
+          lang={lang}
+          online={!notice}
+        />
       )}
       {view && page === 'settings' && (
         <SettingsPage
+          initial={section}
           {...controls}
           view={view}
           lib={lib}

@@ -117,6 +117,8 @@ type serverCred struct {
 
 type apiClient struct {
 	registered    string
+	filter        bool
+	kinds         string
 	nodes         bool
 	renewals      *apiClient
 	base          string
@@ -294,6 +296,7 @@ func (c *apiClient) discoverInstance(ctx context.Context, bound string) (string,
 		}
 		return "", fault("worker_capability_missing")
 	}
+	c.filter = slices.Contains(info.Capabilities, taskFilterCapability)
 	c.nodes = slices.Contains(info.Capabilities, nodeCapability)
 	c.reports = slices.Contains(info.Capabilities, "media.verification.report")
 	c.reportBackend = c.nodes && c.reports && slices.Contains(info.Capabilities, "media.worker.execution.v1")
@@ -331,7 +334,11 @@ func (c *apiClient) claim(ctx context.Context, budget int64, profiles ...profile
 			return lease{}, time.Time{}, 0, err
 		}
 	}
-	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body, [2]string{"X-NFM-Video-Policy", "1"}, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(budget, 10)})
+	headers := [][2]string{{"X-NFM-Video-Policy", "1"}, {"X-NFM-Work-Bytes", strconv.FormatInt(budget, 10)}}
+	if c.filter && c.kinds != "" {
+		headers = append(headers, [2]string{"X-NFM-Task-Kinds", c.kinds})
+	}
+	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body, headers...)
 	if err != nil {
 		return lease{}, time.Time{}, 0, err
 	}

@@ -914,3 +914,44 @@
     flex-basis: 100%;
   }
 }
+
+/* Local policy controls use the shared Server cards and action bar. */
+.policy-controls {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.policy-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.policy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr));
+  gap: 12px;
+}
+.policy-controls :disabled,
+.settings-switch:has(input:disabled) {
+  opacity: .65;
+  cursor: not-allowed;
+}
+.policy-controls .settings-switch-track {
+  pointer-events: none;
+}
+.policy-controls .settings-switch input {
+  width: 100%;
+  height: 100%;
+}
+.policy-controls .settings-toggle-row,
+.policy-controls .settings-field {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-save-info { flex: 1 1 260px; }
+.settings-save-info .policy-problem { color: #c15037; }
+[data-theme="dark"] .settings-save-info .policy-problem { color: #ffb59c; }

@@ -46,12 +46,14 @@ func (w *workArea) allowedProfiles() []profileReference {
 		w.node.mu.RLock()
 		defer w.node.mu.RUnlock()
 		for _, p := range w.node.profiles {
-			out = append(out, p.profileReference)
+			if w.c.codecEnabled(p.Settings.Encoder) {
+				out = append(out, p.profileReference)
+			}
 		}
 		return out
 	}
 	for _, ref := range w.profileRefs() {
-		if item, err := w.boundProfile(ref); err == nil && w.canEncode(item) {
+		if item, err := w.boundProfile(ref); err == nil && w.canEncode(item) && w.c.codecEnabled(item.Settings.Encoder) {
 			out = append(out, ref)
 		}
 	}
@@ -76,11 +78,12 @@ func (w *workArea) attachControl(ctx context.Context) error {
 		return err
 	}
 	w.node = n
+	if w.shared != nil && w.shared.client != nil && w.c.Shared.GPUFFmpeg != "" {
+		n.nvenc = len(w.c.videoCodecs(ctx, w.c.Shared.GPUFFmpeg, "-encoders", "h264_nvenc")) > 0
+	}
 	if n.protocol != "legacy" {
 		n.decoders = w.c.videoCodecs(ctx, w.c.FFmpeg, "-decoders", "hevc", "h264", "vp9", "av1", "mpeg4", "mjpeg", "png", "webp")
-		if w.shared != nil && w.shared.client != nil && w.c.Shared.GPUFFmpeg != "" {
-			n.nvenc = len(w.c.videoCodecs(ctx, w.c.Shared.GPUFFmpeg, "-encoders", "h264_nvenc")) > 0
-		} else if runtime.GOOS == "windows" {
+		if runtime.GOOS == "windows" && w.shared == nil {
 			// Windows 桌面节点探测硬件编码器并通过 1 秒合成帧短试编码确认真实可用。
 			for _, enc := range w.c.videoCodecs(ctx, w.c.FFmpeg, "-encoders", "h264_nvenc", "h264_amf", "h264_qsv") {
 				if w.c.probeHardwareEncoder(ctx, w.c.FFmpeg, enc) {
@@ -133,7 +136,7 @@ func (w *workArea) admit(l lease, fresh bool) error {
 	if n == nil {
 		return nil
 	}
-	if fresh && !n.canStart(claimKind(l)) {
+	if fresh && !w.accepts(claimKind(l)) {
 		return fault("task_not_allowed")
 	}
 	if err := w.checkLocalBudget(); err != nil {
@@ -174,6 +177,9 @@ func (w *workArea) admit(l lease, fresh bool) error {
 }
 
 func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int64) (lease, time.Time, time.Duration, error) {
+	if w.draining() {
+		return lease{}, time.Time{}, time.Second, nil
+	}
 	if w.node == nil {
 		return api.claim(ctx, budget, w.profileRefs()...)
 	}
@@ -183,14 +189,22 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	// Fresh capability discovery has already run for this slot. Limit only
 	// this claim; do not edit the capabilities needed by an in-flight lease.
 	client := *api
-	client.assessments = api.assessments && w.node.canStart("assessment")
-	client.autoEncodes = api.autoEncodes && client.assessments && w.node.canStart("automatic_encoding")
-	if !w.node.canStart("verification") && !w.node.canStart("encoding") && !client.assessments {
+	client.assessments = api.assessments && w.accepts("assessment")
+	client.autoEncodes = api.autoEncodes && client.assessments && w.accepts("automatic_encoding")
+	if !w.accepts("verification") && !w.accepts("encoding") && !client.assessments {
 		return lease{}, time.Time{}, 5 * time.Second, nil
 	}
 	var refs []profileReference
-	if w.node.canStart("encoding") || client.assessments {
+	if w.accepts("encoding") || client.assessments {
 		refs = w.allowedProfiles()
+	}
+	if p := w.c.local; p != nil && len(p.Jobs) < len(taskKinds) {
+		if !api.filter && w.needsVideoFilter(*p) {
+			return lease{}, time.Time{}, 5 * time.Second, nil
+		}
+		if api.filter {
+			client.kinds = strings.Join(p.Jobs, ",")
+		}
 	}
 	return client.claim(ctx, budget, refs...)
 }

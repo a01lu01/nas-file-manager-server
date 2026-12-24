@@ -75,14 +75,23 @@ func (w *workArea) cpuTools(ctx context.Context) (settings, func(), error) {
 		if err != nil {
 			return c, nil, err
 		}
-		state, known := w.shared.client.cpuStatus(ctx)
-		if !known {
+		var state cpuQueueStatus
+		var known bool
+		choice := "auto"
+		if c.local != nil {
+			choice = c.local.NUMA
+		}
+		if c.local == nil || c.local.Coordinate {
+			state, known = w.shared.client.cpuStatus(ctx)
+		}
+		switch {
+		case !known && choice == "auto":
 			c.CPUList = lessLoadedNUMA(ctx, c.Shared.NUMA0, c.Shared.NUMA1)
-		} else if !state.NUMA1Busy {
+		case choice != "0" && !state.NUMA1Busy:
 			c.CPUList = c.Shared.NUMA1
-		} else if !state.NUMA0Busy {
+		case choice != "1" && !state.NUMA0Busy:
 			c.CPUList = c.Shared.NUMA0
-		} else {
+		default:
 			stage(ctx, "wait_yunlong")
 			release()
 			if err := pause(ctx, 5*time.Second); err != nil {

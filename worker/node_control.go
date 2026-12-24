@@ -44,10 +44,10 @@ type nodeControl struct {
 	tools      []string
 	decoders   []string
 	nvenc      bool
+	filter     bool
 	profiles   []selectedProfile
 	blocked    []profileReference
 	kinds      []string
-	slots      int
 	running    map[context.Context]context.CancelCauseFunc
 	wake       chan struct{}
 }
@@ -65,7 +65,7 @@ type nodeView struct {
 
 func newControl(w *workArea, encoders []string) (*nodeControl, error) {
 	n := &nodeControl{
-		root: w.root, tools: encoders, protocol: w.c.NodeProtocol, slots: w.capacity(),
+		root: w.root, tools: encoders, protocol: w.c.NodeProtocol,
 		running: make(map[context.Context]context.CancelCauseFunc), wake: make(chan struct{}, 1),
 	}
 	if n.protocol == "" {
@@ -193,6 +193,7 @@ func (n *nodeControl) resetBinding(instance, nodeID string) error {
 	}
 	n.mu.Lock()
 	n.identity = next
+	n.filter = false
 	if n.status == "disabled" {
 		n.status = "waiting"
 		n.reason = ""

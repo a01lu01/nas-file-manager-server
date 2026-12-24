@@ -1,8 +1,10 @@
+import { policyWords } from './policy-text'
 export const locales = ['zh-CN', 'zh-HK', 'en'] as const
 export type Language = (typeof locales)[number]
 export type { Translate as T } from '../../../web/src/i18n'
 import type { Translate as T } from '../../../web/src/i18n'
 export const words: Record<string, [string, string, string]> = {
+  ...policyWords,
   localReuse: ['本机复用原片', '本機重用原片', 'Source reused locally'],
   localIntake: ['本机接单', '本機接單', 'Local intake'],
   intakeMode: ['接单方式', '接單方式', 'Intake mode'],
@@ -505,11 +507,11 @@ export const words: Record<string, [string, string, string]> = {
   dashViewHost: ['查看详情', '查看詳情', 'View details'],
   dashRejectedCount: ['{count} 个不兼容预设', '{count} 個不相容預設', '{count} unsupported'],
   syncedPresets: ['Server 同步预设', 'Server 同步預設', 'Synced Server presets'],
-  settingsTitle: ['节点与连接设置', '節點與連線設定', 'Node & connection settings'],
+  settingsTitle: ['本机设置', '本機設定', 'Host settings'],
   settingsDesc: [
-    '集中管理 Server 配对密钥与本机接单策略。硬件规格与同步预设可在「本机」页只读查看。',
-    '集中管理 Server 配對密鑰與本機接單策略。硬體規格與同步預設可在「本機」頁唯讀查看。',
-    'Manage Server pairing credentials and local intake rules. Hardware specs and synced presets are read-only on Host.',
+    '管理连接、接单范围及本机资源。硬件状态与同步预设可在「本机」查看。',
+    '管理連線、接單範圍及本機資源。硬件狀態與同步預設可在「本機」查看。',
+    'Manage connections, job preferences and local resources. See Host for live metrics and synced presets.',
   ],
 }
 export function languageOf(value: string | null): Language {

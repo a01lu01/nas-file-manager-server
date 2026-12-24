@@ -12,11 +12,11 @@ import (
 
 func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, error) {
 	checkpoints := []string{"active.json"}
-	if w.capacity() == 2 {
+	if w.capacity() == 2 || w.policy != nil && w.shared != nil {
 		checkpoints = append(checkpoints, "active-2.json")
 	}
-	if w.capacity() == 1 {
-		if _, err := w.root.Lstat("active-2.json"); err == nil {
+	if len(checkpoints) == 1 {
+		if _, err := w.currentArea().root.Lstat("active-2.json"); err == nil {
 			return runResult{}, fault("slot_recovery_required")
 		} else if !os.IsNotExist(err) {
 			return runResult{}, err

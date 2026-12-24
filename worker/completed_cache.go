@@ -40,7 +40,7 @@ func localStamp(dir *os.Root, name string) (cacheStamp, error) {
 }
 
 func (w *workArea) recordCacheReceipt(active activeCheck, report checkReport) error {
-	if w.c.CacheHours == 0 {
+	if w.c.CacheHours == 0 && w.c.local == nil {
 		return nil
 	}
 	dir, err := w.attempt(active.Task)
@@ -74,11 +74,11 @@ func (w *workArea) recordCacheReceipt(active activeCheck, report checkReport) er
 }
 
 func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Time) error {
-	if w.c.CacheHours == 0 || !w.sweepMu.TryLock() {
+	if w.c.local != nil && !w.c.local.AutoClean || w.c.CacheHours == 0 || !w.owner().sweepMu.TryLock() {
 		return nil
 	}
-	defer w.sweepMu.Unlock()
-	if now.Before(w.nextSweep) {
+	defer w.owner().sweepMu.Unlock()
+	if now.Before(w.owner().nextSweep) {
 		return nil
 	}
 	if _, err := w.free(); err != nil {
@@ -96,7 +96,16 @@ func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Tim
 		}
 	}
 	cutoff := now.Add(-time.Duration(w.c.CacheHours) * time.Hour).UnixMilli()
-	w.nextSweep = now.Add(5 * time.Minute)
+	w.owner().nextSweep = now.Add(5 * time.Minute)
+	return w.walkReceipts(ctx, instance, busy, cutoff, true, &cacheSummary{})
+}
+
+type cacheSummary struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
+func (w *workArea) walkReceipts(ctx context.Context, instance string, busy map[string]bool, cutoff int64, remove bool, total *cacheSummary) error {
 	return fs.WalkDir(w.root.FS(), ".", func(name string, e fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -122,7 +131,7 @@ func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Tim
 			return nil
 		}
 		if !busy[name] {
-			if err := w.reapAttempt(instance, check, attempt, cutoff); err != nil {
+			if err := w.reapAttempt(instance, check, attempt, cutoff, remove, total); err != nil {
 				return err
 			}
 		}
@@ -130,7 +139,7 @@ func (w *workArea) sweepCache(ctx context.Context, instance string, now time.Tim
 	})
 }
 
-func (w *workArea) reapAttempt(instance, check, attempt string, cutoff int64) error {
+func (w *workArea) reapAttempt(instance, check, attempt string, cutoff int64, remove bool, total *cacheSummary) error {
 	dir, err := w.root.OpenRoot(path.Join(check, attempt))
 	if err != nil {
 		return err
@@ -157,6 +166,13 @@ func (w *workArea) reapAttempt(instance, check, attempt string, cutoff int64) er
 			return nil
 		}
 		names = append(names, name)
+	}
+	for _, name := range names {
+		total.Files++
+		total.Bytes += receipt.Files[name].Bytes
+	}
+	if !remove {
+		return nil
 	}
 	// Metadata and reports stay available for diagnosis. Only allowlisted,
 	// unchanged files in this private, locked attempt are eligible.

@@ -16,6 +16,7 @@ const (
 )
 
 type resourceSettings struct {
+	device         int
 	CoordinatorURL string     `json:"coordinator_url,omitempty"`
 	NUMA0          string     `json:"numa0_cpus,omitempty"`
 	NUMA1          string     `json:"numa1_cpus,omitempty"`
@@ -76,7 +77,11 @@ func (r *resourceSettings) configure(c *settings) error {
 		*r.GPUCQ < 1 || *r.GPUCQ > 51 || math.IsNaN(*r.GPUCQ) || math.IsInf(*r.GPUCQ, 0)) {
 		return fault("shared_resources_invalid")
 	}
-	if window := r.Window; window != nil {
+	return prepareWindow(r.Window)
+}
+
+func prepareWindow(window *gpuWindow) error {
+	if window != nil {
 		start, startErr := time.Parse("15:04", window.Start)
 		end, endErr := time.Parse("15:04", window.End)
 		timezone := window.Timezone
@@ -95,11 +100,13 @@ func (r *resourceSettings) configure(c *settings) error {
 }
 
 func (r resourceSettings) holdBudget(now time.Time) time.Duration {
-	budget := time.Duration(r.GPUHold) * time.Second
-	if r.Window == nil {
+	return r.Window.remaining(now, time.Duration(r.GPUHold)*time.Second)
+}
+
+func (window *gpuWindow) remaining(now time.Time, budget time.Duration) time.Duration {
+	if window == nil {
 		return budget
 	}
-	window := r.Window
 	now = now.In(window.location)
 	minute := now.Hour()*60 + now.Minute()
 	endDay := now.Day()

@@ -222,7 +222,7 @@ func (w *workArea) currentPairedAPI() *apiClient {
 
 func (w *workArea) hasActiveWork() bool {
 	for _, cp := range []string{"active.json", "active-2.json"} {
-		if _, err := w.root.Lstat(cp); err == nil {
+		if _, err := w.currentArea().root.Lstat(cp); err == nil {
 			return true
 		}
 	}

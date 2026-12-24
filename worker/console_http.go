@@ -158,6 +158,8 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch route {
 	case "DELETE /api/session":
 		w.WriteHeader(204)
+	case "GET /api/settings", "POST /api/settings", "POST /api/settings/checks", "POST /api/settings/cache":
+		c.settingsAPI(w, r)
 	case "GET /api/overview":
 		c.overview(w, r)
 	case "POST /api/pair":
@@ -237,8 +239,14 @@ func (c *mediaConsole) setIntake(w http.ResponseWriter, r *http.Request) {
 }
 func (c *mediaConsole) profiles(w http.ResponseWriter) {
 	if n := c.work.node; n.managed() {
+		cfg := c.work.currentArea().c
 		n.mu.RLock()
-		items := append([]selectedProfile{}, n.profiles...)
+		items := []selectedProfile{}
+		for _, item := range n.profiles {
+			if cfg.codecEnabled(item.Settings.Encoder) {
+				items = append(items, item)
+			}
+		}
 		n.mu.RUnlock()
 		respond(w, 200, map[string]any{"items": items, "remote": true, "baseCount": 0, "encoders": c.encoders, "maxThreads": c.work.library.cpus, "limit": profileLimit, "broken": false})
 		return
@@ -317,7 +325,8 @@ func (c *mediaConsole) pair(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleView struct {
-	Intake nodeView `json:"intake"`
+	Policy *policyView `json:"policy,omitempty"`
+	Intake nodeView    `json:"intake"`
 	activitySnapshot
 	nodeResources
 	Home          string        `json:"home"`
@@ -339,6 +348,11 @@ type consoleNode struct {
 }
 
 type nodeResources struct {
+	EncodeThreads int  `json:"encodeThreads,omitempty"`
+	GalleryWait   *int `json:"galleryWait,omitempty"`
+	Range         int  `json:"range,omitempty"`
+	CacheHours    *int `json:"cacheHours,omitempty"`
+
 	CPUs          string     `json:"cpus,omitempty"`
 	Rate          int64      `json:"rate,omitempty"`
 	MemoryReserve int64      `json:"memoryReserve,omitempty"`
@@ -361,7 +375,7 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("history") == "all" {
 		limit = historyLimit
 	}
-	area := c.work
+	area := c.work.currentArea()
 	cfg := area.c
 	paired, source, serverURL := c.effectivePairing()
 	view := consoleView{
@@ -376,6 +390,27 @@ func (c *mediaConsole) overview(w http.ResponseWriter, r *http.Request) {
 	if cfg.Shared != nil && cfg.Shared.GPUFFmpeg != "" {
 		view.GPU = cfg.Shared.GPUPreset
 		view.GPUCQ = cfg.Shared.GPUCQ
+	}
+	if cfg.local != nil {
+		view.EncodeThreads = cfg.effectiveEncodeThreads(0)
+		view.Range = cfg.RangeBytes
+		view.GalleryWait = &cfg.GalleryWaitSeconds
+		view.CacheHours = &cfg.CacheHours
+		view.Encoders = area.enabledCodecs(c.encoders)
+		if n := area.node; n.managed() {
+			n.mu.RLock()
+			for _, item := range n.profiles {
+				if !cfg.codecEnabled(item.Settings.Encoder) {
+					view.Intake.Rejected++
+				}
+			}
+			n.mu.RUnlock()
+		}
+		view.HEIF = area.heifEnabled() && cfg.local.enables("heif")
+	}
+	if r.URL.Query().Get("settings") == "1" && c.work.policy != nil {
+		policy := c.work.policyView(r.Context())
+		view.Policy = &policy
 	}
 	if r.URL.Query().Get("node") == "1" {
 		view.System = c.samples.sample(r.Context())
@@ -407,7 +442,17 @@ func nodeLabel() string {
 
 // Stop writing only after the slot loops have finished their last update.
 func (w *workArea) startRecorder() func() {
-	w.board = loadBoard(w.root, nodeLabel())
+	label := nodeLabel()
+	if w.policy != nil {
+		label = w.policy.live.c.local.Name
+	}
+	w.board = loadBoard(w.root, label)
+	if w.policy != nil {
+		w.policy.live.board = w.board
+		if w.policy.next != nil {
+			w.policy.next.board = w.board
+		}
+	}
 	alive, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.board.persist(alive) }()

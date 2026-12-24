@@ -67,22 +67,28 @@ type nodeReply struct {
 }
 
 func (w *workArea) pulse(ctx context.Context) nodeReport {
+	w = w.currentArea()
 	n := w.node
 	n.mu.RLock()
 	b := nodeReport{
 		nodeIdentity: n.identity, Name: nodeLabel(), Version: version, Build: buildNumber,
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: n.protocol, Intake: n.intake.Mode,
-		Slots: n.slots, Quota: w.c.Quota, Reserve: w.c.FreeReserve, Rate: w.c.Rate,
+		Slots: w.capacity(), Quota: w.c.Quota, Reserve: w.c.FreeReserve, Rate: w.c.Rate,
 		Threads: w.c.Threads, CPUSet: w.c.CPUList, MemoryReserve: w.c.MemoryReserve,
 		Tool: canonicalToolVersion(w.c.ToolVersion), Encoders: n.tools, Decoders: n.decoders,
 		HEIF: w.c.HEIFFmpeg != "", NVENC: n.nvenc,
 		Rejected: slices.Clone(n.blocked), Running: []nodeJob{},
 	}
 	n.mu.RUnlock()
-	if b.NVENC {
+	if p := w.c.local; p != nil {
+		b.HEIF = b.HEIF && p.enables("heif")
+		b.NVENC = b.NVENC && p.GPU
+		b.Encoders = w.enabledCodecs(b.Encoders)
+	}
+	if b.NVENC && w.c.Shared != nil {
 		b.GPUWindow = int64(w.c.Shared.holdBudget(time.Now()).Seconds())
 	}
-	b.Resources = w.samples.sample(ctx)
+	b.Resources = w.owner().samples.sample(ctx)
 	b.Profiles = w.allowedProfiles()
 	if w.board != nil {
 		view := w.board.snapshot(0)
@@ -106,6 +112,20 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 	} else {
 		b.Warnings = append(b.Warnings, safeReason(err))
 		b.FreeSlots = 0
+	}
+	if reason := w.newWorkBlock(time.Now(), b.Resources.CPU); reason != "" {
+		b.FreeSlots = 0
+		b.Warnings = append(b.Warnings, reason)
+	}
+	if p := w.owner().policy; p != nil {
+		p.mu.Lock()
+		if p.next != nil || p.maintenance || p.damaged {
+			b.FreeSlots = 0
+		}
+		if p.damaged {
+			b.Warnings = append(b.Warnings, "policy_damaged")
+		}
+		p.mu.Unlock()
 	}
 	if b.Intake == "paused" || b.Budget == nil || *b.Budget <= 0 {
 		b.FreeSlots = 0
@@ -180,6 +200,9 @@ func (w *workArea) heartbeat(ctx context.Context, api *apiClient) error {
 	if err != nil {
 		return err
 	}
+	n.mu.Lock()
+	n.filter = api.filter
+	n.mu.Unlock()
 	if !api.nodes {
 		if bound != "" || n.managed() {
 			return fault("node_protocol_required")

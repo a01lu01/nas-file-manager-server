@@ -9,7 +9,14 @@ import (
 
 const gibibyte = 1 << 30
 
+type workDisk struct {
+	Mount     string `json:"mount"`
+	Directory string `json:"directory"`
+}
 type settings struct {
+	WorkDisks          map[string]workDisk `json:"work_disks,omitempty"`
+	local              *localSettings
+	workWindow         *gpuWindow
 	NodeProtocol       string                     `json:"node_protocol,omitempty"`
 	Slots              int                        `json:"max_slots,omitempty"`
 	MemoryReserve      int64                      `json:"memory_reserve_bytes,omitempty"`

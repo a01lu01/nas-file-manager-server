@@ -345,6 +345,13 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if s.Mode == "paused" || s.State != "ready" && s.State != "legacy" {
 			return runResult{Status: "waiting", RetryAfter: 5}, nil
 		}
+		var cpu *float64
+		if w.c.local != nil && w.c.local.MaxLoad > 0 {
+			cpu = w.owner().samples.sample(ctx).CPU
+		}
+		if w.newWorkBlock(time.Now(), cpu) != "" {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
+		}
 		if err := w.checkLocalBudget(); err != nil {
 			return runResult{}, err
 		}
@@ -379,9 +386,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if task.Check.ID == "" {
 			// Either slot may use an idle interval, but allow a single image
 			// consumer (including long-poll) per worker.
-			if budget > imageOutputReserve && (w.node.canStart("preview") || w.node.canStart("heif")) && w.imageMu.TryLock() {
+			if budget > imageOutputReserve && (w.accepts("preview") || w.accepts("heif") && w.heifEnabled()) && w.owner().imageMu.TryLock() {
 				completed, err := w.runGalleryImage(ctx, api, used, budget-imageOutputReserve)
-				w.imageMu.Unlock()
+				w.owner().imageMu.Unlock()
 				if err != nil {
 					return runResult{}, err
 				}

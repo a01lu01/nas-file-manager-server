@@ -16,6 +16,8 @@ import (
 )
 
 type workArea struct {
+	policy          *policyStore
+	parent          *workArea
 	node            *nodeControl
 	samples         sampler
 	library         *profileLibrary

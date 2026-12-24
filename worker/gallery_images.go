@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -32,15 +33,27 @@ func (w *workArea) heifEnabled() bool {
 	return w.c.HEIFFmpeg != "" || !w.c.Container && (w.node == nil || w.node.protocol == "legacy")
 }
 func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, maxInput int64) (bool, error) {
+	if w.draining() || !w.accepts("preview") && !(w.accepts("heif") && w.heifEnabled()) {
+		return false, nil
+	}
 	start := time.Now()
 	endpointClaim := galleryImagesAPI + "claim?heif=0"
-	if w.node.canStart("heif") && w.heifEnabled() {
+	if w.accepts("heif") && w.heifEnabled() {
 		endpointClaim = galleryImagesAPI + "claim?heif=1"
 	}
 	if w.c.GalleryWaitSeconds > 0 {
 		endpointClaim += "&wait=" + strconv.Itoa(w.c.GalleryWaitSeconds)
 	}
-	reply, err := api.request(ctx, http.MethodPost, endpointClaim, nil, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(maxInput, 10)})
+	headers := [][2]string{{"X-NFM-Work-Bytes", strconv.FormatInt(maxInput, 10)}}
+	if p := w.c.local; p != nil && len(p.Jobs) < len(taskKinds) {
+		if !api.filter && w.needsImageFilter(*p) {
+			return false, nil
+		}
+		if api.filter {
+			headers = append(headers, [2]string{"X-NFM-Task-Kinds", strings.Join(p.Jobs, ",")})
+		}
+	}
+	reply, err := api.request(ctx, http.MethodPost, endpointClaim, nil, headers...)
 	if err != nil {
 		return false, err
 	}
@@ -72,7 +85,7 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	if task.Variant == "heif_export" {
 		kind = "heif"
 	}
-	if !w.node.canStart(kind) || task.Variant == "heif_export" && !w.heifEnabled() {
+	if !w.accepts(kind) || task.Variant == "heif_export" && !w.heifEnabled() {
 		return false, fault("task_not_allowed")
 	}
 	if err := w.checkLocalBudget(); err != nil {

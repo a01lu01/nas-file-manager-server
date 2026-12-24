@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-const version = "0.2.7"
-const buildNumber = "2"
+const version = "0.2.9"
+const buildNumber = "1"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")
@@ -143,6 +143,12 @@ func command(ctx context.Context, args []string) (any, error) {
 	}
 	if err := work.attachControl(ctx); err != nil {
 		return nil, err
+	}
+	if args[0] == "run" && ipcToken == "" {
+		if err := work.loadPolicy(); err != nil {
+			return nil, err
+		}
+		defer work.policy.close()
 	}
 	if pairing.Source == "none" {
 		// 待配对模式：不退出进程，先挂起本地控制台等待管理员粘贴配对码。

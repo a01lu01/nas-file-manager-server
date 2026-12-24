@@ -4,6 +4,15 @@
 
 ## 下一轮交接
 
+### Worker 0.2.9 构建 1
+
+- 在 `codex/media-worker` 的四页控制台上增加[本机设置](media-console.md#本机设置)。本地候选，未替换运行中的服务，桌面安装包版本保持独立。
+- 新增带登录会话的本机接口 `GET /api/settings`、`POST /api/settings`、`POST /api/settings/checks` 和 `POST /api/settings/cache`。保存带完整字段和修订，旧修订返回 409。恢复默认需提交当前修订与 `reset: true`，不重置配对。清理需先检查，提交 `clear` 时须明确确认。
+- Server 可选对接基于 `codex/server-0.2.9` 的 `a374991`。随本地 Linux 候选提供 `server-task-filter.patch`，尚未合入 Server。Server 在能力列表声明 `media.worker.task_filter.v1` 后，Worker 才会在视频及图片领单请求中发送 `X-NFM-Task-Kinds`。取值为逗号分隔的 `verification,encoding,assessment,automatic_encoding,preview,heif` 子集。服务端在派发前与原有授权、预设、任务参数取交集。无该请求头时保持原有行为。
+- 旧 Server 继续接单。视频依次要求核验、压缩、评估，启用 HEIC 时需允许预览。无法表达的筛选组合禁止保存，服务降级时跳过不兼容的领单类别。独立筛选的对接验收应验证仅压缩、仅 HEIC、越权类型无任务、旧客户端兼容。
+- macOS 上 Go 竞态测试通过 87 项，跳过 4 项平台与资源相关测试。控制台 27 项测试、TypeScript、生产构建、三目标 Go Vet 和编译通过。配套补丁在隔离副本通过 `go test ./internal/server` 和正反向应用检查。尚待 Linux 运行、实际调度与 GPU、备用工作盘和用户界面验收。
+- 现场顺序建议先核对原配对和有效设置，再用两个标签页验证修订冲突。运行任务期间调整限速并保存，确认本机生效值仅在任务结束后变化。对照 Server 授权检查接单，最后检查并清理可丢弃的测试副本。不要用真实在途任务模拟故障。
+
 ### 共用 Worker 0.2.7 构建 2 · 本地验证
 
 Linux 基线 `3680630` 和桌面基线 `a2d7bca` 已合入 `codex/media-worker`。后续修改、三平台测试和打包都从这一分支的同一提交开始。旧版本分支用于复现历史产物。Server 版本分支有各自的开发进度，联调时分别记录 Server 和 Worker 的提交号。[构建与验证说明](../worker/README.md)

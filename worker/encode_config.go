@@ -51,6 +51,12 @@ func (p encodingProfile) valid(cpus int) bool {
 
 func (c settings) effectiveEncodeThreads(requested int) int {
 	limit := max(c.Threads, 1)
+	if c.local != nil && c.local.EncodeThreads > 0 {
+		limit = c.local.EncodeThreads
+		if requested == 0 {
+			return limit
+		}
+	}
 	if requested > 0 {
 		return min(requested, limit)
 	}

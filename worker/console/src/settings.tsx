@@ -4,8 +4,11 @@ import { OpenNAS, Refresh, type Controls } from './shell'
 import { PairingCard } from './pairing'
 import { IntakePanel } from './intake'
 import { Profiles } from './profiles'
+import { PolicyEditor } from './policy'
+import type { Section } from './policy-model'
 
 type SettingsProps = Controls & {
+  initial?: Section
   view: View
   lib?: Library
   lang: string
@@ -14,7 +17,18 @@ type SettingsProps = Controls & {
   expire: () => void
 }
 
-export function SettingsPage({ view, lib, t, lang, online, token, loading, refresh, expire }: SettingsProps) {
+export function SettingsPage({
+  initial,
+  view,
+  lib,
+  t,
+  lang,
+  online,
+  token,
+  loading,
+  refresh,
+  expire,
+}: SettingsProps) {
   const legacyEditable = lib && !lib.remote
   return (
     <div className="settings-page">
@@ -33,24 +47,34 @@ export function SettingsPage({ view, lib, t, lang, online, token, loading, refre
         </div>
       </section>
 
-      <PairingCard view={view} t={t} token={token} online={online} refresh={refresh} expire={expire} />
+      <PolicyEditor initial={initial} policy={view.policy} {...{ t, token, online, refresh, expire }}>
+        <PairingCard view={view} t={t} token={token} online={online} refresh={refresh} expire={expire} />
 
-      {view.intake && (
-        <IntakePanel value={view.intake} t={t} lang={lang} token={token} online={online} refresh={refresh} expire={expire} />
-      )}
+        {view.intake && (
+          <IntakePanel
+            value={view.intake}
+            t={t}
+            lang={lang}
+            token={token}
+            online={online}
+            refresh={refresh}
+            expire={expire}
+          />
+        )}
 
-      {legacyEditable && (
-        <Profiles
-          embedded
-          t={t}
-          lib={lib}
-          token={token}
-          home={view.home}
-          loading={loading}
-          refresh={refresh}
-          expire={expire}
-        />
-      )}
+        {legacyEditable && (
+          <Profiles
+            embedded
+            t={t}
+            lib={lib}
+            token={token}
+            home={view.home}
+            loading={loading}
+            refresh={refresh}
+            expire={expire}
+          />
+        )}
+      </PolicyEditor>
     </div>
   )
 }

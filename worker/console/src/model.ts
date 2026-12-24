@@ -82,6 +82,10 @@ export interface Intake {
 }
 
 interface Resources {
+  encodeThreads?: number
+  range?: number
+  galleryWait?: number
+  cacheHours?: number
   cpus?: string
   rate?: number
   container?: boolean
@@ -116,6 +120,7 @@ export interface NodeSnapshot extends Resources {
 }
 
 export interface View extends Resources {
+  policy?: import('./policy-model').Policy
   intake?: Intake
   now: number
   history: Task[]

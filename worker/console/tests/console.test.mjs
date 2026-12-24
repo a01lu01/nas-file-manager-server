@@ -9,6 +9,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  export * from './src/model'
+ export * from './src/policy-model'
  export * from './src/node-metrics'
  export * from './src/text'
  import {renderToStaticMarkup} from 'react-dom/server'
@@ -24,7 +25,7 @@ const bundle = await build({
   const body=
     page==='dashboard' ? <Dashboard {...props} openHistory={()=>{}} openHost={()=>{}} openSettings={()=>{}}/> :
     page==='host' ? <Node {...props} lib={lib}/> :
-    page==='settings' ? <SettingsPage {...props} lib={lib}/> :
+    page==='settings' ? <SettingsPage {...props} initial={view.section} lib={lib}/> :
     page==='profiles' ? <Profiles {...props} lib={lib}/> :
     page==='node' ? <Node {...props} lib={lib}/> :
     <TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
@@ -104,7 +105,7 @@ test('language preference and labels used in all views', () => {
       key,
     )
   }
-  for (const page of ['main', 'dashboard', 'tasks', 'node', 'profiles', 'settings', 'shell', 'intake', 'pairing']) {
+  for (const page of ['main', 'dashboard', 'tasks', 'node', 'profiles', 'settings', 'policy', 'policy-fields', 'shell', 'intake', 'pairing']) {
     const text = readFileSync('src/' + page + '.tsx', 'utf8')
     for (const [, key] of text.matchAll(/\bt\(['"](\w+)['"]\)/g)) assert.ok(m.words[key], key)
   }
@@ -204,7 +205,7 @@ test('the console uses the Server styles in cascade order and the same icon', ()
   ])
   assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
   const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
-  for (const file of ['main', 'dashboard', 'shell', 'tasks', 'profiles', 'node', 'settings', 'intake', 'pairing']) {
+  for (const file of ['main', 'dashboard', 'shell', 'tasks', 'profiles', 'node', 'settings', 'policy', 'policy-fields', 'intake', 'pairing']) {
     const markup = readFileSync('src/' + file + '.tsx', 'utf8')
     for (const [, names] of markup.matchAll(/className="([^"]+)"/g)) {
       for (const name of names.split(' ')) {
@@ -686,4 +687,65 @@ test('4-page IA separation: dashboard summary, host telemetry+presets, settings 
   const settingsLegacy = m.layout('settings', richView, lib, 'zh-CN', 'light')
   assert.ok(settingsLegacy.includes('新建预设'), 'legacy settings keeps local preset editor')
   assert.ok(!settingsLegacy.includes('style='))
+})
+
+function samplePolicy(){
+ const values={name:'privateAlias',jobs:[...m.kinds],hours:null,slots:1,cpuSet:'',numa:'auto',
+ threads:18,encodeThreads:0,maxLoad:0,memory:0,timeout:14400,x264:true,x265:true,coordinate:false,
+ gpu:false,device:0,preset:'p5',cq:34.5,gpuHold:900,gpuFree:0,gpuWait:0,gpuHours:null,
+ disk:'default',quota:128*m.GiB,reserve:20*m.GiB,cacheHours:24,autoClean:true,reuse:true,
+ rate:24*m.MiB,range:4*m.MiB,galleryWait:0}
+ return {revision:1,values,defaults:values,pending:false,damaged:false,cpuList:'0-17,40-57',maxThreads:36,
+ affinity:true,shared:false,coordinator:false,acceleration:false,hardware:[],disks:['default'],heif:true,encoders:['libx264'],filter:false,grant:['encoding'],reason:''}
+}
+test('policy presets follow available CPUs and custom values survive detection',()=>{
+ assert.equal(m.cpuLimit('0-17,40-57',36),36)
+ assert.equal(m.cpuLimit('2-9,40',36),9)
+ assert.equal(m.cpuLimit('2-9,40',4),4)
+ assert.deepEqual(m.preset('balanced',36),{threads:18,encodeThreads:18,maxLoad:75})
+ assert.equal(m.preset('eco',1).threads,1)
+ assert.equal(m.selectedTier(samplePolicy().values,36),'custom')
+ for(const key of m.tiers) assert.equal(m.selectedTier({...samplePolicy().values,...m.preset(key,7)},7),key)
+})
+test('assessment, automatic compression and mixed legacy types',()=>{
+ const jobs=m.updateKinds(['preview'],'automatic_encoding',true)
+ assert.deepEqual(jobs,['assessment','automatic_encoding','preview'])
+ assert.deepEqual(m.updateKinds(jobs,'assessment',false),['preview'])
+ for(const v of [['encoding'],['verification','assessment'],['heif']])assert.equal(m.filterNeeded(v),true)
+ for(const v of [[],m.kinds,['preview','heif'],['verification','preview']])assert.equal(m.filterNeeded(v),false)
+})
+test('all six settings sections use translated Server controls and respect deployment',()=>{
+ const policy=samplePolicy()
+ for(const labels of Object.values(m.words)) {
+   const vars=s=>(s.match(/\{\w+\}/g)||[]).sort()
+   for(const text of labels)assert.deepEqual(vars(text),vars(labels[0]))
+ }
+ for(const lang of m.locales){
+  const t=m.translator(lang)
+  for(const [i,section] of m.sections.entries()){
+   const html=m.layout('settings',{...view,policy,section},{...lib,remote:true},lang,'dark').replaceAll('&amp;', '&')
+   const title=['policyTasks','policyThreads','gpuPolicy','diskPolicy','policyTraffic','probeTitle'][i]
+   assert.ok(html.includes(t(title)),title)
+   assert.ok(html.includes(t('policySave')))
+   assert.ok(!html.includes('style='))
+   assert.ok(!html.includes('undefined'))
+   for(const k of m.sections)assert.ok(m.words['section_'+k]&&html.includes(t('section_'+k)))
+   if(section==='connection')for(const k of m.kinds)assert.ok(html.includes(t(k)))
+   if(section==='acceleration')assert.ok(html.includes(t('noGPU'))&&html.includes('<fieldset disabled=""'))
+   if(section==='advanced')assert.ok(html.includes(t('exportChecks')))
+   const damaged=m.layout('settings',{...view,policy:{...policy,damaged:true},section},lib,lang,'light')
+   assert.ok(damaged.includes(t('policy_damaged')))
+  }
+ }
+})
+test('diagnostic export is an allowlist with no host or credential details',()=>{
+ const policy=samplePolicy()
+ const sensitive='secret-identifier'
+ policy.values.disk=sensitive
+ policy.hardware=[{name:sensitive}]
+ policy.serverURL='https://invalid.example/'
+ policy.values.credential=sensitive
+ const report=m.diagnostic(policy,{tools:true})
+ assert.equal(report.checks.tools,true)
+ assert.doesNotMatch(JSON.stringify(report),/secret-identifier|privateAlias|invalid\.example/)
 })

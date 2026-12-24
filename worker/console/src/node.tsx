@@ -5,8 +5,10 @@ import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } 
 import { Refresh, OpenNAS, type Controls } from './shell'
 import { Copy, Running } from './tasks'
 import type { T } from './text'
+import type { Section } from './policy-model'
 
 type NodeProps = Controls & {
+  configure?: (target: Section) => void
   view: View
   lib?: Library
   lang: string
@@ -241,31 +243,64 @@ function Resources({ node, t, lang }: { node: NodeSnapshot; t: T; lang: string }
   )
 }
 
-function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
-  const groups: [string, [string, string][]][] = [
+function Capabilities({
+  node: v,
+  t,
+  configure,
+}: {
+  node: NodeSnapshot
+  t: T
+  configure?: NodeProps['configure']
+}) {
+  const groups: [string, Section, [string, string][]][] = [
     [
       'capGroupCompute',
+      'compute',
       [
         ['FFmpeg', v.tool],
         [t('decoder'), String(v.threads)],
         [t('processCpu'), v.cpus || '—'],
         [t('cpuQuota'), v.system.limits?.milliCpu ? String(v.system.limits.milliCpu / 1000) + ' CPU' : '—'],
         [t('encoder'), v.encoders.join(' · ') || '—'],
+        ...(v.encodeThreads ? [[t('threadCap'), String(v.encodeThreads)] as [string, string]] : []),
+      ],
+    ],
+    [
+      'section_acceleration',
+      'acceleration',
+      [
         ['NVENC', v.gpu ? v.gpu + (v.gpuCQ != null ? ' · CQ ' + v.gpuCQ : '') : t('disabled')],
-        ['HEIC / HEIF', t(v.heif ? 'enabled' : 'disabled')],
+        [
+          t('memoryGPU'),
+          v.system.adapters?.length
+            ? v.system.adapters.map((a) => bytes(a.total ?? undefined)).join(' · ')
+            : '—',
+        ],
       ],
     ],
     [
       'capGroupStorage',
+      'storage',
       [
         [t('disk'), bytes(v.free)],
         [t('quota'), bytes(v.quota)],
         [t('reserve'), bytes(v.reserve)],
+        [t('retention'), v.cacheHours != null ? v.cacheHours + ' h' : '—'],
+      ],
+    ],
+    [
+      'section_transfer',
+      'transfer',
+      [
         [t('transferRate'), v.rate ? bytes(v.rate) + '/s' : '—'],
+        [t('blockSize'), bytes(v.range)],
+        [t('pollTime'), v.galleryWait != null ? v.galleryWait + ' s' : '—'],
+        ['HEIC / HEIF', t(v.heif ? 'enabled' : 'disabled')],
       ],
     ],
     [
       'capGroupMemory',
+      'compute',
       [
         [t('processRam'), bytes(v.system.limits?.memoryBytes)],
         [t('ramHeadroom'), bytes(v.system.limits?.remainingBytes)],
@@ -285,9 +320,16 @@ function Capabilities({ node: v, t }: { node: NodeSnapshot; t: T }) {
         </div>
       </div>
       <div className="settings-card-body cap-groups">
-        {groups.map(([groupKey, items]) => (
+        {groups.map(([groupKey, target, items]) => (
           <div key={groupKey} className="cap-group">
-            <h4 className="cap-group-title">{t(groupKey)}</h4>
+            <div className="policy-heading">
+              <h4 className="cap-group-title">{t(groupKey)}</h4>
+              {configure && (
+                <button type="button" className="text-button" onClick={() => configure(target)}>
+                  {t('policyConfigure')}
+                </button>
+              )}
+            </div>
             <div className="settings-grid-two">
               {items.map(([key, value]) => (
                 <div key={key} className="settings-info-strip">
@@ -353,8 +395,7 @@ function ManagedPresets({
                   <div className="managed-preset-meta">
                     {presetFields.map((key) => (
                       <span key={key} className="settings-card-desc">
-                        {t(key)}:{' '}
-                        {s[key] || t(key === 'keyframe_interval_seconds' ? 'default' : 'unlimited')}
+                        {t(key)}: {s[key] || t(key === 'keyframe_interval_seconds' ? 'default' : 'unlimited')}
                       </span>
                     ))}
                   </div>
@@ -372,7 +413,7 @@ function ManagedPresets({
   )
 }
 
-export function Node({ view, lib, t, lang, refresh, loading, online }: NodeProps) {
+export function Node({ configure, view, lib, t, lang, refresh, loading, online }: NodeProps) {
   const [picked, choose] = useState('local')
   const nodes = nodeList(view)
   const node = pickNode(nodes, picked)
@@ -403,6 +444,12 @@ export function Node({ view, lib, t, lang, refresh, loading, online }: NodeProps
           </div>
         </div>
         <div className="settings-hero-input-row">
+          {local && configure && (
+            <button type="button" className="button" onClick={() => configure('connection')}>
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              {t('policyConfigure')}
+            </button>
+          )}
           <Refresh {...{ t, loading, refresh }} />
           <OpenNAS home={view.home} t={t} />
         </div>
@@ -411,7 +458,7 @@ export function Node({ view, lib, t, lang, refresh, loading, online }: NodeProps
         <>
           <Resources key={node.id} node={node} t={t} lang={lang} />
           {!local && <Running view={{ now: view.now, running: node.running }} t={t} remote={true} />}
-          <Capabilities node={node} t={t} />
+          <Capabilities node={node} t={t} configure={local ? configure : undefined} />
         </>
       )}
       {local && lib?.remote && (

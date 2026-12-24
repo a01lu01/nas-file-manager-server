@@ -1,0 +1,635 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  Check,
+  ChevronRight,
+  FileCheck2,
+  History as HistoryIcon,
+  Image,
+  ListTodo,
+  Search,
+  Terminal,
+  Trash2,
+  Video,
+  X,
+} from "lucide-react";
+import {
+  bytes,
+  elapsed,
+  filterHistory,
+  isAttention,
+  matchesGroup,
+  percent,
+  phaseBreakdown,
+  phases,
+  rowState,
+  savings,
+  shortDuration,
+  stamp,
+  type Group,
+} from "./model";
+import { Copy, Empty, Modal } from "./shell";
+import type { T } from "./i18n";
+import type { ActivityRow, LogEntry, SidecarStatus } from "./types";
+
+const recentLimit = 3;
+
+function kindIcon(row: ActivityRow) {
+  return row.kind === "encoding" ? Video : ["preview", "heif"].includes(row.kind) ? Image : FileCheck2;
+}
+
+function TaskStatus({ row, t, showHint = false }: { row: ActivityRow; t: T; showHint?: boolean }) {
+  const st = rowState(row);
+  const label = st === "decoded" && row.readback ? "returned" : st;
+  const tone = isAttention(row) ? "failed" : st === "running" ? "running" : "completed";
+  return (
+    <span className={"status status-" + tone} title={showHint && row.reason ? t(row.reason) : undefined}>
+      {t(label)}
+    </span>
+  );
+}
+
+function Savings({ row, t, compact = false }: { row: ActivityRow; t: T; compact?: boolean }) {
+  const value = savings(row);
+  if (value === null) return <>—</>;
+  const full = `${bytes(row.source)} → ${bytes(row.output)}`;
+  const badge = (
+    <span className={value < 0 ? "tasks-row-error" : "tasks-savings-badge"} title={compact ? full : undefined}>
+      {t(value < 0 ? "increase" : "savedAmount")} {Math.abs(value).toFixed(1)}%
+    </span>
+  );
+  if (compact) return badge;
+  return (
+    <>
+      {full} {badge}
+    </>
+  );
+}
+
+export function Running({
+  status,
+  now,
+  t,
+  openSettings,
+}: {
+  status: SidecarStatus | null;
+  now: number;
+  t: T;
+  openSettings?: () => void;
+}) {
+  const rows = status?.worker?.activity.running ?? [];
+  const running = Boolean(status?.running);
+  const paused = running && status?.worker?.intake.mode === "paused";
+  const ready = running && status?.worker?.intake.state === "ready" && !paused;
+
+  return (
+    <section className="tasks-card" aria-label={t("current")}>
+      <div className="tasks-toolbar">
+        <div className="tasks-type-cell">
+          <ListTodo size={17} aria-hidden="true" />
+          <div className="tasks-type-meta">
+            <strong>{t("current")}</strong>
+          </div>
+        </div>
+      </div>
+
+      {!rows.length && (
+        <div className="idle-panel">
+          <Empty>{t("idle")}</Empty>
+          {!running ? (
+            <div className="idle-status is-paused">
+              <span>{t("idleStopped")}</span>
+            </div>
+          ) : paused ? (
+            <div className="idle-status is-paused">
+              <span>{t("idlePaused")}</span>
+              {openSettings && (
+                <button type="button" className="button" onClick={openSettings}>
+                  {t("openIntake")}
+                </button>
+              )}
+            </div>
+          ) : ready ? (
+            <p className="idle-status">{t("idleReady")}</p>
+          ) : null}
+        </div>
+      )}
+
+      {rows.map((row) => {
+        const Icon = kindIcon(row);
+        const pct = percent(row);
+        const exec = row.execution;
+        const mode = exec?.encode_backend;
+        const modeText = mode
+          ? mode === "cpu"
+            ? "CPU"
+            : mode + (exec?.gpu_cq != null ? " CQ " + exec.gpu_cq : "")
+          : null;
+        return (
+          <article key={row.key} className="task-row">
+            <div className="task-icon">
+              <Icon size={21} aria-hidden="true" />
+            </div>
+            <div className="task-body">
+              <div className="task-heading">
+                <strong>
+                  {t(row.kind)} · {row.id.slice(0, 8)}
+                </strong>
+                <span className="status status-running">
+                  {t(row.phase)}
+                  {pct !== null ? " " + pct + "%" : ""}
+                </span>
+                {row.started ? (
+                  <span className="tasks-time-cell">
+                    {t("elapsed")} {elapsed(now - row.started)}
+                  </span>
+                ) : null}
+              </div>
+              <p className="task-path">
+                {[row.node, row.source && row.source > 0 ? bytes(row.source) : null, row.profile?.name, modeText]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <progress aria-label={t(row.phase)} max={100} value={pct ?? undefined} />
+              <div className="task-details">
+                {phases(row).map((step, i) => {
+                  const current = step === row.phase;
+                  const spent = row.spent ?? {};
+                  const done = Object.hasOwn(spent, step) && !current;
+                  const spentMs = spent[step];
+                  return (
+                    <span key={step}>
+                      {i > 0 ? " → " : ""}
+                      <span
+                        aria-current={current ? "step" : undefined}
+                        className={current ? "status status-running" : done ? "status status-completed" : "muted"}
+                      >
+                        {done && <Check size={12} aria-hidden="true" />}
+                        {t(step)}
+                        {done && spentMs > 0 ? " " + shortDuration(spentMs) : ""}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function Details({
+  row,
+  t,
+  lang,
+  close,
+}: {
+  row: ActivityRow;
+  t: T;
+  lang: string;
+  close: () => void;
+}) {
+  const exec = row.execution;
+  const segments = phaseBreakdown(row.spent);
+  return (
+    <Modal title={t(row.kind)} t={t} onClose={close}>
+      <dl className="tasks-detail-list">
+        <Detail label={t("id")}>
+          <Copy value={row.id} t={t} />
+        </Detail>
+        {row.node && <Detail label={t("node")}>{row.node}</Detail>}
+        <Detail label={t("result")}>
+          <TaskStatus row={row} t={t} />
+        </Detail>
+        {row.reason && <Detail label={t("reason")}>{t(row.reason)}</Detail>}
+        {row.started ? <Detail label={t("started")}>{stamp(row.started, lang)}</Detail> : null}
+        {row.ended || row.updated ? (
+          <Detail label={t("ended")}>{stamp(row.ended ?? row.updated, lang)}</Detail>
+        ) : null}
+        {row.source ? <Detail label={t("input")}>{bytes(row.source)}</Detail> : null}
+        {!!row.reusedBytes && <Detail label={t("localReuse")}>{bytes(row.reusedBytes)}</Detail>}
+        {!!row.output && <Detail label={t("output")}>{bytes(row.output)}</Detail>}
+        {row.readback && (
+          <Detail label={t("saved")}>
+            <Savings row={row} t={t} />
+          </Detail>
+        )}
+        {row.profile && (
+          <>
+            <Detail label={t("profile")}>{row.profile.name}</Detail>
+            <Detail label={t("revision")}>
+              <Copy value={row.profile.revision} t={t} />
+            </Detail>
+          </>
+        )}
+        {exec?.encode_backend && (
+          <Detail label={t("backend")}>
+            {[
+              exec.encode_backend,
+              exec.encode_backend_version,
+              exec.encode_preset,
+              exec.gpu_cq != null ? "CQ " + exec.gpu_cq : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Detail>
+        )}
+        {exec?.encode_fallback && <Detail label={t("fallback")}>{t(exec.encode_fallback)}</Detail>}
+        <Detail label={t("elapsedBreakdown")}>
+          {!segments.length ? (
+            "—"
+          ) : (
+            <div className="phase-breakdown">
+              <svg
+                className="phase-bar"
+                viewBox="0 0 100 10"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label={t("phaseTimeline")}
+              >
+                {segments.map((seg, i) => (
+                  <rect
+                    key={seg.phase}
+                    className={"phase-seg phase-seg-" + (i % 6)}
+                    x={seg.x}
+                    y="0"
+                    width={Math.max(0.5, seg.pct)}
+                    height="10"
+                  />
+                ))}
+              </svg>
+              <div className="phase-legend">
+                {segments.map((seg, i) => (
+                  <span key={seg.phase} className="phase-legend-item">
+                    <span className={"phase-swatch phase-seg-" + (i % 6)} aria-hidden="true" />
+                    <span>
+                      {t(seg.phase)} · {seg.ms < 1000 ? seg.ms + " ms" : elapsed(seg.ms)} (
+                      {Math.round(seg.pct)}%)
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </Detail>
+      </dl>
+      <div className="modal-actions">
+        <button type="button" className="button" onClick={close}>
+          {t("close")}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+const defaultFilters = { q: "", state: "", days: "0" };
+
+export function HistoryTable({
+  items,
+  now,
+  t,
+  lang,
+  all,
+  group = "all",
+  reset,
+}: {
+  items: ActivityRow[];
+  now: number;
+  t: T;
+  lang: string;
+  all?: () => void;
+  group?: Group;
+  reset?: () => void;
+}) {
+  const [selected, pick] = useState<ActivityRow>();
+  const [filters, set] = useState(defaultFilters);
+  const [size, resize] = useState(10);
+  const [page, index] = useState(0);
+
+  useEffect(() => index(0), [group]);
+
+  function filter(key: keyof typeof defaultFilters, value: string) {
+    set({ ...filters, [key]: value });
+    index(0);
+  }
+  function clear() {
+    set(defaultFilters);
+    index(0);
+    reset?.();
+  }
+
+  const base = all ? items.slice(0, recentLimit) : items;
+  const subset = base.filter((r) => matchesGroup(r, group));
+  const rows = filterHistory(subset, filters.q, filters.state, Number(filters.days), now);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const at = Math.min(pages - 1, page);
+  const states = Array.from(new Set([...base.map((r) => rowState(r)), filters.state].filter(Boolean)));
+  const filtered =
+    group !== "all" ||
+    Object.keys(defaultFilters).some(
+      (k) => filters[k as keyof typeof defaultFilters] !== defaultFilters[k as keyof typeof defaultFilters]
+    );
+
+  return (
+    <section className="tasks-card" aria-label={t(all ? "recent" : "history")}>
+      {all ? (
+        <button type="button" className="tasks-toolbar tasks-toolbar-btn" onClick={all}>
+          <div className="tasks-type-cell">
+            <HistoryIcon size={17} aria-hidden="true" />
+            <div className="tasks-type-meta">
+              <strong>{t("recent")}</strong>
+            </div>
+          </div>
+          <ChevronRight size={16} className="dash-card-chevron" aria-hidden="true" />
+        </button>
+      ) : (
+        <div className="tasks-toolbar">
+          <label className="tasks-filter-field is-search">
+            <span>{t("find")}</span>
+            <div className="tasks-search-box">
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                placeholder={t("search")}
+                value={filters.q}
+                onChange={(e) => filter("q", e.target.value)}
+              />
+              {filters.q && (
+                <button
+                  type="button"
+                  className="icon-button tasks-search-clear"
+                  aria-label={t("clearSearch")}
+                  onClick={() => filter("q", "")}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </label>
+          <label className="tasks-filter-field">
+            <span>{t("result")}</span>
+            <select value={filters.state} onChange={(e) => filter("state", e.target.value)}>
+              <option value="">{t("states")}</option>
+              {states.map((s) => (
+                <option key={s} value={s}>
+                  {t(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="tasks-filter-field">
+            <span>{t("period")}</span>
+            <select value={filters.days} onChange={(e) => filter("days", e.target.value)}>
+              {["anytime", "day", "week", "month"].map((d, i) => (
+                <option key={d} value={[0, 1, 7, 30][i]}>
+                  {t(d)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="tasks-toolbar-actions">
+            <button type="button" className="button" disabled={!filtered} onClick={clear}>
+              {t("reset")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {rows.length ? (
+        <div className="tasks-table-wrap">
+          <table className="tasks-table">
+            <thead>
+              <tr>
+                {["task", "result", "elapsed", "saved", "ended", "operations"].map((k) => (
+                  <th
+                    className={k === "ended" || k === "operations" ? "tasks-col-center" : undefined}
+                    key={k}
+                  >
+                    {t(k)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(at * size, (at + 1) * size).map((row) => {
+                const Icon = kindIcon(row);
+                const durationMs =
+                  row.started && (row.ended ?? row.updated) ? (row.ended ?? row.updated ?? now) - row.started : 0;
+                return (
+                  <tr key={row.key} className={isAttention(row) ? "is-attention-row" : undefined}>
+                    <td>
+                      <div className="tasks-type-cell">
+                        <span className="tasks-type-icon" title={t(row.kind)} aria-label={t(row.kind)}>
+                          <Icon size={16} aria-hidden="true" />
+                        </span>
+                        <button
+                          type="button"
+                          className="desktop-task-id"
+                          onClick={() => pick(row)}
+                          title={t(row.kind) + " · " + row.id}
+                          aria-label={t("detail") + " " + row.id}
+                        >
+                          {row.id.slice(0, 8)}
+                        </button>
+                      </div>
+                    </td>
+                    <td data-label={t("result")}>
+                      <TaskStatus row={row} t={t} showHint />
+                    </td>
+                    <td data-label={t("elapsed")} className="tasks-num-cell">
+                      {durationMs > 0 ? elapsed(durationMs) : "—"}
+                    </td>
+                    <td data-label={t("saved")}>
+                      <Savings row={row} t={t} compact />
+                    </td>
+                    <td data-label={t("ended")} className="tasks-time-cell tasks-col-center">
+                      {stamp(row.ended ?? row.updated, lang)}
+                    </td>
+                    <td data-label={t("operations")} className="tasks-actions-cell tasks-col-center">
+                      <div className="tasks-row-actions is-single">
+                        <button type="button" className="button" onClick={() => pick(row)}>
+                          {t("details")}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : filtered ? (
+        <div className="tasks-empty-filtered">
+          <p>{t("nomatch")}</p>
+          <button type="button" className="button" onClick={clear}>
+            {t("reset")}
+          </button>
+        </div>
+      ) : (
+        <Empty>{t("none")}</Empty>
+      )}
+
+      {!all && rows.length > 0 && (
+        <div className="tasks-pagination">
+          <div className="tasks-pagination-info">
+            {t("range", {
+              start: at * size + 1,
+              end: Math.min(rows.length, (at + 1) * size),
+              total: rows.length,
+            })}
+          </div>
+          <div className="tasks-pagination-controls">
+            <label className="tasks-pagesize-label">
+              {t("pagesize")}
+              <select
+                value={size}
+                onChange={(e) => {
+                  resize(Number(e.target.value));
+                  index(0);
+                }}
+              >
+                {[10, 20, 50].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <div className="tasks-page-buttons">
+              <button type="button" className="button" disabled={!at} onClick={() => index(at - 1)}>
+                {t("previous")}
+              </button>
+              <span className="tasks-page-indicator">
+                {at + 1} / {pages}
+              </span>
+              <button
+                type="button"
+                className="button"
+                disabled={at + 1 >= pages}
+                onClick={() => index(at + 1)}
+              >
+                {t("next")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selected && <Details row={selected} t={t} lang={lang} close={() => pick(undefined)} />}
+    </section>
+  );
+}
+
+export function HistoryPage({
+  status,
+  logs,
+  now,
+  t,
+  lang,
+  onClearLogs,
+}: {
+  status: SidecarStatus | null;
+  logs: LogEntry[];
+  now: number;
+  t: T;
+  lang: string;
+  onClearLogs: () => void;
+}) {
+  const [group, choose] = useState<Group>("all");
+  const [tab, setTab] = useState<"records" | "logs">("records");
+  const items = status?.worker?.activity.history ?? [];
+  const cards: [Group, string, string][] = [
+    ["all", "allRecords", ""],
+    ["checked", "checked", "is-running"],
+    ["attention", "attention", "is-attention"],
+    ["completed", "completed", "is-done"],
+  ];
+
+  return (
+    <section className="tasks-page" aria-label={t("history")}>
+      <div className="desktop-tabbar">
+        <div className="tasks-tabs" role="tablist" aria-label={t("history")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "records"}
+            className={"tasks-tab" + (tab === "records" ? " active" : "")}
+            onClick={() => setTab("records")}
+          >
+            <HistoryIcon size={15} aria-hidden="true" />
+            <span>{t("tabHistoryRecords")}</span>
+            <span className="tasks-tab-pill">{items.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "logs"}
+            className={"tasks-tab" + (tab === "logs" ? " active" : "")}
+            onClick={() => setTab("logs")}
+          >
+            <Terminal size={15} aria-hidden="true" />
+            <span>{t("tabRuntimeLogs")}</span>
+            <span className="tasks-tab-pill">{logs.length}</span>
+          </button>
+        </div>
+        {tab === "records" && (
+          <div className="desktop-tabbar-right">
+            <div className="desktop-kpi-pills" role="group" aria-label={t("result")}>
+              {cards.map(([key, label, style]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={"desktop-kpi-pill " + style + (group === key ? " is-active" : "")}
+                  aria-pressed={group === key}
+                  onClick={() => choose(group === key ? "all" : key)}
+                >
+                  <span>{t(label)}</span>
+                  <strong>{items.filter((row) => matchesGroup(row, key)).length}</strong>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {tab === "records" ? (
+        <HistoryTable items={items} now={now} t={t} lang={lang} group={group} reset={() => choose("all")} />
+      ) : (
+        <section className="settings-card" aria-label={t("logsTitle")}>
+          <div className="settings-card-header">
+            <div className="settings-card-title">
+              <Terminal size={18} aria-hidden="true" />
+              <h3>
+                {t("logsTitle")} <span className="settings-count-pill">{logs.length}</span>
+              </h3>
+            </div>
+            <button type="button" className="button" disabled={!logs.length} onClick={onClearLogs}>
+              <Trash2 size={14} aria-hidden="true" />
+              {t("clearLogs")}
+            </button>
+          </div>
+          <div className="settings-card-body">
+            <div className="desktop-log-box is-full">
+              {!logs.length
+                ? t("logsEmpty")
+                : logs
+                    .map(
+                      (entry) =>
+                        `[${new Date(entry.ts).toLocaleTimeString(lang, { hour12: false })}] [${entry.stream}] ${entry.line}`
+                    )
+                    .join("\n")}
+            </div>
+          </div>
+        </section>
+      )}
+    </section>
+  );
+}

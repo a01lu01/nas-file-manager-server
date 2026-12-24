@@ -1,31 +1,66 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { t } from "./i18n";
+import { useCallback, useEffect, useState } from "react";
+import {
+  chooseDirectory,
+  clearLogs,
+  getConfig,
+  getLogs,
+  getStatus,
+  parsePairingCode,
+  runDoctor,
+  saveConfig,
+  setIntakeMode,
+  startWorker,
+  stopWorker,
+} from "./bridge";
+import { translator } from "./i18n";
+import { applyTheme, initialTheme } from "./model";
+import { NoticeBar, Shell } from "./shell";
+import { Dashboard } from "./dashboard";
+import { HistoryPage } from "./history";
+import { HostPage } from "./host";
+import { SettingsPage } from "./settings";
 import type {
   DesktopConfigView,
   DoctorReport,
+  IntakeMode,
   Locale,
   LogEntry,
-  ParsedPairingCode,
+  Page,
   SidecarStatus,
+  Theme,
 } from "./types";
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "-";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let value = bytes;
-  let idx = 0;
-  while (value >= 1024 && idx < units.length - 1) {
-    value /= 1024;
-    idx++;
+const prefPrefix = "nfm.desktop.";
+
+function initialLocale(): Locale {
+  try {
+    const saved = localStorage.getItem(prefPrefix + "lang");
+    if (saved === "zh-CN" || saved === "zh-TW" || saved === "en") return saved;
+  } catch {
+    /* Optional preference */
   }
-  return `${value.toFixed(value >= 100 || idx === 0 ? 0 : 1)} ${units[idx]}`;
+  const nav = (typeof navigator !== "undefined" ? navigator.language : "").toLowerCase();
+  if (/^zh-(tw|hk|hant|mo)/.test(nav)) return "zh-TW";
+  return nav.startsWith("zh") ? "zh-CN" : "en";
+}
+
+function loadInitialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem(prefPrefix + "theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    /* Optional preference */
+  }
+  return initialTheme();
 }
 
 export default function App() {
-  const [locale, setLocale] = useState<Locale>("zh-CN");
-  const ui = t(locale);
+  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [theme, setTheme] = useState<Theme>(loadInitialTheme);
+  const [page, setPage] = useState<Page>("dashboard");
+  const [hostTab, setHostTab] = useState<"telemetry" | "doctor">("telemetry");
+  const [settingsTab, setSettingsTab] = useState<"conn" | "runtime" | "appearance">("conn");
+  const t = translator(locale);
 
   const [cfg, setCfg] = useState<DesktopConfigView>({
     server_url: "",
@@ -41,114 +76,133 @@ export default function App() {
     custom_ffprobe: "",
   });
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [pairInput, setPairInput] = useState("");
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<SidecarStatus | null>(null);
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    applyTheme(theme);
+    document.title = t(page) + " · NFM Media";
+    try {
+      localStorage.setItem(prefPrefix + "lang", locale);
+      localStorage.setItem(prefPrefix + "theme", theme);
+    } catch {
+      /* Optional preference */
+    }
+  }, [locale, theme, page, t]);
+
+  const loadCfg = useCallback(async () => {
+    const data = await getConfig();
+    setCfg(data);
+    setDirty(false);
+  }, []);
+
+  const refreshRuntime = useCallback(async () => {
+    try {
+      const [s, l] = await Promise.all([getStatus(), getLogs()]);
+      setStatus(s);
+      setLogs(l);
+      setNow(s.worker?.activity.now || Date.now());
+    } catch {
+      // 忽略瞬时轮询错误
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCfg();
+    void refreshRuntime();
+    const timer = window.setInterval(() => {
+      void refreshRuntime();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [loadCfg, refreshRuntime]);
+
+  const persistForm = async (override?: { cfg?: DesktopConfigView; apiKey?: string }) => {
+    const nextCfg = override?.cfg ?? cfg;
+    const nextKey = override?.apiKey !== undefined ? override.apiKey : apiKeyInput;
+    await saveConfig({
+      server_url: nextCfg.server_url.trim(),
+      server_instance: nextCfg.server_instance.trim(),
+      node_id: nextCfg.node_id.trim(),
+      node_label: nextCfg.node_label.trim(),
+      work_dir: nextCfg.work_dir.trim(),
+      threads: Number(nextCfg.threads) || 0,
+      quota_gib: Math.max(8, Number(nextCfg.quota_gib) || 64),
+      auto_start: nextCfg.auto_start,
+      api_key: nextKey.trim() ? nextKey.trim() : undefined,
+      custom_ffmpeg: nextCfg.custom_ffmpeg.trim(),
+      custom_ffprobe: nextCfg.custom_ffprobe.trim(),
+    });
+    setApiKeyInput("");
+    await loadCfg();
+  };
 
   const updateCfg = (patch: Partial<DesktopConfigView>) => {
     setCfg((prev) => ({ ...prev, ...patch }));
     setDirty(true);
   };
 
-  const loadConfig = async () => {
-    const data = await invoke<DesktopConfigView>("get_config");
-    setCfg(data);
-    setDirty(false);
+  const handleParsePair = async (code: string) => {
+    setNotice(null);
+    const parsed = await parsePairingCode(code);
+    setCfg((prev) => ({
+      ...prev,
+      server_url: parsed.url,
+      server_instance: parsed.instance_id,
+      node_id: parsed.node_id,
+      node_label: parsed.label || prev.node_label,
+    }));
+    setApiKeyInput(parsed.key);
+    setDirty(true);
+    setNotice({ kind: "ok", text: t("pairOk") });
   };
 
-  const refreshRuntime = async () => {
+  const handleQuickPairAndStart = async (code: string) => {
+    setBusy(true);
+    setNotice(null);
     try {
-      const [s, l] = await Promise.all([
-        invoke<SidecarStatus>("get_status"),
-        invoke<LogEntry[]>("get_logs"),
-      ]);
-      setStatus(s);
-      setLogs(l);
-    } catch {
-      // 忽略瞬时轮询错误
-    }
-  };
-
-  useEffect(() => {
-    void loadConfig();
-    void refreshRuntime();
-    const timer = window.setInterval(() => {
-      void refreshRuntime();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const persistCurrentForm = async () => {
-    await invoke("save_config", {
-      input: {
-        server_url: cfg.server_url.trim(),
-        server_instance: cfg.server_instance.trim(),
-        node_id: cfg.node_id.trim(),
-        node_label: cfg.node_label.trim(),
-        work_dir: cfg.work_dir.trim(),
-        threads: Number(cfg.threads) || 0,
-        quota_gib: Math.max(8, Number(cfg.quota_gib) || 64),
-        auto_start: cfg.auto_start,
-        api_key: apiKeyInput.trim() ? apiKeyInput.trim() : undefined,
-        custom_ffmpeg: cfg.custom_ffmpeg.trim(),
-        custom_ffprobe: cfg.custom_ffprobe.trim(),
-      },
-    });
-    setApiKeyInput("");
-    await loadConfig();
-  };
-
-  const handleParsePair = async () => {
-    if (!pairInput.trim()) return;
-    setBanner(null);
-    try {
-      const parsed = await invoke<ParsedPairingCode>("parse_pairing_code", {
-        code: pairInput.trim(),
-      });
-      setCfg((prev) => ({
-        ...prev,
+      const parsed = await parsePairingCode(code);
+      const nextCfg: DesktopConfigView = {
+        ...cfg,
         server_url: parsed.url,
         server_instance: parsed.instance_id,
         node_id: parsed.node_id,
-        node_label: parsed.label || prev.node_label,
-      }));
-      setApiKeyInput(parsed.key);
-      setPairInput("");
-      setDirty(true);
-      setBanner({ kind: "ok", text: ui.pairOk });
+        node_label: parsed.label || cfg.node_label,
+      };
+      await persistForm({ cfg: nextCfg, apiKey: parsed.key });
+      await startWorker();
+      await refreshRuntime();
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
+      throw err;
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleChooseWorkDir = async () => {
-    setBanner(null);
+    setNotice(null);
     try {
-      const selected = await openDialog({
-        directory: true,
-        multiple: false,
-        defaultPath: cfg.work_dir.trim() || undefined,
-      });
-      if (typeof selected === "string" && selected.trim()) {
-        updateCfg({ work_dir: selected.trim() });
-      }
+      const selected = await chooseDirectory(cfg.work_dir.trim() || undefined);
+      if (selected) updateCfg({ work_dir: selected });
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
     }
   };
 
   const handleSave = async () => {
     setBusy(true);
-    setBanner(null);
+    setNotice(null);
     try {
-      await persistCurrentForm();
-      setBanner({ kind: "ok", text: ui.savedOk });
+      await persistForm();
+      setNotice({ kind: "ok", text: t("savedOk") });
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
     } finally {
       setBusy(false);
     }
@@ -156,16 +210,16 @@ export default function App() {
 
   const handleStart = async () => {
     setBusy(true);
-    setBanner(null);
+    setNotice(null);
     try {
-      // UX-1：点击启动前自动校验并保存当前表单与凭据，避免直接读取磁盘旧配置报错。
+      // UX-1：启动前自动校验并保存表单与钥匙串凭据，避免读磁盘旧配置报错。
       if (dirty || apiKeyInput.trim() !== "" || !cfg.has_api_key) {
-        await persistCurrentForm();
+        await persistForm();
       }
-      await invoke("start_worker");
+      await startWorker();
       await refreshRuntime();
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
     } finally {
       setBusy(false);
     }
@@ -173,26 +227,25 @@ export default function App() {
 
   const handleStop = async () => {
     setBusy(true);
-    setBanner(null);
+    setNotice(null);
     try {
-      await invoke("stop_worker");
+      await stopWorker();
       await refreshRuntime();
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleToggleIntake = async () => {
-    const mode = status?.worker?.intake.mode === "paused" ? "auto" : "paused";
+  const handleSetIntake = async (mode: IntakeMode) => {
     setBusy(true);
-    setBanner(null);
+    setNotice(null);
     try {
-      await invoke("set_intake_mode", { mode });
+      await setIntakeMode(mode);
       await refreshRuntime();
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
     } finally {
       setBusy(false);
     }
@@ -200,342 +253,143 @@ export default function App() {
 
   const handleDoctor = async () => {
     setBusy(true);
-    setBanner(null);
+    setNotice(null);
     try {
-      // UX-1：若表单已填写 NAS 地址且存在未保存改动，先自动落盘再执行自检。
+      // UX-1：若已填写 NAS 地址且存在未保存改动，先自动落盘再执行自检。
       if (cfg.server_url.trim() && (dirty || apiKeyInput.trim() !== "")) {
-        await persistCurrentForm();
+        await persistForm();
       }
-      const report = await invoke<DoctorReport>("run_doctor");
+      const report = await runDoctor();
       setDoctor(report);
       if (!report.ok && report.error) {
-        setBanner({ kind: "err", text: report.error });
+        setNotice({ kind: "err", text: report.error });
       }
+      setHostTab("doctor");
+      setPage("host");
     } catch (err) {
-      setBanner({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: String(err) });
     } finally {
       setBusy(false);
     }
   };
 
   const handleClearLogs = async () => {
-    await invoke("clear_logs");
+    await clearLogs();
     setLogs([]);
   };
 
-  const isRunning = Boolean(status?.running);
-  const isPaused = status?.worker?.intake.mode === "paused";
-  let badgeClass = "badge";
-  let badgeText: string = ui.statusStopped;
-  if (status?.power_state === "sleeping") {
-    badgeClass = "badge warn";
-    badgeText = ui.statusSleeping;
-  } else if (status?.power_state === "cooldown") {
-    badgeClass = "badge warn";
-    badgeText = `${ui.statusCooldown} (${status.cooldown_remaining_secs}s)`;
-  } else if (isRunning && isPaused) {
-    badgeClass = "badge warn";
-    badgeText = ui.statusPaused;
-  } else if (isRunning) {
-    badgeClass = "badge ok";
-    badgeText = ui.statusRunning;
-  } else if (status?.last_error) {
-    badgeClass = "badge err";
-  }
-
-  const activeJobs = status?.worker?.activity.running ?? [];
-  const historyJobs = status?.worker?.activity.history ?? [];
-  const cpuVal = status?.worker?.system.cpu;
-  const cpuText = typeof cpuVal === "number" && Number.isFinite(cpuVal) ? `${cpuVal.toFixed(1)}%` : "-";
-  const connectedNodeName = status?.worker?.activity.node || "";
+  const configured = Boolean(cfg.server_url.trim() && cfg.has_api_key);
+  const running = Boolean(status?.running);
+  const nodeName = status?.worker?.activity.node || cfg.node_label || "desktop";
+  const runningCount = status?.worker?.activity.running.length ?? 0;
+  const openSettingsConn = () => {
+    setSettingsTab("conn");
+    setPage("settings");
+    window.scrollTo(0, 0);
+  };
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div>
-          <h1 className="brand-title">{ui.appTitle}</h1>
-          <p className="brand-sub">{ui.subtitle}</p>
-        </div>
-        <div className="topbar-right">
-          <span className={badgeClass}>{badgeText}</span>
-          <select
-            aria-label="Language"
-            value={locale}
-            onChange={(e) => setLocale(e.target.value as Locale)}
-            style={{ width: "auto" }}
-          >
-            <option value="zh-CN">简体中文</option>
-            <option value="zh-TW">繁體中文</option>
-            <option value="en">English</option>
-          </select>
-        </div>
-      </header>
+    <Shell
+      page={page}
+      go={(next) => {
+        setPage(next);
+        window.scrollTo(0, 0);
+      }}
+      t={t}
+      lang={locale}
+      serverUrl={cfg.server_url}
+      onOpenConnection={openSettingsConn}
+      nodeName={nodeName}
+      version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.2.0"}
+      status={status}
+      running={running}
+      runningCount={runningCount}
+      configured={configured}
+      intakeMode={status?.worker?.intake.mode}
+      lastError={status?.last_error}
+      busy={busy}
+      onStart={() => void handleStart()}
+      onStop={() => void handleStop()}
+    >
+      {notice && (
+        <NoticeBar kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />
+      )}
+      {status?.last_error && <NoticeBar kind="err" text={status.last_error} />}
 
-      {banner && <div className={`notice ${banner.kind}`}>{banner.text}</div>}
-      {status?.last_error && <div className="notice err">{status.last_error}</div>}
+      {page === "dashboard" && (
+        <Dashboard
+          cfg={cfg}
+          status={status}
+          now={now}
+          t={t}
+          lang={locale}
+          busy={busy}
+          onQuickPair={handleQuickPairAndStart}
+          openHistory={() => setPage("history")}
+          openHost={() => setPage("host")}
+          openSettings={openSettingsConn}
+        />
+      )}
 
-      <section className="card">
-        <h2>{ui.configTitle}</h2>
-        <div className="grid-2">
-          <div className="field full">
-            <label>{ui.pairLabel}</label>
-            <div className="row">
-              <input
-                type="text"
-                style={{ flex: 1 }}
-                placeholder={ui.pairPlaceholder}
-                value={pairInput}
-                onChange={(e) => setPairInput(e.target.value)}
-              />
-              <button className="btn" type="button" onClick={handleParsePair}>
-                {ui.pairApply}
-              </button>
-            </div>
-          </div>
+      {page === "history" && (
+        <HistoryPage
+          status={status}
+          logs={logs}
+          now={now}
+          t={t}
+          lang={locale}
+          onClearLogs={() => void handleClearLogs()}
+        />
+      )}
 
-          <div className="field">
-            <label>{ui.serverUrl}</label>
-            <input
-              type="text"
-              placeholder={ui.serverUrlPlaceholder}
-              value={cfg.server_url}
-              onChange={(e) => updateCfg({ server_url: e.target.value })}
-            />
-          </div>
+      {page === "host" && (
+        <HostPage
+          cfg={cfg}
+          status={status}
+          doctor={doctor}
+          tab={hostTab}
+          onTab={setHostTab}
+          t={t}
+          lang={locale}
+          busy={busy}
+          onDoctor={() => void handleDoctor()}
+        />
+      )}
 
-          <div className="field">
-            <label>{ui.apiKey}</label>
-            <input
-              type="password"
-              placeholder={cfg.has_api_key ? ui.apiKeySaved : ui.apiKeyPlaceholder}
-              value={apiKeyInput}
-              onChange={(e) => {
-                setApiKeyInput(e.target.value);
-                setDirty(true);
-              }}
-            />
-          </div>
-
-          <div className="field full">
-            <label>{ui.workDir}</label>
-            <div className="row">
-              <input
-                type="text"
-                readOnly
-                style={{ flex: 1 }}
-                value={cfg.work_dir || ui.workDirDefault}
-              />
-              <button className="btn" type="button" disabled={busy} onClick={handleChooseWorkDir}>
-                {ui.chooseFolder}
-              </button>
-              <button
-                className="btn"
-                type="button"
-                disabled={busy || !cfg.work_dir}
-                onClick={() => updateCfg({ work_dir: "" })}
-              >
-                {ui.resetDefault}
-              </button>
-            </div>
-          </div>
-
-          <div className="field">
-            <label>{ui.threads}</label>
-            <input
-              type="number"
-              min={0}
-              max={64}
-              value={cfg.threads}
-              onChange={(e) => updateCfg({ threads: Number(e.target.value) })}
-            />
-          </div>
-
-          <div className="field">
-            <label>{ui.quotaGib}</label>
-            <input
-              type="number"
-              min={8}
-              max={4096}
-              value={cfg.quota_gib}
-              onChange={(e) => updateCfg({ quota_gib: Number(e.target.value) })}
-            />
-          </div>
-        </div>
-
-        <div className="row" style={{ marginTop: 14, justifyContent: "space-between" }}>
-          <label className="row" style={{ cursor: "pointer", fontSize: 13 }}>
-            <input
-              type="checkbox"
-              checked={cfg.auto_start}
-              onChange={(e) => updateCfg({ auto_start: e.target.checked })}
-            />
-            {ui.autoStart}
-          </label>
-
-          <div className="row">
-            <button className="btn" disabled={busy} onClick={handleDoctor}>
-              {ui.runDoctor}
-            </button>
-            <button className="btn primary" disabled={busy} onClick={handleSave}>
-              {ui.saveConfig}
-            </button>
-            {!isRunning ? (
-              <button className="btn primary" disabled={busy} onClick={handleStart}>
-                {ui.startWorker}
-              </button>
-            ) : (
-              <>
-                <button className="btn" disabled={busy} onClick={handleToggleIntake}>
-                  {isPaused ? ui.resumeIntake : ui.pauseIntake}
-                </button>
-                <button className="btn danger" disabled={busy} onClick={handleStop}>
-                  {ui.stopWorker}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <h2>{ui.taskTitle}</h2>
-        <div className="stats">
-          <div className="stat-box">
-            <div className="stat-label">{ui.nodeState}</div>
-            <div className="stat-val">
-              {status?.worker ? `${status.worker.intake.state}${status.worker.intake.reason ? ` (${status.worker.intake.reason})` : ""}` : "-"}
-            </div>
-          </div>
-          <div className="stat-box">
-            <div className="stat-label">{ui.intakeMode}</div>
-            <div className="stat-val">{status?.worker?.intake.mode ?? "-"}</div>
-          </div>
-          <div className="stat-box">
-            <div className="stat-label">{ui.cpuUsage}</div>
-            <div className="stat-val">{cpuText}</div>
-          </div>
-          <div className="stat-box">
-            <div className="stat-label">{ui.diskSpace}</div>
-            <div className="stat-val">
-              {status?.worker ? `${formatBytes(status.worker.free)} / ${formatBytes(status.worker.quota)}` : "-"}
-            </div>
-          </div>
-          <div className="stat-box">
-            <div className="stat-label">{ui.memoryUsage}</div>
-            <div className="stat-val">
-              {status?.worker ? `${formatBytes(status.worker.system.available)} / ${formatBytes(status.worker.system.ram)}` : "-"}
-            </div>
-          </div>
-        </div>
-
-        {connectedNodeName ? (
-          <p className="brand-sub" style={{ marginBottom: 6 }}>
-            {ui.connectedNode}: <span className="mono">{connectedNodeName}</span>
-          </p>
-        ) : null}
-
-        {status?.worker?.encoders?.length ? (
-          <p className="brand-sub" style={{ marginBottom: 10 }}>
-            {ui.encoders}: <span className="mono">{status.worker.encoders.join(", ")}</span>
-          </p>
-        ) : null}
-
-        {activeJobs.length === 0 ? (
-          <p className="brand-sub">{ui.noRunningTask}</p>
-        ) : (
-          activeJobs.map((job) => {
-            const pct = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0;
-            return (
-              <div key={job.key} style={{ marginTop: 8 }}>
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <span className="mono">
-                    {job.id.slice(0, 12)} · {job.kind} · {job.phase}
-                  </span>
-                  <span>{pct}%</span>
-                </div>
-                <div className="progress-bar">
-                  <div className="progress-fill" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })
-        )}
-      </section>
-
-      <section className="card">
-        <h2>{ui.doctorTitle}</h2>
-        {!doctor ? (
-          <p className="brand-sub">{ui.doctorEmpty}</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Binary</th>
-                <th>Status</th>
-                <th>Version</th>
-                <th>SHA-256</th>
-              </tr>
-            </thead>
-            <tbody>
-              {doctor.binaries.map((b) => (
-                <tr key={b.name}>
-                  <td className="mono">{b.name}</td>
-                  <td>{b.exists && b.checksum_ok ? "OK" : "FAIL"}</td>
-                  <td className="mono">{b.version_line || "-"}</td>
-                  <td className="mono">{b.sha256 ? b.sha256.slice(0, 16) + "…" : "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <p className="brand-sub" style={{ marginTop: 10 }}>
-          {ui.licenseNote}
-        </p>
-      </section>
-
-      <section className="card">
-        <h2>{ui.historyTitle}</h2>
-        {historyJobs.length === 0 ? (
-          <p className="brand-sub">{ui.historyEmpty}</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Kind</th>
-                <th>Phase</th>
-                <th>Result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {historyJobs.slice(0, 10).map((row) => (
-                <tr key={row.key}>
-                  <td className="mono">{row.id.slice(0, 12)}</td>
-                  <td>{row.kind}</td>
-                  <td>{row.phase}</td>
-                  <td>{row.result ?? "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-          <h2 style={{ margin: 0 }}>{ui.logsTitle}</h2>
-          <button className="btn" type="button" onClick={handleClearLogs}>
-            {ui.clearLogs}
-          </button>
-        </div>
-        <div className="log-box">
-          {logs.length === 0
-            ? "-"
-            : logs
-                .map((entry) => `[${new Date(entry.ts).toLocaleTimeString()}] [${entry.stream}] ${entry.line}`)
-                .join("\n")}
-        </div>
-      </section>
-    </div>
+      {page === "settings" && (
+        <SettingsPage
+          cfg={cfg}
+          apiKeyInput={apiKeyInput}
+          dirty={dirty}
+          status={status}
+          tab={settingsTab}
+          onTab={setSettingsTab}
+          t={t}
+          lang={locale}
+          locale={locale}
+          setLocale={setLocale}
+          theme={theme}
+          setTheme={setTheme}
+          busy={busy}
+          onUpdateCfg={updateCfg}
+          onApiKeyChange={(val) => {
+            setApiKeyInput(val);
+            setDirty(true);
+          }}
+          onParsePair={async (code) => {
+            try {
+              await handleParsePair(code);
+            } catch (err) {
+              setNotice({ kind: "err", text: String(err) });
+            }
+          }}
+          onChooseWorkDir={() => void handleChooseWorkDir()}
+          onSave={() => void handleSave()}
+          onStart={() => void handleStart()}
+          onStop={() => void handleStop()}
+          onSetIntake={(mode) => void handleSetIntake(mode)}
+        />
+      )}
+    </Shell>
   );
 }

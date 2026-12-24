@@ -184,6 +184,16 @@
   background: var(--brand-soft);
   gap: 2px;
 }
+.settings-field .intake-segment {
+  justify-self: start;
+  width: fit-content;
+}
+.theme-segment-opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
 .intake-segment-btn {
   min-height: 32px;
   padding: 5px 12px;

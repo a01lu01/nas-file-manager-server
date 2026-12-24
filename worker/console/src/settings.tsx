@@ -1,5 +1,8 @@
-import { Settings as SettingsIcon } from 'lucide-react'
+import { Moon, Palette, Settings as SettingsIcon, Sun } from 'lucide-react'
+import { LanguageSelect } from '../../../web/src/components'
+import type { Theme } from '../../../web/src/theme'
 import type { Library, View } from './model'
+import type { Language } from './text'
 import { OpenNAS, Refresh, type Controls } from './shell'
 import { PairingCard } from './pairing'
 import { IntakePanel } from './intake'
@@ -11,7 +14,10 @@ type SettingsProps = Controls & {
   initial?: Section
   view: View
   lib?: Library
-  lang: string
+  lang: Language
+  language: (v: Language) => void
+  theme: Theme
+  setTheme: (next: Theme) => void
   online: boolean
   token: string
   expire: () => void
@@ -23,6 +29,9 @@ export function SettingsPage({
   lib,
   t,
   lang,
+  language,
+  theme,
+  setTheme,
   online,
   token,
   loading,
@@ -74,6 +83,51 @@ export function SettingsPage({
             expire={expire}
           />
         )}
+
+        <section className="settings-card">
+          <div className="settings-card-header">
+            <div className="settings-card-title">
+              <Palette size={18} aria-hidden="true" />
+              <div>
+                <h3>{t('appearanceTitle')}</h3>
+                <p className="settings-card-desc">{t('appearanceDesc')}</p>
+              </div>
+            </div>
+          </div>
+          <div className="settings-card-body">
+            <div className="settings-grid-two">
+              <label className="settings-field">
+                <span>{t('language')}</span>
+                <LanguageSelect t={t} value={lang} onChange={language} />
+              </label>
+              <div className="settings-field">
+                <span>{t('themeLabel')}</span>
+                <div className="intake-segment" role="radiogroup" aria-label={t('themeLabel')}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={theme === 'light'}
+                    className={'intake-segment-btn theme-segment-opt' + (theme === 'light' ? ' is-active' : '')}
+                    onClick={() => setTheme('light')}
+                  >
+                    <Sun size={14} aria-hidden="true" />
+                    <span>{t('themeLight')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={theme === 'dark'}
+                    className={'intake-segment-btn theme-segment-opt' + (theme === 'dark' ? ' is-active' : '')}
+                    onClick={() => setTheme('dark')}
+                  >
+                    <Moon size={14} aria-hidden="true" />
+                    <span>{t('themeDark')}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </PolicyEditor>
     </div>
   )

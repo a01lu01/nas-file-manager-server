@@ -513,6 +513,13 @@ export const words: Record<string, [string, string, string]> = {
     '管理連線、接單範圍及本機資源。硬件狀態與同步預設可在「本機」查看。',
     'Manage connections, job preferences and local resources. See Host for live metrics and synced presets.',
   ],
+  appearanceTitle: ['外观与语言', '外觀與語言', 'Appearance & language'],
+  appearanceDesc: [
+    '调整控制台显示语言与浅色 / 深色主题。',
+    '調整控制台顯示語言與淺色／深色主題。',
+    'Choose display language and light or dark theme.',
+  ],
+  themeLabel: ['外观主题', '外觀主題', 'Theme'],
 }
 export function languageOf(value: string | null): Language {
   if (value?.match(/^zh-(hk|tw|hant|mo)/i)) return 'zh-HK'

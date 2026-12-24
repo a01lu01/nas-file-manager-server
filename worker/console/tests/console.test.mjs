@@ -20,7 +20,7 @@ const bundle = await build({
  import {Shell,Login} from './src/shell'
  import {SettingsPage} from './src/settings'
  export function layout(page,view,lib,lang,theme,ssh=true,online=true,linux=false) {
-  const props={t:translator(lang),view,lang,theme,info:{version:'0.2.0',build:'5',ssh,linux},online,token:'t',expire:()=>{},refresh:()=>{},loading:false}
+  const props={t:translator(lang),view,lang,language:()=>{},theme,setTheme:()=>{},toggleTheme:()=>{},info:{version:'0.2.0',build:'5',ssh,linux},online,token:'t',expire:()=>{},refresh:()=>{},loading:false}
   if (page==='login')return renderToStaticMarkup(<Login {...props}/>)
   const body=
     page==='dashboard' ? <Dashboard {...props} openHistory={()=>{}} openHost={()=>{}} openSettings={()=>{}}/> :
@@ -223,7 +223,6 @@ test('the console uses the Server styles in cascade order and the same icon', ()
     'brand-version',
     'main-nav',
     'sidebar-footer',
-    'sidebar-controls',
     'workspace',
     'main-content',
     'page-heading',
@@ -234,6 +233,7 @@ test('the console uses the Server styles in cascade order and the same icon', ()
     assert.ok(layout.includes('class="' + name + '"'), name)
     assert.ok(css.includes('.' + name), name)
   }
+  assert.ok(!layout.includes('sidebar-controls') && !layout.includes('class="language"') && !layout.includes('class="theme-toggle"'))
   for (const name of [
     'tasks-hero',
     'tasks-kpi',
@@ -302,6 +302,12 @@ test('four pages use Server task and settings components with labelled narrow-sc
     for (const name of classes) assert.ok(html.includes('class="' + name + '"'), name)
     assert.equal(html.match(/aria-current="page"/g)?.length, 1)
     assert.ok(!html.includes('style='))
+    if (page === 'settings') {
+      assert.ok(html.includes('外观与语言') && html.includes('class="language"') && html.includes('浅色') && html.includes('深色') && html.includes('theme-segment-opt'))
+    }
+    if (page === 'dashboard') {
+      assert.ok(!html.includes('sidebar-controls') && !html.includes('class="language"') && !html.includes('class="theme-toggle"'))
+    }
     if (page === 'history' || page === 'tasks') {
       assert.ok(html.includes('data-label="完成时间"'))
       assert.ok(html.includes('data-label="操作"'))

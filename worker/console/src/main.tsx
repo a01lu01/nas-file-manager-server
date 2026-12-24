@@ -201,7 +201,8 @@ function Console() {
     return <Login {...common} onSubmit={login} pending={pending} notice={notice} refresh={refresh} />
   return (
     <Shell
-      {...common}
+      info={info}
+      t={t}
       node={node}
       page={page}
       go={go}
@@ -262,6 +263,9 @@ function Console() {
           view={view}
           lib={lib}
           lang={lang}
+          language={language}
+          theme={theme}
+          setTheme={setTheme}
           online={!notice}
           token={token}
           expire={() => logout(true)}

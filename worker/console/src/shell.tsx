@@ -32,7 +32,7 @@ interface Common {
   theme: Theme
   toggleTheme: () => void
 }
-interface Frame extends Common {
+interface Frame extends Pick<Common, 'info' | 't'> {
   page: Page
   node?: string
   runningCount?: number
@@ -115,9 +115,6 @@ export function Shell(props: Frame) {
           })}
         </nav>
         <div className="sidebar-footer">
-          <div className="sidebar-controls">
-            <Preferences {...props} />
-          </div>
           <span>{node}</span>
           {paired === false ? (
             <span className="nav-intake-hint">{t('unpaired')}</span>

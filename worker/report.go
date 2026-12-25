@@ -64,8 +64,15 @@ func (c *apiClient) submitReport(ctx context.Context, report checkReport) (strin
 		FramesDiffer:  slices.Contains(report.Observations, "frame_count_differs")}
 	// Optional telemetry only. Do not change strict legacy payloads or infer
 	// the execution path from a GPU permission, requested profile or CPU fallback.
-	if c.registered != "" && c.reportBackend && (report.Execution.Backend == "cpu" || report.Execution.Backend == "nvdec-nvenc") {
-		payload.Backend = report.Execution.Backend
+	if c.registered != "" && c.reportBackend {
+		switch report.Execution.Backend {
+		case "cpu", "nvdec-nvenc", "amf", "qsv":
+			payload.Backend = report.Execution.Backend
+		case "videotoolbox":
+			if c.videotoolbox {
+				payload.Backend = report.Execution.Backend
+			}
+		}
 	}
 	bodyInput := struct {
 		Attempt    string            `json:"attempt_id"`

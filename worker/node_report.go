@@ -47,9 +47,10 @@ type nodeReport struct {
 	Tool          string             `json:"ffmpeg"`
 	Encoders      []string           `json:"encoders"`
 	Decoders      []string           `json:"decoders"`
-	HEIF          bool               `json:"heif"`
-	NVENC         bool               `json:"nvenc"`
-	GPUWindow     int64              `json:"gpu_window_seconds"`
+	HEIF             bool               `json:"heif"`
+	NVENC            bool               `json:"nvenc"`
+	HardwareBackends []string           `json:"hardware_backends,omitempty"`
+	GPUWindow        int64              `json:"gpu_window_seconds"`
 	Profiles      []profileReference `json:"profiles"`
 	Rejected      []profileReference `json:"rejected,omitempty"`
 	Warnings      []string           `json:"warnings,omitempty"`
@@ -75,17 +76,55 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: n.protocol, Intake: n.intake.Mode,
 		Slots: w.capacity(), Quota: w.c.Quota, Reserve: w.c.FreeReserve, Rate: w.c.Rate,
 		Threads: w.c.Threads, CPUSet: w.c.CPUList, MemoryReserve: w.c.MemoryReserve,
-		Tool: canonicalToolVersion(w.c.ToolVersion), Encoders: n.tools, Decoders: n.decoders,
+		Tool: canonicalToolVersion(w.c.ToolVersion), Encoders: slices.Clone(n.tools), Decoders: slices.Clone(n.decoders),
 		HEIF: w.c.HEIFFmpeg != "", NVENC: n.nvenc,
 		Rejected: slices.Clone(n.blocked), Running: []nodeJob{},
 	}
+	hwBackends := slices.Clone(n.hwBackends)
+	hasVideoToolboxCap := n.videotoolbox
 	n.mu.RUnlock()
 	if p := w.c.local; p != nil {
 		b.HEIF = b.HEIF && p.enables("heif")
-		b.NVENC = b.NVENC && p.GPU
 		b.Encoders = w.enabledCodecs(b.Encoders)
+		if w.shared != nil {
+			b.NVENC = b.NVENC && p.GPU
+		}
 	}
-	if b.NVENC && w.c.Shared != nil {
+	if w.shared == nil {
+		p := w.c.local
+		if p != nil && p.DesktopGPU != nil && !p.DesktopGPU.Enabled {
+			b.HardwareBackends = nil
+			b.NVENC = false
+			b.GPUWindow = 0
+		} else {
+			selected := make([]string, 0, len(hwBackends))
+			preferred := ""
+			if p != nil && p.DesktopGPU != nil && p.DesktopGPU.Backend != "" && p.DesktopGPU.Backend != "auto" {
+				preferred = p.DesktopGPU.Backend
+			}
+			for _, name := range hwBackends {
+				if preferred != "" && name != preferred {
+					continue
+				}
+				// 未检测到 Server 端 media.worker.videotoolbox.v1 能力位时不上报 videotoolbox，避免旧版 Server 400 拒收心跳。
+				if name == "videotoolbox" && !hasVideoToolboxCap {
+					continue
+				}
+				selected = append(selected, name)
+			}
+			if len(selected) > 0 {
+				b.HardwareBackends = selected
+			}
+			b.NVENC = slices.Contains(selected, "nvenc")
+			if len(selected) > 0 {
+				if p != nil && p.GPUHours != nil {
+					b.GPUWindow = int64(p.GPUHours.remaining(time.Now(), 24*time.Hour).Seconds())
+				} else {
+					b.GPUWindow = 86400
+				}
+			}
+		}
+	} else if b.NVENC && w.c.Shared != nil {
 		b.GPUWindow = int64(w.c.Shared.holdBudget(time.Now()).Seconds())
 	}
 	b.Resources = w.owner().samples.sample(ctx)
@@ -202,6 +241,7 @@ func (w *workArea) heartbeat(ctx context.Context, api *apiClient) error {
 	}
 	n.mu.Lock()
 	n.filter = api.filter
+	n.videotoolbox = api.videotoolbox
 	n.mu.Unlock()
 	if !api.nodes {
 		if bound != "" || n.managed() {

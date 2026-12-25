@@ -127,6 +127,7 @@ type apiClient struct {
 	http          *http.Client
 	reports       bool
 	reportBackend bool
+	videotoolbox  bool
 	outputs       bool
 	assessments   bool
 	autoEncodes   bool
@@ -300,6 +301,7 @@ func (c *apiClient) discoverInstance(ctx context.Context, bound string) (string,
 	c.nodes = slices.Contains(info.Capabilities, nodeCapability)
 	c.reports = slices.Contains(info.Capabilities, "media.verification.report")
 	c.reportBackend = c.nodes && c.reports && slices.Contains(info.Capabilities, "media.worker.execution.v1")
+	c.videotoolbox = c.reportBackend && slices.Contains(info.Capabilities, videoToolboxCapability)
 	c.outputs = c.reports && slices.Contains(info.Capabilities, "media.verification.output")
 	c.assessments = c.reports && slices.Contains(info.Capabilities, "media.assessment.worker")
 	c.autoEncodes = c.assessments && c.outputs && slices.Contains(info.Capabilities, "media.automatic_encoding.worker")

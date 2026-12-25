@@ -264,6 +264,15 @@ func (w *workArea) selfCheck(ctx context.Context, kind string) (probeResult, err
 		details = []string{canonicalToolVersion(c.ToolVersion)}
 	case "encoders":
 		details = c.availableEncoders(ctx)
+		if w.node != nil {
+			w.node.mu.RLock()
+			for _, enc := range w.node.hwEncoders {
+				if !slices.Contains(details, enc) {
+					details = append(details, enc)
+				}
+			}
+			w.node.mu.RUnlock()
+		}
 		if len(details) == 0 {
 			return probeResult{}, fault("encoder_unavailable")
 		}

@@ -12,14 +12,54 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
+type desktopPolicyPayload struct {
+	NodeLabel     string     `json:"node_label"`
+	Threads       int        `json:"threads"`
+	QuotaGiB      int64      `json:"quota_gib"`
+	Jobs          []string   `json:"jobs"`
+	Hours         *gpuWindow `json:"hours"`
+	EncodeThreads int        `json:"encode_threads"`
+	MaxLoad       int        `json:"max_load"`
+	MemoryGiB     int64      `json:"memory_gib"`
+	TimeoutS      int        `json:"timeout_s"`
+	X264          bool       `json:"x264"`
+	X265          bool       `json:"x265"`
+	GPUEnabled    bool       `json:"gpu_enabled"`
+	GPUBackend    string     `json:"gpu_backend"`
+	GPUDevice     int        `json:"gpu_device"`
+	GPUQuality    int        `json:"gpu_quality"`
+	GPUPreset     string     `json:"gpu_preset"`
+	GPUMinVRAMMiB int        `json:"gpu_min_vram_mib"`
+	GPUFallback   bool       `json:"gpu_fallback_cpu"`
+	GPUHours      *gpuWindow `json:"gpu_hours"`
+	ReserveGiB    int64      `json:"reserve_gib"`
+	CacheHours    int        `json:"cache_hours"`
+	Reuse         bool       `json:"reuse"`
+	AutoClean     bool       `json:"auto_clean"`
+	RateMiBS      int64      `json:"rate_mib_s"`
+	RangeKiB      int        `json:"range_kib"`
+	GalleryWaitS  int        `json:"gallery_wait_s"`
+}
+
+type desktopPolicyMeta struct {
+	Revision uint64   `json:"revision"`
+	Pending  bool     `json:"pending"`
+	Damaged  bool     `json:"damaged"`
+	Filter   bool     `json:"filter"`
+	Grant    []string `json:"grant"`
+	Reason   string   `json:"reason"`
+}
+
 type desktopBootstrap struct {
-	ServerURL string `json:"server_url"`
-	APIKey    string `json:"api_key"`
-	IPCToken  string `json:"ipc_token"`
+	ServerURL string                `json:"server_url"`
+	APIKey    string                `json:"api_key"`
+	IPCToken  string                `json:"ipc_token"`
+	Policy    *desktopPolicyPayload `json:"policy,omitempty"`
 }
 
 type desktopCommand struct {
@@ -32,7 +72,7 @@ func readDesktopBootstrap(r *bufio.Reader) (desktopBootstrap, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return desktopBootstrap{}, fault("desktop_bootstrap_failed")
 	}
-	if len(line) == 0 || len(line) > 8192 {
+	if len(line) == 0 || len(line) > 16384 {
 		return desktopBootstrap{}, fault("desktop_bootstrap_invalid")
 	}
 	var boot desktopBootstrap
@@ -69,17 +109,83 @@ func watchDesktopStdin(r *bufio.Reader, cancel context.CancelCauseFunc) {
 }
 
 type desktopStatusView struct {
-	Version  string           `json:"version"`
-	Build    string           `json:"build"`
-	Intake   nodeView         `json:"intake"`
-	Activity activitySnapshot `json:"activity"`
-	System   hostSample       `json:"system"`
-	Free     int64            `json:"free"`
-	Quota    int64            `json:"quota"`
-	Threads  int              `json:"threads"`
-	CPUs     string           `json:"cpus"`
-	Tool     string           `json:"tool"`
-	Encoders []string         `json:"encoders"`
+	Version          string             `json:"version"`
+	Build            string             `json:"build"`
+	Intake           nodeView           `json:"intake"`
+	Activity         activitySnapshot   `json:"activity"`
+	System           hostSample         `json:"system"`
+	Free             int64              `json:"free"`
+	Quota            int64              `json:"quota"`
+	Threads          int                `json:"threads"`
+	CPUs             string             `json:"cpus"`
+	Tool             string             `json:"tool"`
+	Encoders         []string           `json:"encoders"`
+	HardwareBackends []string           `json:"hardware_backends,omitempty"`
+	Policy           *desktopPolicyMeta `json:"policy,omitempty"`
+}
+
+func (w *workArea) desktopToLocalSettings(req desktopPolicyPayload) localSettings {
+	base := w.defaults()
+	out := base
+	if name := strings.TrimSpace(req.NodeLabel); name != "" {
+		out.Name = name
+	}
+	if req.Jobs != nil {
+		out.Jobs = slices.Clone(req.Jobs)
+	}
+	out.Hours = req.Hours
+	out.Slots = 1
+	out.CPUSet = ""
+	out.NUMA = "auto"
+	budget := w.cpuBudget("")
+	if req.Threads > 0 {
+		out.Threads = min(req.Threads, max(budget, 1))
+	} else {
+		out.Threads = min(base.Threads, max(budget, 1))
+	}
+	out.EncodeThreads = min(max(req.EncodeThreads, 0), max(budget, 1))
+	out.MaxLoad = req.MaxLoad
+	out.Memory = req.MemoryGiB * gibibyte
+	out.Timeout = req.TimeoutS
+	out.X264 = req.X264
+	out.X265 = req.X265
+	out.Coordinate = false
+	out.GPU = false
+	out.GPUHours = req.GPUHours
+	out.DesktopGPU = &desktopGPUSettings{
+		Enabled:     req.GPUEnabled,
+		Backend:     req.GPUBackend,
+		Device:      req.GPUDevice,
+		Quality:     req.GPUQuality,
+		Preset:      req.GPUPreset,
+		MinVRAMMiB:  req.GPUMinVRAMMiB,
+		FallbackCPU: req.GPUFallback,
+	}
+	out.Disk = "default"
+	out.Quota = max(req.QuotaGiB, 8) * gibibyte
+	out.Reserve = req.ReserveGiB * gibibyte
+	out.CacheHours = req.CacheHours
+	out.Reuse = req.Reuse && req.CacheHours > 0
+	out.AutoClean = req.AutoClean && req.CacheHours > 0
+	out.Rate = req.RateMiBS * (1 << 20)
+	out.Range = req.RangeKiB * (1 << 10)
+	out.GalleryWait = req.GalleryWaitS
+	return out
+}
+
+func (w *workArea) desktopPolicySnapshot(ctx context.Context) *desktopPolicyMeta {
+	if w.policy == nil {
+		return nil
+	}
+	pv := w.policyView(ctx)
+	return &desktopPolicyMeta{
+		Revision: pv.Revision,
+		Pending:  pv.Pending,
+		Damaged:  pv.Damaged,
+		Filter:   pv.Filter,
+		Grant:    pv.Grant,
+		Reason:   pv.Reason,
+	}
 }
 
 func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel context.CancelCauseFunc) (string, func(), error) {
@@ -117,33 +223,139 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")
 			return
 		}
-		free, freeErr := w.free()
+		area := w.currentArea()
+		free, freeErr := area.free()
 		if freeErr != nil {
 			free = -1
 		}
 		var snap activitySnapshot
-		if w.board != nil {
-			snap = w.board.snapshot(20)
+		if area.board != nil {
+			snap = area.board.snapshot(20)
 		} else {
 			snap = activitySnapshot{Now: time.Now().UnixMilli(), Running: []activity{}, History: []activity{}, Warnings: []string{}}
 		}
 		var encoders []string
+		var hwBackends []string
 		if w.node != nil {
-			encoders = append([]string{}, w.node.tools...)
+			w.node.mu.RLock()
+			encoders = area.enabledCodecs(slices.Clone(w.node.tools))
+			hwBackends = slices.Clone(w.node.hwBackends)
+			w.node.mu.RUnlock()
 		}
 		respond(rw, http.StatusOK, desktopStatusView{
-			Version:  version,
-			Build:    buildNumber,
-			Intake:   w.node.state(time.Now()),
-			Activity: snap,
-			System:   w.samples.sample(r.Context()),
-			Free:     free,
-			Quota:    w.c.Quota,
-			Threads:  w.c.Threads,
-			CPUs:     w.c.CPUList,
-			Tool:     w.c.ToolVersion,
-			Encoders: encoders,
+			Version:          version,
+			Build:            buildNumber,
+			Intake:           w.node.state(time.Now()),
+			Activity:         snap,
+			System:           w.samples.sample(r.Context()),
+			Free:             free,
+			Quota:            area.c.Quota,
+			Threads:          area.c.Threads,
+			CPUs:             area.c.CPUList,
+			Tool:             area.c.ToolVersion,
+			Encoders:         encoders,
+			HardwareBackends: hwBackends,
+			Policy:           w.desktopPolicySnapshot(r.Context()),
 		})
+	}))
+
+	mux.HandleFunc("/api/desktop/settings", auth(func(rw http.ResponseWriter, r *http.Request) {
+		if w.policy == nil || w.node == nil {
+			deny(rw, http.StatusServiceUnavailable, "policy_unavailable")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			respond(rw, http.StatusOK, w.desktopPolicySnapshot(r.Context()))
+		case http.MethodPost:
+			var req desktopPolicyPayload
+			dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 16384))
+			dec.DisallowUnknownFields()
+			if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF {
+				deny(rw, http.StatusBadRequest, "policy_invalid")
+				return
+			}
+			if err := w.saveDesktopPolicy(w.desktopToLocalSettings(req)); err != nil {
+				code, status := safeReason(err), http.StatusBadRequest
+				switch code {
+				case "policy_busy", "policy_disk_busy":
+					status = http.StatusConflict
+				case "policy_write", "work_mount_changed":
+					status = http.StatusServiceUnavailable
+				}
+				deny(rw, status, code)
+				return
+			}
+			respond(rw, http.StatusOK, map[string]any{
+				"ok":     true,
+				"policy": w.desktopPolicySnapshot(r.Context()),
+			})
+		default:
+			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")
+		}
+	}))
+
+	mux.HandleFunc("/api/desktop/settings/cache", auth(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")
+			return
+		}
+		if w.policy == nil || w.node == nil {
+			deny(rw, http.StatusServiceUnavailable, "policy_unavailable")
+			return
+		}
+		var req struct {
+			Action  string `json:"action"`
+			Confirm bool   `json:"confirm"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 512))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF ||
+			(req.Action != "inspect" && req.Action != "clear") || (req.Action == "clear") != req.Confirm {
+			deny(rw, http.StatusBadRequest, "policy_invalid")
+			return
+		}
+		w.policy.mu.Lock()
+		rev := w.policy.saved.Revision
+		w.policy.mu.Unlock()
+		checkCtx, checkCancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer checkCancel()
+		result, err := w.inspectCache(checkCtx, rev, req.Confirm)
+		if err != nil {
+			deny(rw, http.StatusConflict, safeReason(err))
+			return
+		}
+		respond(rw, http.StatusOK, result)
+	}))
+
+	mux.HandleFunc("/api/desktop/settings/checks", auth(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")
+			return
+		}
+		var req struct {
+			Probe string `json:"probe"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 512))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF {
+			deny(rw, http.StatusBadRequest, "policy_invalid")
+			return
+		}
+		switch req.Probe {
+		case "server", "disk", "tools", "encoders":
+		default:
+			deny(rw, http.StatusBadRequest, "policy_invalid")
+			return
+		}
+		checkCtx, checkCancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer checkCancel()
+		result, err := w.selfCheck(checkCtx, req.Probe)
+		if err != nil {
+			respond(rw, http.StatusOK, probeResult{OK: false, Details: []string{safeReason(err)}})
+			return
+		}
+		respond(rw, http.StatusOK, result)
 	}))
 
 	mux.HandleFunc("/api/desktop/intake", auth(func(rw http.ResponseWriter, r *http.Request) {

@@ -113,6 +113,7 @@ func command(ctx context.Context, args []string) (any, error) {
 	}
 	var pairing startupPairing
 	var ipcToken string
+	var desktopPolicy *desktopPolicyPayload
 	var desktopCancel context.CancelCauseFunc
 	if desktopIPC != nil && *desktopIPC {
 		stdinReader := bufio.NewReader(os.Stdin)
@@ -122,6 +123,7 @@ func command(ctx context.Context, args []string) (any, error) {
 		}
 		pairing = startupPairing{Source: "env", ServerURL: boot.ServerURL, APIKey: boot.APIKey}
 		ipcToken = boot.IPCToken
+		desktopPolicy = boot.Policy
 		ctx, desktopCancel = context.WithCancelCause(ctx)
 		defer desktopCancel(nil)
 		go watchDesktopStdin(stdinReader, desktopCancel)
@@ -144,11 +146,16 @@ func command(ctx context.Context, args []string) (any, error) {
 	if err := work.attachControl(ctx); err != nil {
 		return nil, err
 	}
-	if args[0] == "run" && ipcToken == "" {
+	if args[0] == "run" {
 		if err := work.loadPolicy(); err != nil {
 			return nil, err
 		}
 		defer work.policy.close()
+		if desktopPolicy != nil {
+			if err := work.saveDesktopPolicy(work.desktopToLocalSettings(*desktopPolicy)); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if pairing.Source == "none" {
 		// 待配对模式：不退出进程，先挂起本地控制台等待管理员粘贴配对码。

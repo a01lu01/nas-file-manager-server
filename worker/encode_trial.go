@@ -380,13 +380,27 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		return trialResult{}, err
 	}
 	encodeStart := time.Now()
-	gpu, fallback := w.tryNVENC(ctx, path, target, source, picture, p, before.Size())
+	var gpu bool
+	var fallback string
+	var desktopMode bool
+	var desktopExec encodeExecution
+	allowFallback := true
+	if w.shared == nil && w.c.local != nil && w.c.local.DesktopGPU != nil && w.c.local.DesktopGPU.Enabled {
+		desktopMode = true
+		allowFallback = w.c.local.DesktopGPU.FallbackCPU
+		gpu, desktopExec, fallback = w.tryDesktopGPU(ctx, path, target, source, picture, p, before.Size())
+	} else {
+		gpu, fallback = w.tryNVENC(ctx, path, target, source, picture, p, before.Size())
+	}
 	encodeTime := time.Since(encodeStart)
 	var candidate inspection
 	var quality []qualityWindow
 	if gpu {
 		candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, true)
 		if err != nil {
+			if !allowFallback {
+				return trialResult{}, err
+			}
 			gpu, fallback = false, "gpu_validation_failed"
 			if code := codeOf(err); strings.HasPrefix(code, "gpu_") {
 				fallback = code
@@ -400,6 +414,9 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		if fallback != "" {
 			if err := clearPartialCandidate(dir); err != nil {
 				return trialResult{}, err
+			}
+			if !allowFallback {
+				return trialResult{}, fault(fallback)
 			}
 		}
 		traceFrom(ctx).update(func(a *activity) { a.Execution.Fallback = fallback })
@@ -456,7 +473,9 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
 	if w.shared != nil || w.node.managed() {
 		out.Execution = encodeExecution{Backend: "cpu", Version: canonicalToolVersion(w.c.ToolVersion), Fallback: fallback, Preset: p.Preset}
-		if gpu {
+		if gpu && desktopMode {
+			out.Execution = desktopExec
+		} else if gpu {
 			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}
 		}
 	}

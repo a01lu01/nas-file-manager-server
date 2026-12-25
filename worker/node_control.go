@@ -41,10 +41,13 @@ type nodeControl struct {
 	seen       time.Time
 	validUntil time.Time
 	interval   int
-	tools      []string
-	decoders   []string
-	nvenc      bool
-	filter     bool
+	tools        []string
+	decoders     []string
+	hwBackends   []string
+	hwEncoders   []string
+	nvenc        bool
+	videotoolbox bool
+	filter       bool
 	profiles   []selectedProfile
 	blocked    []profileReference
 	kinds      []string

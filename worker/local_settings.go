@@ -19,8 +19,19 @@ import (
 // environment variables, tool binaries and the Server's presets stay outside.
 const policyFile = "console-settings.json"
 const taskFilterCapability = "media.worker.task_filter.v1"
+const videoToolboxCapability = "media.worker.videotoolbox.v1"
 
 var taskKinds = []string{"verification", "encoding", "assessment", "automatic_encoding", "preview", "heif"}
+
+type desktopGPUSettings struct {
+	Enabled     bool   `json:"enabled"`
+	Backend     string `json:"backend"`
+	Device      int    `json:"device"`
+	Quality     int    `json:"quality"`
+	Preset      string `json:"preset"`
+	MinVRAMMiB  int    `json:"minVramMib"`
+	FallbackCPU bool   `json:"fallbackCpu"`
+}
 
 type localSettings struct {
 	Name          string     `json:"name"`
@@ -51,9 +62,10 @@ type localSettings struct {
 	CacheHours    int        `json:"cacheHours"`
 	AutoClean     bool       `json:"autoClean"`
 	Reuse         bool       `json:"reuse"`
-	Rate          int64      `json:"rate"`
-	Range         int        `json:"range"`
-	GalleryWait   int        `json:"galleryWait"`
+	Rate          int64               `json:"rate"`
+	Range         int                 `json:"range"`
+	GalleryWait   int                 `json:"galleryWait"`
+	DesktopGPU    *desktopGPUSettings `json:"desktopGpu,omitempty"`
 }
 
 func (w *workArea) defaults() localSettings {
@@ -187,6 +199,26 @@ func (w *workArea) validatePolicy(p localSettings) (settings, error) {
 			return c, fault("policy_hours")
 		}
 		p.GPUHours = &window
+	}
+	if p.DesktopGPU != nil {
+		g := *p.DesktopGPU
+		switch g.Backend {
+		case "", "auto", "videotoolbox", "nvenc", "qsv", "amf":
+		default:
+			return c, fault("policy_gpu")
+		}
+		if g.Backend == "" {
+			g.Backend = "auto"
+		}
+		if g.Preset == "" {
+			g.Preset = "balanced"
+		}
+		if g.Device < -1 || g.Device > 65535 || g.Quality < 1 || g.Quality > 51 ||
+			g.MinVRAMMiB < 0 || g.MinVRAMMiB > 8192 ||
+			(g.Preset != "fast" && g.Preset != "balanced" && g.Preset != "quality") {
+			return c, fault("policy_gpu")
+		}
+		p.DesktopGPU = &g
 	}
 	if c.Shared != nil {
 		s := *c.Shared
@@ -416,6 +448,50 @@ func (w *workArea) savePolicy(revision uint64, v localSettings, reset bool) erro
 		return fault("policy_disk_busy")
 	}
 	record := policyRecord{Revision: revision + 1, Values: v}
+	if p.active != 0 || p.live.hasCheckpoint() {
+		record.Previous = p.live.c.local
+	}
+	if _, err = w.free(); err != nil {
+		return err
+	}
+	if err = writeState(w.root, policyFile, record); err != nil {
+		return fault("policy_write")
+	}
+	p.next, p.saved, p.damaged = next, record, false
+	w.activateLocked()
+	return nil
+}
+
+// saveDesktopPolicy 以 Rust desktop-config.json 作为单一真源保存桌面策略：
+// 复用排空切换与原子写盘逻辑，允许离线/旧 Server 无 task_filter 以及从 damaged 状态覆盖恢复。
+func (w *workArea) saveDesktopPolicy(v localSettings) error {
+	p := w.policy
+	p.writer.Lock()
+	defer p.writer.Unlock()
+	p.mu.Lock()
+	live, revisionNow, busy := p.live, p.saved.Revision, p.maintenance
+	p.mu.Unlock()
+	if busy {
+		return fault("policy_busy")
+	}
+	next, err := w.preparePolicy(v)
+	if err != nil {
+		return err
+	}
+	if v.Quota < live.c.Quota || live.root != next.root {
+		if _, err = next.used(); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.maintenance {
+		return fault("policy_busy")
+	}
+	if next.root != p.live.root && next.hasCheckpoint() {
+		return fault("policy_disk_busy")
+	}
+	record := policyRecord{Revision: revisionNow + 1, Values: v}
 	if p.active != 0 || p.live.hasCheckpoint() {
 		record.Previous = p.live.c.local
 	}

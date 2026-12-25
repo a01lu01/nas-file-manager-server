@@ -13,13 +13,18 @@ func TestExecutionReportNegotiation(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		advertised, bound bool
+		videotoolbox      bool
 		actual, want      string
 	}{
-		{"old-server", false, true, "cpu", ""},
-		{"not-managed", true, false, "cpu", ""},
-		{"fallback", true, true, "cpu", "cpu"},
-		{"gpu", true, true, "nvdec-nvenc", "nvdec-nvenc"},
-		{"unrecognized", true, true, "other", ""},
+		{"old-server", false, true, false, "cpu", ""},
+		{"not-managed", true, false, false, "cpu", ""},
+		{"fallback", true, true, false, "cpu", "cpu"},
+		{"gpu", true, true, false, "nvdec-nvenc", "nvdec-nvenc"},
+		{"amf", true, true, false, "amf", "amf"},
+		{"qsv", true, true, false, "qsv", "qsv"},
+		{"videotoolbox-old-server", true, true, false, "videotoolbox", ""},
+		{"videotoolbox-supported", true, true, true, "videotoolbox", "videotoolbox"},
+		{"unrecognized", true, true, false, "other", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -27,6 +32,9 @@ func TestExecutionReportNegotiation(t *testing.T) {
 					caps := []string{"media.verification.worker", "media.verification.report", nodeCapability}
 					if tc.advertised {
 						caps = append(caps, "media.worker.execution.v1")
+					}
+					if tc.videotoolbox {
+						caps = append(caps, videoToolboxCapability)
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"api_version": 1, "instance_id": strings.Repeat("a", 32), "capabilities": caps})
 					return

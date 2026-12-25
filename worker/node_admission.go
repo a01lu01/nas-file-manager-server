@@ -83,17 +83,40 @@ func (w *workArea) attachControl(ctx context.Context) error {
 	}
 	if n.protocol != "legacy" {
 		n.decoders = w.c.videoCodecs(ctx, w.c.FFmpeg, "-decoders", "hevc", "h264", "vp9", "av1", "mpeg4", "mjpeg", "png", "webp")
-		if runtime.GOOS == "windows" && w.shared == nil {
-			// Windows 桌面节点探测硬件编码器并通过 1 秒合成帧短试编码确认真实可用。
-			for _, enc := range w.c.videoCodecs(ctx, w.c.FFmpeg, "-encoders", "h264_nvenc", "h264_amf", "h264_qsv") {
-				if w.c.probeHardwareEncoder(ctx, w.c.FFmpeg, enc) {
-					if enc == "h264_nvenc" {
+		if w.shared == nil {
+			var candidates []string
+			switch runtime.GOOS {
+			case "darwin":
+				candidates = []string{"h264_videotoolbox", "hevc_videotoolbox"}
+			case "windows":
+				candidates = []string{"h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf"}
+			default:
+				candidates = []string{"h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv"}
+			}
+			for _, enc := range w.c.videoCodecs(ctx, w.c.FFmpeg, "-encoders", candidates...) {
+				if !w.c.probeHardwareEncoder(ctx, w.c.FFmpeg, enc) {
+					continue
+				}
+				if !slices.Contains(n.tools, enc) {
+					n.tools = append(n.tools, enc)
+				}
+				if !slices.Contains(n.hwEncoders, enc) {
+					n.hwEncoders = append(n.hwEncoders, enc)
+				}
+				if backend := hardwareBackendOfEncoder(enc); backend != "" {
+					if backend == "nvenc" {
 						n.nvenc = true
 					}
-					if !slices.Contains(n.tools, enc) {
-						n.tools = append(n.tools, enc)
+					if !slices.Contains(n.hwBackends, backend) {
+						n.hwBackends = append(n.hwBackends, backend)
 					}
 				}
+			}
+			if len(n.hwBackends) > 1 {
+				order := []string{"videotoolbox", "nvenc", "qsv", "amf"}
+				slices.SortFunc(n.hwBackends, func(a, b string) int {
+					return slices.Index(order, a) - slices.Index(order, b)
+				})
 			}
 		}
 	}
@@ -156,7 +179,9 @@ func (w *workArea) admit(l lease, fresh bool) error {
 				return fault("backend_unavailable")
 			}
 			for _, name := range a.Backends {
-				if name != "cpu" && name != "nvdec-nvenc" {
+				switch name {
+				case "cpu", "nvdec-nvenc", "amf", "qsv", "videotoolbox":
+				default:
 					return fault("backend_unavailable")
 				}
 			}
@@ -210,10 +235,16 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 }
 
 type cpuOnlyKey struct{}
+type allowedBackendsKey struct{}
 
 func assignBackend(ctx context.Context, l lease) context.Context {
-	if l.Dispatch != nil && !slices.Contains(l.Dispatch.Backends, "nvdec-nvenc") {
-		return context.WithValue(ctx, cpuOnlyKey{}, true)
+	if l.Dispatch != nil {
+		if !slices.Contains(l.Dispatch.Backends, "nvdec-nvenc") {
+			ctx = context.WithValue(ctx, cpuOnlyKey{}, true)
+		}
+		if len(l.Dispatch.Backends) > 0 {
+			ctx = context.WithValue(ctx, allowedBackendsKey{}, slices.Clone(l.Dispatch.Backends))
+		}
 	}
 	return ctx
 }

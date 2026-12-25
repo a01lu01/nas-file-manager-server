@@ -619,6 +619,7 @@ export function SettingsPage({
   const [cacheStats, setCacheStats] = useState<{ total: DesktopCacheSummary; cleared: boolean } | null>(
     null
   );
+  const [cacheError, setCacheError] = useState("");
   const [probes, setProbes] = useState<ProbeReport>({});
   const [activeProbe, setActiveProbe] = useState("");
 
@@ -682,11 +683,22 @@ export function SettingsPage({
   const formError =
     invalidUrl || invalidNumbers || invalidWindow(policy.hours) || invalidWindow(policy.gpu_hours);
 
+  const policyMeta = worker?.policy ?? null;
+  const policyReason =
+    policyMeta?.reason === "policy_filter" || policyMeta?.reason === "policy_damaged"
+      ? policyMeta.reason
+      : policyMeta?.damaged
+        ? "policy_damaged"
+        : "";
   const saveStatusText = formError
     ? "saveBarInvalid"
     : dirty
       ? "saveBarDirty"
-      : "saveBarActive";
+      : policyMeta?.pending
+        ? "policyPending"
+        : policyReason
+          ? policyReason
+          : "saveBarActive";
 
   async function saveFromPairModal() {
     const ok = await onSave();
@@ -696,24 +708,41 @@ export function SettingsPage({
   async function confirmReset() {
     await onResetDefaults();
     setCacheStats(null);
+    setCacheError("");
     setDialog(null);
   }
 
   async function handleInspectCache() {
+    if (!running) {
+      setCacheError(t("workerNotRunningForAction"));
+      return;
+    }
     setCacheBusy(true);
+    setCacheError("");
     try {
       const total = await inspectCache();
       setCacheStats({ total, cleared: false });
+    } catch (err) {
+      setCacheError(String(err));
     } finally {
       setCacheBusy(false);
     }
   }
 
   async function handleClearCache() {
+    if (!running) {
+      setCacheError(t("workerNotRunningForAction"));
+      setDialog(null);
+      return;
+    }
     setCacheBusy(true);
+    setCacheError("");
     try {
       const total = await clearCache();
       setCacheStats({ total, cleared: true });
+      setDialog(null);
+    } catch (err) {
+      setCacheError(String(err));
       setDialog(null);
     } finally {
       setCacheBusy(false);
@@ -721,6 +750,13 @@ export function SettingsPage({
   }
 
   async function handleSingleProbe(key: DesktopProbeKey) {
+    if (!running) {
+      setProbes((prev) => ({
+        ...prev,
+        [key]: { ok: false, detail: t("workerNotRunningForAction") },
+      }));
+      return;
+    }
     setActiveProbe(key);
     try {
       const res = await runProbe(key);
@@ -728,8 +764,8 @@ export function SettingsPage({
         ...prev,
         [key]: { ok: res.ok, detail: res.details?.join(" · ") ?? "" },
       }));
-    } catch {
-      setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: "" } }));
+    } catch (err) {
+      setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: String(err) } }));
     } finally {
       setActiveProbe("");
     }
@@ -737,6 +773,16 @@ export function SettingsPage({
 
   async function handleRunAllChecks() {
     await onDoctor();
+    if (!running) {
+      setProbes((prev) => {
+        const next = { ...prev };
+        for (const key of probeKeys) {
+          next[key] = { ok: false, detail: t("workerNotRunningForAction") };
+        }
+        return next;
+      });
+      return;
+    }
     for (const key of probeKeys) {
       setActiveProbe(key);
       try {
@@ -745,8 +791,8 @@ export function SettingsPage({
           ...prev,
           [key]: { ok: res.ok, detail: res.details?.join(" · ") ?? "" },
         }));
-      } catch {
-        setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: "" } }));
+      } catch (err) {
+        setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: String(err) } }));
       }
     }
     setActiveProbe("");
@@ -1491,7 +1537,12 @@ export function SettingsPage({
               >
                 {t(cacheBusy ? "loading" : "inspectCache")}
               </button>
-              {cacheStats && (
+              {cacheError && (
+                <span role="status" className="policy-problem">
+                  {cacheError}
+                </span>
+              )}
+              {cacheStats && !cacheError && (
                 <>
                   <span role="status" className="settings-card-desc">
                     {t(cacheStats.cleared ? "cleaned" : "cleanable", {
@@ -1518,12 +1569,15 @@ export function SettingsPage({
 
       <div
         className={
-          "settings-save-bar" + (formError ? " is-problem" : dirty ? " is-dirty" : "")
+          "settings-save-bar" +
+          (formError || (!dirty && policyReason) ? " is-problem" : dirty || policyMeta?.pending ? " is-dirty" : "")
         }
       >
         <div className="settings-save-info" role="status">
           <div className="settings-save-info-row">
-            <strong className={formError ? "policy-problem" : ""}>{t(saveStatusText)}</strong>
+            <strong className={formError || (!dirty && policyReason) ? "policy-problem" : ""}>
+              {t(saveStatusText)}
+            </strong>
             <HintTip text={t(running ? "saveBarTabsApplyRunning" : "saveBarTabsApplyStopped")} align="start" />
           </div>
         </div>

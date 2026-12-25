@@ -3,7 +3,7 @@ use crate::config;
 use crate::host_cpu;
 use crate::keychain;
 use rand::RngCore;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::Mutex as StdMutex;
@@ -28,6 +28,26 @@ pub struct DoctorReport {
     pub binaries: Vec<BinaryCheckItem>,
     pub worker_doctor: Option<serde_json::Value>,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SaveConfigResult {
+    pub applied_live: bool,
+    pub pending: bool,
+    pub restart_required: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheSummary {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProbeResult {
+    pub ok: bool,
+    #[serde(default)]
+    pub details: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -252,6 +272,7 @@ impl SidecarManager {
             "server_url": server_url,
             "api_key": api_key,
             "ipc_token": ipc_token,
+            "policy": config::to_ipc_policy_payload(&cfg),
         });
         let mut line = serde_json::to_string(&bootstrap)
             .map_err(|e| format!("序列化启动凭据失败: {e}"))?;
@@ -377,24 +398,25 @@ impl SidecarManager {
         Ok(())
     }
 
+    async fn active_ipc(&self) -> Option<(String, String)> {
+        let mut guard = self.process.lock().await;
+        if let Some(active) = guard.as_mut() {
+            if let Ok(None) = active.child.try_wait() {
+                return Some((active.ipc_addr.clone(), active.ipc_token.clone()));
+            }
+            *guard = None;
+        }
+        None
+    }
+
     pub async fn set_intake_mode(&self, mode: &str) -> Result<(), String> {
         if !matches!(mode, "auto" | "paused" | "manual") {
             return Err(format!("不支持的接单模式: {mode}"));
         }
-        let target = {
-            let mut guard = self.process.lock().await;
-            if let Some(active) = guard.as_mut() {
-                if let Ok(None) = active.child.try_wait() {
-                    Some((active.ipc_addr.clone(), active.ipc_token.clone()))
-                } else {
-                    *guard = None;
-                    None
-                }
-            } else {
-                None
-            }
-        };
-        let (addr, token) = target.ok_or_else(|| "Worker 尚未启动".to_string())?;
+        let (addr, token) = self
+            .active_ipc()
+            .await
+            .ok_or_else(|| "Worker 尚未启动".to_string())?;
         let url = format!("http://{addr}/api/desktop/intake");
         let resp = self
             .client
@@ -410,6 +432,95 @@ impl SidecarManager {
         }
         self.push_log("host", format!("已切换接单模式为: {mode}"));
         Ok(())
+    }
+
+    pub async fn apply_settings(&self, cfg: &config::DesktopConfig) -> Result<Option<bool>, String> {
+        let Some((addr, token)) = self.active_ipc().await else {
+            return Ok(None);
+        };
+        let url = format!("http://{addr}/api/desktop/settings");
+        let payload = config::to_ipc_policy_payload(cfg);
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("推送运行策略失败: {e}"))?;
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("应用运行策略失败: {body}"));
+        }
+        let json: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("解析策略响应失败: {e}"))?;
+        let pending = json
+            .get("policy")
+            .and_then(|p| p.get("pending"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        self.push_log(
+            "host",
+            if pending {
+                "运行策略已保存，等待当前任务结束后生效"
+            } else {
+                "运行策略已即时生效"
+            },
+        );
+        Ok(Some(pending))
+    }
+
+    pub async fn cache_action(&self, action: &str, confirm: bool) -> Result<CacheSummary, String> {
+        let (addr, token) = self
+            .active_ipc()
+            .await
+            .ok_or_else(|| "Worker 尚未启动，请先启动节点后再检查或清理缓存".to_string())?;
+        let url = format!("http://{addr}/api/desktop/settings/cache");
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(&token)
+            .timeout(Duration::from_secs(15))
+            .json(&serde_json::json!({ "action": action, "confirm": confirm }))
+            .send()
+            .await
+            .map_err(|e| format!("缓存维护请求失败: {e}"))?;
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("缓存维护失败: {body}"));
+        }
+        resp.json::<CacheSummary>()
+            .await
+            .map_err(|e| format!("解析缓存结果失败: {e}"))
+    }
+
+    pub async fn run_probe(&self, probe: &str) -> Result<ProbeResult, String> {
+        if !matches!(probe, "server" | "disk" | "tools" | "encoders") {
+            return Err(format!("不支持的自检项目: {probe}"));
+        }
+        let (addr, token) = self
+            .active_ipc()
+            .await
+            .ok_or_else(|| "Worker 尚未启动，请先启动节点后再执行在线自检".to_string())?;
+        let url = format!("http://{addr}/api/desktop/settings/checks");
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(&token)
+            .timeout(Duration::from_secs(15))
+            .json(&serde_json::json!({ "probe": probe }))
+            .send()
+            .await
+            .map_err(|e| format!("自检请求失败: {e}"))?;
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("执行自检失败: {body}"));
+        }
+        resp.json::<ProbeResult>()
+            .await
+            .map_err(|e| format!("解析自检结果失败: {e}"))
     }
 
     pub async fn query_status(&self) -> SidecarStatus {

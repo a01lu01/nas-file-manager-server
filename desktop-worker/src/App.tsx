@@ -14,7 +14,7 @@ import {
 } from "./bridge";
 import { translator } from "./i18n";
 import { applyTheme, initialTheme } from "./model";
-import { defaultDesktopPolicy, loadStoredPolicy, saveStoredPolicy } from "./policy-model";
+import { defaultDesktopPolicy, normalizeDesktopPolicy } from "./policy-model";
 import { NoticeBar, Shell } from "./shell";
 import { Dashboard } from "./dashboard";
 import { HistoryPage } from "./history";
@@ -63,7 +63,7 @@ export default function App() {
   const [page, setPage] = useState<Page>("dashboard");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("connection");
   const [settingsDialog, setSettingsDialog] = useState<"maintenance" | null>(null);
-  const [policy, setPolicy] = useState<DesktopPolicyValues>(loadStoredPolicy);
+  const [policy, setPolicy] = useState<DesktopPolicyValues>(defaultDesktopPolicy);
   const t = translator(locale);
 
   const [cfg, setCfg] = useState<DesktopConfigView>({
@@ -103,6 +103,7 @@ export default function App() {
   const loadCfg = useCallback(async () => {
     const data = await getConfig();
     setCfg(data);
+    setPolicy(normalizeDesktopPolicy(data.policy));
     setDirty(false);
   }, []);
 
@@ -126,10 +127,15 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [loadCfg, refreshRuntime]);
 
-  const persistForm = async (override?: { cfg?: DesktopConfigView; apiKey?: string }) => {
+  const persistForm = async (override?: {
+    cfg?: DesktopConfigView;
+    policy?: DesktopPolicyValues;
+    apiKey?: string;
+  }) => {
     const nextCfg = override?.cfg ?? cfg;
+    const nextPolicy = override?.policy ?? policy;
     const nextKey = override?.apiKey !== undefined ? override.apiKey : apiKeyInput;
-    await saveConfig({
+    const result = await saveConfig({
       server_url: nextCfg.server_url.trim(),
       server_instance: nextCfg.server_instance.trim(),
       node_id: nextCfg.node_id.trim(),
@@ -141,9 +147,11 @@ export default function App() {
       api_key: nextKey.trim() ? nextKey.trim() : undefined,
       custom_ffmpeg: nextCfg.custom_ffmpeg.trim(),
       custom_ffprobe: nextCfg.custom_ffprobe.trim(),
+      policy: nextPolicy,
     });
     setApiKeyInput("");
     await loadCfg();
+    return result;
   };
 
   const updateCfg = (patch: Partial<DesktopConfigView>) => {
@@ -215,9 +223,15 @@ export default function App() {
     setBusy(true);
     setNotice(null);
     try {
-      await persistForm();
-      saveStoredPolicy(policy);
-      setNotice({ kind: "ok", text: t("savedOk") });
+      const result = await persistForm();
+      const text = result.restart_required
+        ? t("savedRestartRequired")
+        : result.pending
+          ? t("savedPendingDrain")
+          : result.applied_live
+            ? t("savedAppliedLive")
+            : t("savedOk");
+      setNotice({ kind: "ok", text });
       return true;
     } catch (err) {
       setNotice({ kind: "err", text: String(err) });
@@ -232,7 +246,6 @@ export default function App() {
     setNotice(null);
     try {
       setApiKeyInput("");
-      setPolicy(loadStoredPolicy());
       await loadCfg();
     } catch (err) {
       setNotice({ kind: "err", text: String(err) });
@@ -253,9 +266,7 @@ export default function App() {
         auto_start: false,
       };
       const resetPolicy = defaultDesktopPolicy();
-      await persistForm({ cfg: resetCfg, apiKey: "" });
-      setPolicy(resetPolicy);
-      saveStoredPolicy(resetPolicy);
+      await persistForm({ cfg: resetCfg, policy: resetPolicy, apiKey: "" });
       setNotice({ kind: "ok", text: t("resetSettingsDone") });
     } catch (err) {
       setNotice({ kind: "err", text: String(err) });

@@ -47,6 +47,9 @@ pub fn run() {
             commands::get_status,
             commands::get_logs,
             commands::clear_logs,
+            commands::inspect_cache,
+            commands::clear_cache,
+            commands::run_probe,
         ])
         .build(tauri::generate_context!())
         .expect("构建 NFM Media Worker 桌面端失败");

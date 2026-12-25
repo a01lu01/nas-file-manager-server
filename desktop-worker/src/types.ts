@@ -58,6 +58,21 @@ export interface DesktopProbeResult {
   details?: string[];
 }
 
+export interface DesktopPolicyMeta {
+  revision: number;
+  pending: boolean;
+  damaged: boolean;
+  filter: boolean;
+  grant?: string[];
+  reason?: string;
+}
+
+export interface SaveConfigResult {
+  applied_live: boolean;
+  pending: boolean;
+  restart_required: boolean;
+}
+
 export interface DesktopConfigView {
   server_url: string;
   server_instance: string;
@@ -70,6 +85,7 @@ export interface DesktopConfigView {
   has_api_key: boolean;
   custom_ffmpeg: string;
   custom_ffprobe: string;
+  policy?: DesktopPolicyValues;
 }
 
 export interface SaveConfigInput {
@@ -84,6 +100,7 @@ export interface SaveConfigInput {
   api_key?: string;
   custom_ffmpeg: string;
   custom_ffprobe: string;
+  policy?: DesktopPolicyValues;
 }
 
 export interface ParsedPairingCode {
@@ -206,6 +223,7 @@ export interface SidecarWorkerStatus {
   tool: string;
   encoders: string[];
   hardware_backends?: HardwareBackend[];
+  policy?: DesktopPolicyMeta;
 }
 
 export interface SidecarStatus {

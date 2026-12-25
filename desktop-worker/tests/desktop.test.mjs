@@ -296,4 +296,31 @@ test("4 desktop pages and 3 settings tabs render cleanly across states and theme
     assert.ok(maintHtml.includes(k), k);
   }
   assert.ok(!maintHtml.includes("style="));
+
+  // normalizeDesktopPolicy 兼容缺失字段与 cache_hours=0 自动关闭 reuse/auto_clean
+  const normalized = m.normalizeDesktopPolicy({ jobs: ["encoding", "invalid_job"], cache_hours: 0, reuse: true, auto_clean: true });
+  assert.deepEqual(normalized.jobs, ["encoding"]);
+  assert.equal(normalized.reuse, false);
+  assert.equal(normalized.auto_clean, false);
+
+  // 运行中策略排空态与异常原因在底部保存栏准确渲染
+  const pendingStatus = {
+    ...runningStatus,
+    worker: {
+      ...runningStatus.worker,
+      policy: { revision: 2, pending: true, damaged: false, filter: false, reason: "" },
+    },
+  };
+  const pendingHtml = m.renderPage("settings", { cfg, status: pendingStatus, settingsTab: "performance" });
+  assert.ok(pendingHtml.includes("等待当前任务结束后生效") && pendingHtml.includes("settings-save-bar is-dirty"));
+
+  const reasonStatus = {
+    ...runningStatus,
+    worker: {
+      ...runningStatus.worker,
+      policy: { revision: 3, pending: false, damaged: false, filter: false, reason: "policy_filter" },
+    },
+  };
+  const reasonHtml = m.renderPage("settings", { cfg, status: reasonStatus, settingsTab: "connection" });
+  assert.ok(reasonHtml.includes("不支持此任务筛选组合") && reasonHtml.includes("settings-save-bar is-problem"));
 });

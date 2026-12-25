@@ -27,8 +27,6 @@ export const hardwareBackends: readonly HardwareBackend[] = [
 export const cpuTiers = ["eco", "balanced", "performance"] as const;
 export type CpuTier = (typeof cpuTiers)[number];
 
-const policyStorageKey = "nfm.desktop.policy.v1";
-
 export function defaultDesktopPolicy(): DesktopPolicyValues {
   return {
     jobs: [...taskKinds],
@@ -129,29 +127,23 @@ export function detectHardwareBackends(worker: SidecarWorkerStatus | null): Hard
   return hardwareBackends.filter((b) => found.has(b));
 }
 
-export function loadStoredPolicy(): DesktopPolicyValues {
+export function normalizeDesktopPolicy(
+  raw?: Partial<DesktopPolicyValues> | null
+): DesktopPolicyValues {
   const base = defaultDesktopPolicy();
-  try {
-    const raw = localStorage.getItem(policyStorageKey);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw) as Partial<DesktopPolicyValues>;
-    if (!parsed || typeof parsed !== "object") return base;
-    return {
-      ...base,
-      ...parsed,
-      jobs: Array.isArray(parsed.jobs)
-        ? taskKinds.filter((k) => parsed.jobs?.includes(k))
-        : base.jobs,
-    };
-  } catch {
-    return base;
-  }
-}
-
-export function saveStoredPolicy(values: DesktopPolicyValues): void {
-  try {
-    localStorage.setItem(policyStorageKey, JSON.stringify(values));
-  } catch {
-    /* 阶段一仅作前端偏好暂存，阶段二将由 Rust desktop-config.json 持久化 */
-  }
+  if (!raw || typeof raw !== "object") return base;
+  const cacheHours =
+    typeof raw.cache_hours === "number" && Number.isFinite(raw.cache_hours)
+      ? Math.max(0, Math.min(8760, raw.cache_hours))
+      : base.cache_hours;
+  return {
+    ...base,
+    ...raw,
+    jobs: Array.isArray(raw.jobs)
+      ? taskKinds.filter((k) => raw.jobs?.includes(k))
+      : base.jobs,
+    cache_hours: cacheHours,
+    reuse: cacheHours > 0 && Boolean(raw.reuse ?? base.reuse),
+    auto_clean: cacheHours > 0 && Boolean(raw.auto_clean ?? base.auto_clean),
+  };
 }

@@ -1,6 +1,9 @@
 use crate::config::{self, DesktopConfig, DesktopConfigView, ParsedPairingCode, SaveConfigInput};
 use crate::keychain;
-use crate::sidecar::{DoctorReport, LogEntry, SidecarManager, SidecarStatus};
+use crate::sidecar::{
+    CacheSummary, DoctorReport, LogEntry, ProbeResult, SaveConfigResult, SidecarManager,
+    SidecarStatus,
+};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
@@ -24,6 +27,7 @@ pub fn get_config(app: AppHandle) -> Result<DesktopConfigView, String> {
         has_api_key: keychain::has_api_key(),
         custom_ffmpeg: cfg.custom_ffmpeg,
         custom_ffprobe: cfg.custom_ffprobe,
+        policy: cfg.policy,
     })
 }
 
@@ -33,8 +37,18 @@ pub fn parse_pairing_code(code: String) -> Result<ParsedPairingCode, String> {
 }
 
 #[tauri::command]
-pub fn save_config(app: AppHandle, input: SaveConfigInput) -> Result<(), String> {
+pub async fn save_config(
+    app: AppHandle,
+    input: SaveConfigInput,
+    manager: State<'_, Arc<SidecarManager>>,
+) -> Result<SaveConfigResult, String> {
     let server_url = config::validate_server_url(&input.server_url)?;
+    let prev = config::load_config(&app).unwrap_or_default();
+    let api_key_changed = input
+        .api_key
+        .as_deref()
+        .map(|k| !k.trim().is_empty())
+        .unwrap_or(false);
     if let Some(ref key) = input.api_key {
         if !key.trim().is_empty() {
             keychain::store_api_key(key)?;
@@ -42,16 +56,17 @@ pub fn save_config(app: AppHandle, input: SaveConfigInput) -> Result<(), String>
     }
 
     let cfg = DesktopConfig {
-        server_url,
+        server_url: server_url.clone(),
         server_instance: input.server_instance.trim().to_string(),
         node_id: input.node_id.trim().to_string(),
         node_label: input.node_label.trim().to_string(),
         work_dir: input.work_dir.trim().to_string(),
         threads: input.threads,
-        quota_gib: input.quota_gib.max(8),
+        quota_gib: input.quota_gib.clamp(8, 4096),
         auto_start: input.auto_start,
         custom_ffmpeg: input.custom_ffmpeg.trim().to_string(),
         custom_ffprobe: input.custom_ffprobe.trim().to_string(),
+        policy: input.policy,
     };
     config::save_config_file(&app, &cfg)?;
 
@@ -62,7 +77,61 @@ pub fn save_config(app: AppHandle, input: SaveConfigInput) -> Result<(), String>
         let _ = autolaunch.disable();
     }
 
-    Ok(())
+    let restart_required = api_key_changed
+        || prev.server_url.trim() != server_url
+        || prev.work_dir.trim() != cfg.work_dir
+        || prev.custom_ffmpeg.trim() != cfg.custom_ffmpeg
+        || prev.custom_ffprobe.trim() != cfg.custom_ffprobe;
+
+    if !manager.inner().is_running().await {
+        return Ok(SaveConfigResult {
+            applied_live: false,
+            pending: false,
+            restart_required: false,
+        });
+    }
+    if restart_required {
+        return Ok(SaveConfigResult {
+            applied_live: false,
+            pending: false,
+            restart_required: true,
+        });
+    }
+
+    match manager.inner().apply_settings(&cfg).await? {
+        Some(pending) => Ok(SaveConfigResult {
+            applied_live: true,
+            pending,
+            restart_required: false,
+        }),
+        None => Ok(SaveConfigResult {
+            applied_live: false,
+            pending: false,
+            restart_required: false,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn inspect_cache(
+    manager: State<'_, Arc<SidecarManager>>,
+) -> Result<CacheSummary, String> {
+    manager.inner().cache_action("inspect", false).await
+}
+
+#[tauri::command]
+pub async fn clear_cache(
+    manager: State<'_, Arc<SidecarManager>>,
+) -> Result<CacheSummary, String> {
+    manager.inner().cache_action("clear", true).await
+}
+
+#[tauri::command]
+pub async fn run_probe(
+    probe: String,
+    manager: State<'_, Arc<SidecarManager>>,
+) -> Result<ProbeResult, String> {
+    manager.inner().run_probe(&probe).await
 }
 
 #[tauri::command]

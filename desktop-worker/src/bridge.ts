@@ -10,12 +10,13 @@ import type {
   LogEntry,
   ParsedPairingCode,
   SaveConfigInput,
+  SaveConfigResult,
   SidecarStatus,
 } from "./types";
 
 interface DesktopMockBridge {
   getConfig: () => Promise<DesktopConfigView>;
-  saveConfig: (input: SaveConfigInput) => Promise<void>;
+  saveConfig: (input: SaveConfigInput) => Promise<SaveConfigResult | void>;
   parsePairingCode: (code: string) => Promise<ParsedPairingCode>;
   startWorker: () => Promise<void>;
   stopWorker: () => Promise<void>;
@@ -45,9 +46,13 @@ export function getConfig(): Promise<DesktopConfigView> {
   return mock ? mock.getConfig() : invoke<DesktopConfigView>("get_config");
 }
 
-export function saveConfig(input: SaveConfigInput): Promise<void> {
+export async function saveConfig(input: SaveConfigInput): Promise<SaveConfigResult> {
   const mock = getMock();
-  return mock ? mock.saveConfig(input) : invoke<void>("save_config", { input });
+  if (mock) {
+    const res = await mock.saveConfig(input);
+    return res ?? { applied_live: false, pending: false, restart_required: false };
+  }
+  return invoke<SaveConfigResult>("save_config", { input });
 }
 
 export function parsePairingCode(code: string): Promise<ParsedPairingCode> {
@@ -106,17 +111,17 @@ export async function chooseDirectory(defaultPath?: string): Promise<string | nu
 export function inspectCache(): Promise<DesktopCacheSummary> {
   const mock = getMock();
   if (mock?.inspectCache) return mock.inspectCache();
-  return Promise.resolve({ files: 0, bytes: 0 });
+  return invoke<DesktopCacheSummary>("inspect_cache");
 }
 
 export function clearCache(): Promise<DesktopCacheSummary> {
   const mock = getMock();
   if (mock?.clearCache) return mock.clearCache();
-  return Promise.resolve({ files: 0, bytes: 0 });
+  return invoke<DesktopCacheSummary>("clear_cache");
 }
 
 export function runProbe(probe: DesktopProbeKey): Promise<DesktopProbeResult> {
   const mock = getMock();
   if (mock?.runProbe) return mock.runProbe(probe);
-  return Promise.resolve({ ok: false, details: ["pending_stage_2"] });
+  return invoke<DesktopProbeResult>("run_probe", { probe });
 }

@@ -6,6 +6,87 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use url::Url;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TimeWindow {
+    pub start: String,
+    pub end: String,
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DesktopPolicyConfig {
+    pub jobs: Vec<String>,
+    pub hours: Option<TimeWindow>,
+    pub encode_threads: usize,
+    pub max_load: u8,
+    pub memory_gib: u64,
+    pub timeout_s: u64,
+    pub x264: bool,
+    pub x265: bool,
+    pub gpu_enabled: bool,
+    pub gpu_backend: String,
+    pub gpu_device: i32,
+    pub gpu_quality: u8,
+    pub gpu_preset: String,
+    pub gpu_min_vram_mib: u32,
+    pub gpu_fallback_cpu: bool,
+    pub gpu_hours: Option<TimeWindow>,
+    pub reserve_gib: u64,
+    pub cache_hours: u32,
+    pub reuse: bool,
+    pub auto_clean: bool,
+    pub rate_mib_s: u64,
+    pub range_kib: u64,
+    pub gallery_wait_s: u32,
+}
+
+fn default_timezone() -> String {
+    "Asia/Shanghai".to_string()
+}
+
+fn default_jobs() -> Vec<String> {
+    vec![
+        "verification".to_string(),
+        "encoding".to_string(),
+        "assessment".to_string(),
+        "automatic_encoding".to_string(),
+        "preview".to_string(),
+        "heif".to_string(),
+    ]
+}
+
+impl Default for DesktopPolicyConfig {
+    fn default() -> Self {
+        Self {
+            jobs: default_jobs(),
+            hours: None,
+            encode_threads: 0,
+            max_load: 75,
+            memory_gib: 4,
+            timeout_s: 14400,
+            x264: true,
+            x265: true,
+            gpu_enabled: true,
+            gpu_backend: "auto".to_string(),
+            gpu_device: -1,
+            gpu_quality: 26,
+            gpu_preset: "balanced".to_string(),
+            gpu_min_vram_mib: 0,
+            gpu_fallback_cpu: true,
+            gpu_hours: None,
+            reserve_gib: 8,
+            cache_hours: 24,
+            reuse: true,
+            auto_clean: true,
+            rate_mib_s: 24,
+            range_kib: 4096,
+            gallery_wait_s: 4,
+        }
+    }
+}
+
 /// 保存在本地的非敏感桌面端配置（节点密钥绝不写入此文件，仅存入系统 Keychain / Credential Manager）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopConfig {
@@ -28,6 +109,8 @@ pub struct DesktopConfig {
     pub custom_ffmpeg: String,
     #[serde(default)]
     pub custom_ffprobe: String,
+    #[serde(default)]
+    pub policy: DesktopPolicyConfig,
 }
 
 fn default_quota_gib() -> u64 {
@@ -47,6 +130,7 @@ impl Default for DesktopConfig {
             auto_start: false,
             custom_ffmpeg: String::new(),
             custom_ffprobe: String::new(),
+            policy: DesktopPolicyConfig::default(),
         }
     }
 }
@@ -64,6 +148,7 @@ pub struct DesktopConfigView {
     pub has_api_key: bool,
     pub custom_ffmpeg: String,
     pub custom_ffprobe: String,
+    pub policy: DesktopPolicyConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -88,6 +173,8 @@ pub struct SaveConfigInput {
     pub custom_ffmpeg: String,
     #[serde(default)]
     pub custom_ffprobe: String,
+    #[serde(default)]
+    pub policy: DesktopPolicyConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,6 +307,40 @@ fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 
+/// 将桌面配置转换为 Go Sidecar 回环 IPC 接受的 desktopPolicyPayload JSON。
+pub fn to_ipc_policy_payload(cfg: &DesktopConfig) -> serde_json::Value {
+    let p = &cfg.policy;
+    let cache_hours = p.cache_hours.min(8760);
+    serde_json::json!({
+        "node_label": cfg.node_label.trim(),
+        "threads": cfg.threads,
+        "quota_gib": cfg.quota_gib.clamp(8, 4096),
+        "jobs": p.jobs,
+        "hours": p.hours,
+        "encode_threads": p.encode_threads,
+        "max_load": p.max_load.min(100),
+        "memory_gib": p.memory_gib.min(1024),
+        "timeout_s": p.timeout_s.clamp(30, 86400),
+        "x264": p.x264,
+        "x265": p.x265,
+        "gpu_enabled": p.gpu_enabled,
+        "gpu_backend": if p.gpu_backend.trim().is_empty() { "auto" } else { p.gpu_backend.trim() },
+        "gpu_device": p.gpu_device.clamp(-1, 65535),
+        "gpu_quality": p.gpu_quality.clamp(1, 51),
+        "gpu_preset": if p.gpu_preset.trim().is_empty() { "balanced" } else { p.gpu_preset.trim() },
+        "gpu_min_vram_mib": p.gpu_min_vram_mib.min(8192),
+        "gpu_fallback_cpu": p.gpu_fallback_cpu,
+        "gpu_hours": p.gpu_hours,
+        "reserve_gib": p.reserve_gib.clamp(1, 4096),
+        "cache_hours": cache_hours,
+        "reuse": p.reuse && cache_hours > 0,
+        "auto_clean": p.auto_clean && cache_hours > 0,
+        "rate_mib_s": p.rate_mib_s.clamp(1, 256),
+        "range_kib": p.range_kib.clamp(256, 8192),
+        "gallery_wait_s": p.gallery_wait_s.min(10),
+    })
+}
+
 /// 生成供 Go Worker 读取的非敏感 JSON 配置文件路径。
 pub fn write_worker_runtime_config(
     app: &AppHandle,
@@ -238,22 +359,31 @@ pub fn write_worker_runtime_config(
         // 默认保留部分核心给办公前台，Apple Silicon / Windows 均取安全子集
         (logical_cpus / 2).clamp(2, 6).min(logical_cpus)
     };
-    let quota_bytes = cfg.quota_gib.max(8) * 1024 * 1024 * 1024;
+    let quota_bytes = cfg.quota_gib.clamp(8, 4096) * 1024 * 1024 * 1024;
+    let reserve_bytes = cfg.policy.reserve_gib.clamp(1, 4096) * 1024 * 1024 * 1024;
+    let memory_reserve_bytes = cfg.policy.memory_gib.min(1024) * 1024 * 1024 * 1024;
+    let range_bytes = cfg.policy.range_kib.clamp(256, 8192) * 1024;
+    let rate_bytes = cfg.policy.rate_mib_s.clamp(1, 256) * 1024 * 1024;
+    let cache_hours = cfg.policy.cache_hours.min(8760);
+    let gallery_wait = cfg.policy.gallery_wait_s.min(10);
+    let timeout_s = cfg.policy.timeout_s.clamp(30, 86400);
     let runtime_json = serde_json::json!({
         "node_protocol": "managed",
-        "completed_cache_hours": 24,
+        "completed_cache_hours": cache_hours,
         "work_mount": mount_dir.to_string_lossy(),
         "work_directory": work_dir.to_string_lossy(),
         "work_quota_bytes": quota_bytes,
-        "disk_reserve_bytes": 4u64 * 1024 * 1024 * 1024,
-        "range_bytes": 4u64 * 1024 * 1024,
-        "rate_bytes_per_second": 24u64 * 1024 * 1024,
+        "disk_reserve_bytes": reserve_bytes,
+        "memory_reserve_bytes": memory_reserve_bytes,
+        "range_bytes": range_bytes,
+        "rate_bytes_per_second": rate_bytes,
+        "gallery_wait_seconds": gallery_wait,
         "ffmpeg": ffmpeg_path.to_string_lossy(),
         "ffprobe": ffprobe_path.to_string_lossy(),
         "tool_version": tool_version,
         "cpu_list": "auto",
         "decode_threads": threads,
-        "decode_timeout_seconds": 14400
+        "decode_timeout_seconds": timeout_s
     });
     let path = app_data_root(app)?.join("worker-runtime.json");
     let content = serde_json::to_string_pretty(&runtime_json)

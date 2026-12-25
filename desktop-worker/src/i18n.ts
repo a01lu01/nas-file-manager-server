@@ -44,6 +44,37 @@ export const words: Record<string, [string, string, string]> = {
   runDoctor: ["执行自检", "執行自檢", "Run doctor"],
   saveConfig: ["保存配置", "儲存設定", "Save settings"],
   savedOk: ["配置与凭据已安全保存", "設定與憑證已安全儲存", "Settings and credentials saved securely"],
+  savedAppliedLive: ["设置已保存并即时生效", "設定已儲存並即時生效", "Settings saved and applied immediately"],
+  savedPendingDrain: [
+    "设置已保存，将在当前任务结束后自动生效",
+    "設定已儲存，將於目前工作結束後自動生效",
+    "Settings saved and will apply after the active task finishes",
+  ],
+  savedRestartRequired: [
+    "连接、工作目录或 FFmpeg 路径已保存，请重启节点后生效",
+    "連線、工作目錄或 FFmpeg 路徑已儲存，請重啟節點後生效",
+    "Connection, workspace, or FFmpeg path saved. Restart the node to apply.",
+  ],
+  policyPending: [
+    "有新策略等待当前任务结束后生效",
+    "有新策略等候目前工作結束後生效",
+    "Updated settings waiting for the active task to finish",
+  ],
+  policy_filter: [
+    "当前 Server 不支持此任务筛选组合，请调整勾选范围或升级 Server。",
+    "目前 Server 不支援此工作篩選組合，請調整勾選範圍或升級 Server。",
+    "Current Server does not support this task filter combination.",
+  ],
+  policy_damaged: [
+    "本机策略记录损坏，请重新保存设置以恢复。",
+    "本機策略記錄損毀，請重新儲存設定以復原。",
+    "Local policy file is damaged. Save settings again to recover.",
+  ],
+  workerNotRunningForAction: [
+    "节点未运行，请先启动节点再执行此检查。",
+    "節點未運行，請先啟動節點再執行此檢查。",
+    "Node is stopped. Start the node before running this check.",
+  ],
   pairOk: ["配对串解析成功，点击「保存配置」或直接「启动节点」即可生效", "配對碼解析成功，點擊「儲存設定」或直接「啟動節點」即可生效", "Pairing code parsed. Save settings or start node directly."],
   pairAndStart: ["验证并启动", "驗證並啟動", "Save and start"],
 

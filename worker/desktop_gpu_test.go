@@ -86,8 +86,16 @@ func TestSelectDesktopGPUCapabilityAndFallback(t *testing.T) {
 }
 
 func TestLinuxGPUDualModeValidationAndPolicyView(t *testing.T) {
+	initBaseline := func(w *workArea) {
+		w.c.Rate = 24 << 20
+		w.c.RangeBytes = 4 << 20
+		w.c.DecodeLimitS = 14400
+		w.c.FreeReserve = 1 << 30
+		w.c.CacheHours = 24
+	}
 	// 1) 独立本机直连模式（w.shared == nil && w.node.nvenc == true）：允许开启 gpu 且不要求 Coordinate/Shared。
 	wDirect := testNodeWork(t, "managed")
+	initBaseline(wDirect)
 	wDirect.node.nvenc = true
 	wDirect.node.hwBackends = []string{"nvenc"}
 	wDirect.node.hwEncoders = []string{"h264_nvenc", "hevc_nvenc"}
@@ -128,9 +136,17 @@ func TestLinuxGPUDualModeValidationAndPolicyView(t *testing.T) {
 
 	// 2) 云龙调度模式（w.shared != nil）：必须保持原校验——关闭 Coordinate 时拒绝开启 GPU。
 	wSched := testNodeWork(t, "managed")
+	initBaseline(wSched)
 	wSched.node.nvenc = true
 	cq := 34.5
-	wSched.c.Shared = &resourceSettings{GPUFFmpeg: "/usr/bin/ffmpeg", GPUPreset: "p5", GPUCQ: &cq, GPUHold: 900}
+	wSched.c.Shared = &resourceSettings{
+		NUMA0:     wSched.c.CPUList,
+		NUMA1:     wSched.c.CPUList,
+		GPUFFmpeg: "/usr/bin/ffmpeg",
+		GPUPreset: "p5",
+		GPUCQ:     &cq,
+		GPUHold:   900,
+	}
 	wSched.shared = &sharedScheduler{client: &resourceClient{}}
 	if err := wSched.loadPolicy(); err != nil {
 		t.Fatal(err)

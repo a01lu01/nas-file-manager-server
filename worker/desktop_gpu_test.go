@@ -84,3 +84,76 @@ func TestSelectDesktopGPUCapabilityAndFallback(t *testing.T) {
 		t.Fatalf("expected gpu_tool_unavailable for missing amf, got b=%q enc=%q why=%q", b, enc, why)
 	}
 }
+
+func TestLinuxGPUDualModeValidationAndPolicyView(t *testing.T) {
+	// 1) 独立本机直连模式（w.shared == nil && w.node.nvenc == true）：允许开启 gpu 且不要求 Coordinate/Shared。
+	wDirect := testNodeWork(t, "managed")
+	wDirect.node.nvenc = true
+	wDirect.node.hwBackends = []string{"nvenc"}
+	wDirect.node.hwEncoders = []string{"h264_nvenc", "hevc_nvenc"}
+	if err := wDirect.loadPolicy(); err != nil {
+		t.Fatal(err)
+	}
+	defer wDirect.policy.close()
+
+	viewDirect := wDirect.policyView(t.Context())
+	if !viewDirect.Acceleration || viewDirect.Shared || viewDirect.Coordinator {
+		t.Fatalf("expected direct NVENC acceleration=true shared=false, got %+v", viewDirect)
+	}
+	directCfg := wDirect.defaults()
+	directCfg.GPU = true
+	directCfg.Coordinate = false
+	directCfg.Preset = "p4"
+	directCfg.CQ = 30.5
+	if _, err := wDirect.validatePolicy(directCfg); err != nil {
+		t.Fatalf("direct NVENC policy should validate without shared scheduler: %v", err)
+	}
+	// 参数生成应保留 p4 与小数 CQ 30.5。
+	crf := 27
+	source := inspection{
+		Streams:      []streamReport{{Type: "video", Width: 1920, Height: 1080, PixelFormat: "yuv420p", ColorRange: "tv"}},
+		TrackIndexes: []int{0},
+	}
+	args := wDirect.c.desktopGPUArgs("src.mov", source, picturePlan{width: 1920, height: 1080},
+		encodingProfile{Encoder: "libx264", Preset: "fast", CRF: &crf},
+		"nvenc", "h264_nvenc",
+		desktopGPUSettings{Enabled: true, Backend: "nvenc", Device: 0, Quality: 31, CQ: 30.5, Preset: "p4", FallbackCPU: true},
+		0, 100<<20)
+	if idx := slices.Index(args, "-preset"); idx < 0 || args[idx+1] != "p4" {
+		t.Fatalf("expected direct NVENC preset p4, got %v", args)
+	}
+	if idx := slices.Index(args, "-cq"); idx < 0 || args[idx+1] != "30.5" {
+		t.Fatalf("expected direct NVENC cq 30.5, got %v", args)
+	}
+
+	// 2) 云龙调度模式（w.shared != nil）：必须保持原校验——关闭 Coordinate 时拒绝开启 GPU。
+	wSched := testNodeWork(t, "managed")
+	wSched.node.nvenc = true
+	cq := 34.5
+	wSched.c.Shared = &sharedResources{GPUFFmpeg: "/usr/bin/ffmpeg", GPUPreset: "p5", GPUCQ: &cq, GPUHold: 900}
+	wSched.shared = &sharedScheduler{client: &resourceClient{}}
+	if err := wSched.loadPolicy(); err != nil {
+		t.Fatal(err)
+	}
+	defer wSched.policy.close()
+
+	viewSched := wSched.policyView(t.Context())
+	if !viewSched.Acceleration || !viewSched.Shared || !viewSched.Coordinator {
+		t.Fatalf("expected scheduled mode acceleration=true shared=true coordinator=true, got %+v", viewSched)
+	}
+	schedCfg := wSched.defaults()
+	schedCfg.GPU = true
+	schedCfg.Coordinate = false
+	if _, err := wSched.validatePolicy(schedCfg); codeOf(err) != "policy_gpu" {
+		t.Fatalf("scheduled mode without coordinate should fail policy_gpu, got %v", err)
+	}
+	schedCfg.Coordinate = true
+	if _, err := wSched.validatePolicy(schedCfg); err != nil {
+		t.Fatalf("scheduled mode with coordinate should validate, got %v", err)
+	}
+
+	// 3) 探测失败日志裁剪验证
+	if got := trimProbeDiagnostic("  line1\n\tline2   line3  "); got != "line1 line2 line3" {
+		t.Fatalf("unexpected trimmed diagnostic: %q", got)
+	}
+}

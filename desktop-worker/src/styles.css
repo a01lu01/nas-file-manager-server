@@ -842,6 +842,54 @@ button.tasks-toolbar-btn:focus-visible .dash-card-chevron {
   align-items: center;
   gap: 8px;
 }
+.status {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.status-idle {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+:root[data-theme='dark'] .status-idle {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+.probe-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.maintenance-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.policy-clean-info {
+  display: grid;
+  gap: 3px;
+}
+.settings-field.is-invalid input,
+.settings-field.is-invalid select {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.15);
+}
+.field-error {
+  font-size: 11.5px;
+  color: #dc2626;
+  line-height: 1.4;
+}
+:root[data-theme='dark'] .settings-field.is-invalid input,
+:root[data-theme='dark'] .settings-field.is-invalid select {
+  border-color: #f87171;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.22);
+}
+:root[data-theme='dark'] .field-error {
+  color: #f87171;
+}
 :root[data-theme='dark'] .desktop-power-row {
   display: flex;
   align-items: center;

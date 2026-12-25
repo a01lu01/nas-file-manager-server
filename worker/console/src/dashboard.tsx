@@ -5,8 +5,6 @@ import { type Controls } from './shell'
 import { PairingCard } from './pairing'
 import { History, matchesGroup, Running } from './tasks'
 
-const recentLimit = 4
-
 type DashboardProps = Controls & {
   view: View
   lang: string
@@ -58,10 +56,17 @@ export function Dashboard(props: DashboardProps) {
   const hostLive = hostState === 'availableNode'
   const metrics = counters(localNode)
   const gpuName = localNode.system.adapters?.[0]?.name
-  const records = [...view.running, ...view.history.slice(0, recentLimit)]
-  const activeCount = records.filter((r) => matchesGroup(r, 'active')).length
-  const attentionCount = records.filter((r) => matchesGroup(r, 'attention')).length
-  const doneCount = records.filter((r) => matchesGroup(r, 'completed')).length
+  const allRecords = [...view.running, ...view.history]
+  const summary = view.summary
+  const activeCount = summary
+    ? summary.running
+    : allRecords.filter((r) => matchesGroup(r, 'active')).length
+  const attentionCount = summary
+    ? summary.attention
+    : allRecords.filter((r) => matchesGroup(r, 'attention')).length
+  const doneCount = summary
+    ? summary.completed
+    : allRecords.filter((r) => matchesGroup(r, 'completed')).length
   const intakeMode = view.intake?.mode
   const intakeLabel = intakeMode
     ? t(intakeMode === 'paused' ? 'intakePaused' : intakeMode === 'manual' ? 'intakeManual' : 'intakeAuto')

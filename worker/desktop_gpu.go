@@ -164,13 +164,20 @@ func (c settings) desktopGPUArgs(target string, source inspection, picture pictu
 		}
 	case "nvenc":
 		preset := "p5"
-		if cfg.Preset == "fast" {
+		switch cfg.Preset {
+		case "fast":
 			preset = "p3"
-		} else if cfg.Preset == "quality" {
+		case "quality":
 			preset = "p7"
+		case "p1", "p2", "p3", "p4", "p5", "p6", "p7":
+			preset = cfg.Preset
+		}
+		cqText := strconv.Itoa(q)
+		if cfg.CQ > 0 {
+			cqText = strconv.FormatFloat(cfg.CQ, 'f', -1, 64)
 		}
 		args = append(args, "-gpu", strconv.Itoa(max(device, 0)), "-preset", preset, "-tune", "hq",
-			"-rc", "vbr", "-cq", strconv.Itoa(q), "-b:v", "0")
+			"-rc", "vbr", "-cq", cqText, "-b:v", "0")
 		if encoder == "h264_nvenc" {
 			args = append(args, "-profile:v", "high")
 		} else if encoder == "hevc_nvenc" {
@@ -234,7 +241,36 @@ func (w *workArea) tryDesktopGPU(ctx context.Context, path, target string, sourc
 	if w.c.local == nil || w.c.local.DesktopGPU == nil || !w.c.local.DesktopGPU.Enabled {
 		return false, encodeExecution{}, ""
 	}
-	cfg := *w.c.local.DesktopGPU
+	return w.tryDesktopGPUWith(ctx, path, target, source, picture, p, maxBytes, *w.c.local.DesktopGPU)
+}
+
+func (w *workArea) tryDirectNVENC(ctx context.Context, path, target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64) (bool, encodeExecution, string) {
+	if w.c.local == nil || !w.c.local.GPU || !w.directNVENC() {
+		return false, encodeExecution{}, ""
+	}
+	local := w.c.local
+	cq := local.CQ
+	if cq < 1 || cq > 51 {
+		cq = 26
+	}
+	preset := local.Preset
+	if preset == "" {
+		preset = "p5"
+	}
+	cfg := desktopGPUSettings{
+		Enabled:     true,
+		Backend:     "nvenc",
+		Device:      local.Device,
+		Quality:     int(math.Round(cq)),
+		CQ:          cq,
+		Preset:      preset,
+		MinVRAMMiB:  local.GPUFree,
+		FallbackCPU: true,
+	}
+	return w.tryDesktopGPUWith(ctx, path, target, source, picture, p, maxBytes, cfg)
+}
+
+func (w *workArea) tryDesktopGPUWith(ctx context.Context, path, target string, source inspection, picture picturePlan, p encodingProfile, maxBytes int64, cfg desktopGPUSettings) (bool, encodeExecution, string) {
 	backend, encoder, why := w.selectDesktopGPU(ctx, p, cfg)
 	if backend == "" {
 		return false, encodeExecution{}, why
@@ -263,6 +299,9 @@ func (w *workArea) tryDesktopGPU(ctx context.Context, path, target string, sourc
 		return false, encodeExecution{}, "gpu_encode_failed"
 	}
 	cq := float64(cfg.Quality)
+	if cfg.CQ > 0 {
+		cq = cfg.CQ
+	}
 	return true, encodeExecution{
 		Backend: reportBackend,
 		Version: canonicalToolVersion(tools.ToolVersion),

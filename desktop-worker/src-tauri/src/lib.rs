@@ -26,7 +26,21 @@ pub fn run() {
         .manage(manager)
         .setup(move |app| {
             tray::setup_tray(app)?;
-            power::spawn_power_monitor(app.handle().clone(), manager_for_setup);
+            power::spawn_power_monitor(app.handle().clone(), Arc::clone(&manager_for_setup));
+            // 启动时自动检测已配对凭据并异步拉起节点，避免阻塞或崩溃主窗口。
+            let auto_handle = app.handle().clone();
+            let auto_mgr = Arc::clone(&manager_for_setup);
+            tauri::async_runtime::spawn(async move {
+                let configured = config::load_config(&auto_handle)
+                    .map(|c| !c.server_url.trim().is_empty())
+                    .unwrap_or(false);
+                if configured && keychain::has_api_key() {
+                    if let Err(err) = auto_mgr.start(&auto_handle).await {
+                        auto_mgr.push_log("host", format!("启动时自动拉起节点失败: {err}"));
+                        auto_mgr.set_last_error(Some(err));
+                    }
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

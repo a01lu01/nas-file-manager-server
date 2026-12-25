@@ -8,9 +8,16 @@ import {
   tabs,
   tabFor,
   diagnostic,
-  filterNeeded,
+  clearTierOverrides,
+  cpuLimit,
+  loadTierOverrides,
+  saveTierOverrides,
+  selectedTier,
+  validatePolicyForm,
   type Section,
   type Checks,
+  type TierKey,
+  type TierValues,
   type Values,
   type Policy,
 } from './policy-model'
@@ -65,6 +72,10 @@ export function PolicyEditor({
   >()
   const [stats, setStats] = useState<{ total: Totals; revision: number; cleared: boolean }>()
   const [report, setReport] = useState<Report>()
+  const [tierOverrides, setTierOverrides] = useState<Partial<Record<TierKey, TierValues>>>(() =>
+    loadTierOverrides(),
+  )
+  const [activeTierOverride, setActiveTierOverride] = useState<TierKey | null>(null)
   if (!policy) {
     if (tab !== 'connection' && loading) return <p role="status">{t('loading')}</p>
     return (
@@ -81,23 +92,9 @@ export function PolicyEditor({
   const v = draft?.values ?? p.values
   const stale = !!draft && draft.revision !== p.revision
   const disabled = !online || !!busy
-  const problem = p.damaged
-    ? 'policy_damaged'
-    : stale
-      ? 'policy_changed'
-      : !p.filter && filterNeeded(v.jobs, p.heif)
-        ? 'policy_filter'
-        : !v.name.trim()
-          ? 'policy_jobs'
-          : !v.cacheHours && (v.autoClean || v.reuse)
-            ? 'policy_storage'
-            : [v.hours, v.gpuHours].some(
-                  (h) => h && (!h.start || !h.end || h.start === h.end || h.timezone === ''),
-                )
-              ? 'policy_hours'
-              : Object.values(v).some((n) => typeof n === 'number' && !Number.isFinite(n))
-                ? 'policy_invalid'
-                : ''
+  const validation = validatePolicyForm(p, v, stale, t)
+  const problem = validation.code
+  const limit = cpuLimit(v.cpuSet, p.maxThreads)
   function edit(patch: Partial<Values>) {
     if (patch.cacheHours === 0) {
       patch.autoClean = false
@@ -106,6 +103,19 @@ export function PolicyEditor({
     setDraft({ revision: draft?.revision ?? p.revision, values: { ...v, ...patch } })
     notify('')
     fail('')
+  }
+  function handleEditTierField(patch: Partial<Values>) {
+    const nextThreads = patch.threads ?? v.threads
+    const nextEncode = patch.encodeThreads ?? v.encodeThreads
+    const nextLoad = patch.maxLoad ?? v.maxLoad
+    if (!Number.isFinite(nextThreads) || !Number.isFinite(nextEncode) || !Number.isFinite(nextLoad)) return
+    const target = activeTierOverride ?? selectedTier(v, limit, tierOverrides)
+    const nextOverrides: Partial<Record<TierKey, TierValues>> = {
+      ...tierOverrides,
+      [target]: { threads: nextThreads, encodeThreads: nextEncode, maxLoad: nextLoad },
+    }
+    setTierOverrides(nextOverrides)
+    saveTierOverrides(nextOverrides)
   }
   async function execute(key: string, action: () => Promise<void>) {
     if (disabled) return
@@ -131,6 +141,11 @@ export function PolicyEditor({
     const payload = reset ? { reset: true, revision: resetRevision } : draft
     void execute('save', async () => {
       const updated = await call<Policy>('settings', token, 'POST', payload)
+      if (reset) {
+        clearTierOverrides()
+        setTierOverrides({})
+        setActiveTierOverride(null)
+      }
       setSaved(updated)
       setDraft(undefined)
       setStats(undefined)
@@ -213,8 +228,19 @@ export function PolicyEditor({
   function closeConfirmation() {
     setDialog(dialog?.action === 'reset' ? { action: 'maintenance' } : undefined)
   }
-  const status =
-    error || problem || (draft ? 'policyDraft' : p.pending ? 'policyPending' : notice || 'policyCurrent')
+  const statusText = error
+    ? t(error)
+    : problem
+      ? validation.summary
+      : draft
+        ? t('policyDraft')
+        : p.pending
+          ? t('policyPending')
+          : notice
+            ? t(notice)
+            : t('policyCurrent')
+  const currentStats = stats && stats.revision === p.revision ? stats : undefined
+  const hasCleanable = Boolean(currentStats && !currentStats.cleared && currentStats.total.files > 0)
   const form = (
     <form
       id="policy-form"
@@ -229,7 +255,13 @@ export function PolicyEditor({
       }}
     >
       <fieldset className="policy-controls" disabled={disabled || p.damaged || stale}>
-        <PolicyFields key={tab} {...{ p, v, edit, t, section }} />
+        <PolicyFields
+          key={tab}
+          {...{ p, v, edit, t, section, tierOverrides, activeTierOverride }}
+          errors={validation.errors}
+          onSelectTier={setActiveTierOverride}
+          onEditTierField={handleEditTierField}
+        />
       </fieldset>
     </form>
   )
@@ -289,7 +321,33 @@ export function PolicyEditor({
       )}
       {tab === 'storage' && (
         <Card className="policy-inline-card" title={t('cleanTitle')} hint={t('cleanHint')}>
-          <div className="settings-hero-input-row">
+          <div className="policy-clean-info">
+            {currentStats && (
+              <span role="status" className="settings-card-desc">
+                {currentStats.cleared
+                  ? t('cleaned', {
+                      count: currentStats.total.files,
+                      size: bytes(currentStats.total.bytes),
+                    })
+                  : currentStats.total.files > 0
+                    ? t('cleanable', {
+                        count: currentStats.total.files,
+                        size: bytes(currentStats.total.bytes),
+                      })
+                    : t('cleanableEmpty')}
+              </span>
+            )}
+          </div>
+          {hasCleanable ? (
+            <button
+              type="button"
+              className="button policy-danger-btn"
+              disabled={disabled || p.pending || !!draft || p.damaged}
+              onClick={() => setDialog({ action: 'clear', revision: p.revision })}
+            >
+              {t('clearCache')}
+            </button>
+          ) : (
             <button
               type="button"
               className="button"
@@ -298,27 +356,7 @@ export function PolicyEditor({
             >
               {t('inspectCache')}
             </button>
-            {stats && stats.revision === p.revision && (
-              <>
-                <span role="status" className="settings-card-desc">
-                  {t(stats.cleared ? 'cleaned' : 'cleanable', {
-                    count: stats.total.files,
-                    size: bytes(stats.total.bytes),
-                  })}
-                </span>
-                {!stats.cleared && stats.total.files > 0 && (
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={disabled || p.pending || !!draft || p.damaged}
-                    onClick={() => setDialog({ action: 'clear', revision: p.revision })}
-                  >
-                    {t('clearCache')}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          )}
         </Card>
       )}
       {dialog?.action === 'maintenance' && (
@@ -336,7 +374,7 @@ export function PolicyEditor({
       >
         <div className="settings-save-info" role="status">
           <div className="settings-save-info-row">
-            <strong className={error || problem ? 'policy-problem' : ''}>{t(status)}</strong>
+            <strong className={error || problem ? 'policy-problem' : ''}>{statusText}</strong>
             <HintTip text={t('policyApply')} align="start" />
           </div>
         </div>

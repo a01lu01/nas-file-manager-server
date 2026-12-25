@@ -389,6 +389,10 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		desktopMode = true
 		allowFallback = w.c.local.DesktopGPU.FallbackCPU
 		gpu, desktopExec, fallback = w.tryDesktopGPU(ctx, path, target, source, picture, p, before.Size())
+	} else if w.shared == nil && w.c.local != nil && w.c.local.DesktopGPU == nil && w.c.local.GPU && w.directNVENC() {
+		desktopMode = true
+		allowFallback = true
+		gpu, desktopExec, fallback = w.tryDirectNVENC(ctx, path, target, source, picture, p, before.Size())
 	} else {
 		gpu, fallback = w.tryNVENC(ctx, path, target, source, picture, p, before.Size())
 	}

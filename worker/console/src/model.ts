@@ -124,6 +124,12 @@ export interface View extends Resources {
   intake?: Intake
   now: number
   history: Task[]
+  summary?: {
+    total: number
+    running: number
+    attention: number
+    completed: number
+  }
   warnings: string[]
   lastNAS: number
   home: string
@@ -155,6 +161,10 @@ function decodeBase64UrlUTF8(input: string): string {
 
 function isHexToken(value: string, length: number): boolean {
   return value.length === length && /^[0-9a-f]+$/.test(value)
+}
+
+export function isValidNodeId(value: string): boolean {
+  return isHexToken(value, 32) || /^[a-z0-9][a-z0-9._-]{1,63}$/.test(value)
 }
 
 // 离线解析 nfm-worker://pair?v=1&data=... 仅返回脱敏预览，绝不在预览对象中暴露明文 key。
@@ -208,7 +218,7 @@ export function parsePairingUri(raw: string): PairingParseResult {
     return { ok: false, code: 'pair_key_invalid' }
   }
   if (instanceId && !isHexToken(instanceId, 32)) return { ok: false, code: 'node_identity_invalid' }
-  if (nodeId && !isHexToken(nodeId, 32)) return { ok: false, code: 'node_identity_invalid' }
+  if (nodeId && !isValidNodeId(nodeId)) return { ok: false, code: 'node_identity_invalid' }
   return {
     ok: true,
     preview: {

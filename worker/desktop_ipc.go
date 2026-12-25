@@ -230,9 +230,9 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		}
 		var snap activitySnapshot
 		if area.board != nil {
-			snap = area.board.snapshot(20)
+			snap = area.board.snapshot(historyLimit)
 		} else {
-			snap = activitySnapshot{Now: time.Now().UnixMilli(), Running: []activity{}, History: []activity{}, Warnings: []string{}}
+			snap = activitySnapshot{Now: time.Now().UnixMilli(), Running: []activity{}, History: []activity{}, Summary: &activitySummary{}, Warnings: []string{}}
 		}
 		var encoders []string
 		var hwBackends []string

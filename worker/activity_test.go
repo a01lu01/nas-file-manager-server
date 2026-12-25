@@ -78,6 +78,10 @@ func TestActivityHistoryBoundAndCorruption(t *testing.T) {
 	if len(summary.History) != historyLimit || n != previewLimit {
 		t.Fatal(len(summary.History), n)
 	}
+	truncated := b.snapshot(3)
+	if len(truncated.History) != 3 || truncated.Summary == nil || truncated.Summary.Total != historyLimit || truncated.Summary.Completed != historyLimit || truncated.Summary.Attention != 0 || truncated.Summary.Running != 0 {
+		t.Fatalf("unexpected truncated summary: len=%d summary=%+v", len(truncated.History), truncated.Summary)
+	}
 	b.flush()
 	if n := len(loadBoard(w.root, "local").history); n != historyLimit {
 		t.Fatal(n)

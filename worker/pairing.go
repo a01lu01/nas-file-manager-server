@@ -102,10 +102,35 @@ func parsePairingCode(raw string) (pairingCodePayload, error) {
 	if payload.InstanceID != "" && !hexToken(payload.InstanceID, 32) {
 		return pairingCodePayload{}, fault("node_identity_invalid")
 	}
-	if payload.NodeID != "" && !hexToken(payload.NodeID, 32) {
+	if payload.NodeID != "" && !validPairingNodeID(payload.NodeID) {
 		return pairingCodePayload{}, fault("node_identity_invalid")
 	}
 	return payload, nil
+}
+
+// validPairingNodeID 同时兼容旧版 32 位小写十六进制与新版安全主体名格式（如 node-<18位hex>）。
+func validPairingNodeID(id string) bool {
+	if hexToken(id, 32) {
+		return true
+	}
+	if len(id) < 2 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 {
+			if !isLower && !isDigit {
+				return false
+			}
+			continue
+		}
+		if !isLower && !isDigit && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func resolvePairingRequest(req pairingRequest) (resolvedPairing, error) {

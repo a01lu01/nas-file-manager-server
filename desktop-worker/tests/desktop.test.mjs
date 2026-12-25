@@ -291,11 +291,46 @@ test("4 desktop pages and 3 settings tabs render cleanly across states and theme
 
   const maintHtml = m.renderMaintenance({ cfg, status: runningStatus, doctor, locale: "zh-CN" });
   assert.ok(maintHtml.includes("一键自检") && maintHtml.includes("导出诊断报告") && maintHtml.includes("恢复默认运行参数"));
+  assert.ok(maintHtml.includes("内置 FFmpeg") && maintHtml.includes("完整性校验通过") && maintHtml.includes("probe-row-actions"));
+  assert.ok(!maintHtml.includes("执行自检"));
   assert.ok(maintHtml.includes("hint-tip") && maintHtml.includes("is-down"));
   for (const k of ["Server 连通性", "工作盘读写", "FFmpeg / ffprobe", "编码器可用性"]) {
     assert.ok(maintHtml.includes(k), k);
   }
   assert.ok(!maintHtml.includes("style="));
+
+  // #11 兼容非 32 位十六进制的 node_id 标识
+  const key = "k".repeat(40);
+  const principalUri =
+    "nfm-worker://pair?v=1&data=" +
+    Buffer.from(
+      JSON.stringify({
+        url: "https://nas.example/nfm/",
+        instance_id: "1".repeat(32),
+        node_id: "worker-office-mac.1",
+        key,
+      })
+    ).toString("base64url");
+  const parsedPrincipal = m.parsePairingUri(principalUri);
+  assert.equal(parsedPrincipal.ok, true);
+  assert.equal(parsedPrincipal.preview.nodeId, "worker-office-mac.1");
+
+  // #5 JSON 错误友好化
+  const zh = m.translator("zh-CN");
+  assert.equal(
+    m.formatUiError('{"code":"workspace_busy","status":"stopped"}', zh),
+    "节点正在运行中，工作区已锁定"
+  );
+
+  // #2 逐字段校验与四档可编辑 CPU 预设
+  const badErrs = m.validateDesktopSettings(
+    { ...cfg, server_url: "http://insecure.local", threads: 999 },
+    { ...m.defaultDesktopPolicy(), gpu_quality: 99 },
+    10,
+    zh
+  );
+  assert.ok(badErrs.server_url && badErrs.threads && badErrs.gpu_quality);
+  assert.ok(sPerf.includes('aria-label="性能档位"') && !sPerf.includes('disabled="">自定义'));
 
   // normalizeDesktopPolicy 兼容缺失字段与 cache_hours=0 自动关闭 reuse/auto_clean
   const normalized = m.normalizeDesktopPolicy({ jobs: ["encoding", "invalid_job"], cache_hours: 0, reuse: true, auto_clean: true });
@@ -323,4 +358,48 @@ test("4 desktop pages and 3 settings tabs render cleanly across states and theme
   };
   const reasonHtml = m.renderPage("settings", { cfg, status: reasonStatus, settingsTab: "connection" });
   assert.ok(reasonHtml.includes("不支持此任务筛选组合") && reasonHtml.includes("settings-save-bar is-problem"));
+
+  // 总览计数必须统计全量历史而非仅最近 3 条，且优先使用后端 summary。
+  const manyHistory = Array.from({ length: 8 }, (_, idx) => ({
+    ...runningStatus.worker.activity.history[0],
+    key: "att-" + idx,
+    id: String(idx).padStart(32, "a"),
+    state: "input_failed",
+    readback: false,
+  }));
+  const fullDash = m.renderPage("dashboard", {
+    cfg,
+    status: {
+      ...runningStatus,
+      worker: {
+        ...runningStatus.worker,
+        activity: {
+          ...runningStatus.worker.activity,
+          running: [],
+          history: [runningStatus.worker.activity.history[0], ...manyHistory],
+        },
+      },
+    },
+  });
+  assert.ok(fullDash.includes('<div class="dash-stat-box is-attention"><span>异常 / 待核查</span><strong>8</strong></div>'));
+  assert.ok(fullDash.includes('<div class="dash-stat-box is-done"><span>已完成</span><strong>1</strong></div>'));
+
+  const summaryDash = m.renderPage("dashboard", {
+    cfg,
+    status: {
+      ...runningStatus,
+      worker: {
+        ...runningStatus.worker,
+        activity: {
+          ...runningStatus.worker.activity,
+          running: [],
+          history: [runningStatus.worker.activity.history[0]],
+          summary: { total: 12, running: 1, attention: 8, completed: 3 },
+        },
+      },
+    },
+  });
+  assert.ok(summaryDash.includes('<div class="dash-stat-box is-running"><span>进行中</span><strong>1</strong></div>'));
+  assert.ok(summaryDash.includes('<div class="dash-stat-box is-attention"><span>异常 / 待核查</span><strong>8</strong></div>'));
+  assert.ok(summaryDash.includes('<div class="dash-stat-box is-done"><span>已完成</span><strong>3</strong></div>'));
 });

@@ -24,13 +24,14 @@ const videoToolboxCapability = "media.worker.videotoolbox.v1"
 var taskKinds = []string{"verification", "encoding", "assessment", "automatic_encoding", "preview", "heif"}
 
 type desktopGPUSettings struct {
-	Enabled     bool   `json:"enabled"`
-	Backend     string `json:"backend"`
-	Device      int    `json:"device"`
-	Quality     int    `json:"quality"`
-	Preset      string `json:"preset"`
-	MinVRAMMiB  int    `json:"minVramMib"`
-	FallbackCPU bool   `json:"fallbackCpu"`
+	Enabled     bool    `json:"enabled"`
+	Backend     string  `json:"backend"`
+	Device      int     `json:"device"`
+	Quality     int     `json:"quality"`
+	CQ          float64 `json:"cq,omitempty"`
+	Preset      string  `json:"preset"`
+	MinVRAMMiB  int     `json:"minVramMib"`
+	FallbackCPU bool    `json:"fallbackCpu"`
 }
 
 type localSettings struct {
@@ -89,6 +90,11 @@ func (w *workArea) defaults() localSettings {
 		p.GPUHours = s.Window
 	}
 	return p
+}
+
+// directNVENC 判断非云龙调度节点（如独立 Linux 媒体机）是否具备本机直连 NVENC 能力。
+func (w *workArea) directNVENC() bool {
+	return w.shared == nil && w.node != nil && w.node.nvenc
 }
 
 func (p localSettings) enables(kind string) bool { return slices.Contains(p.Jobs, kind) }
@@ -187,8 +193,10 @@ func (w *workArea) validatePolicy(p localSettings) (settings, error) {
 		return c, fault("policy_network")
 	}
 	c.Rate, c.RangeBytes, c.GalleryWaitSeconds = p.Rate, p.Range, p.GalleryWait
+	gpuScheduledOK := p.Coordinate && c.Shared != nil && c.Shared.GPUFFmpeg != "" && w.node != nil && w.node.nvenc
+	gpuDirectOK := w.directNVENC()
 	if p.Coordinate && (w.shared == nil || w.shared.client == nil) ||
-		p.GPU && (!p.Coordinate || c.Shared == nil || c.Shared.GPUFFmpeg == "" || !w.node.nvenc) ||
+		p.GPU && !gpuScheduledOK && !gpuDirectOK ||
 		p.Device < -1 || p.Device > 65535 || p.GPUWait < 0 || p.GPUWait > 300 || p.GPUHold < 1 || p.GPUHold > gpuMaxHold ||
 		p.GPUFree < 0 || p.GPUFree > 8192 || p.CQ < 1 || p.CQ > 51 || len(p.Preset) != 2 || p.Preset[0] != 'p' || p.Preset[1] < '1' || p.Preset[1] > '7' {
 		return c, fault("policy_gpu")

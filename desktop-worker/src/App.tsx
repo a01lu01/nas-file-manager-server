@@ -13,8 +13,12 @@ import {
   stopWorker,
 } from "./bridge";
 import { translator } from "./i18n";
-import { applyTheme, initialTheme } from "./model";
-import { defaultDesktopPolicy, normalizeDesktopPolicy } from "./policy-model";
+import { applyTheme, formatUiError, initialTheme } from "./model";
+import {
+  clearCpuTierOverrides,
+  defaultDesktopPolicy,
+  normalizeDesktopPolicy,
+} from "./policy-model";
 import { NoticeBar, Shell } from "./shell";
 import { Dashboard } from "./dashboard";
 import { HistoryPage } from "./history";
@@ -202,7 +206,7 @@ export default function App() {
       await startWorker();
       await refreshRuntime();
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
       throw err;
     } finally {
       setBusy(false);
@@ -215,7 +219,7 @@ export default function App() {
       const selected = await chooseDirectory(cfg.work_dir.trim() || undefined);
       if (selected) updateCfg({ work_dir: selected });
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     }
   };
 
@@ -234,7 +238,7 @@ export default function App() {
       setNotice({ kind: "ok", text });
       return true;
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
       return false;
     } finally {
       setBusy(false);
@@ -248,7 +252,7 @@ export default function App() {
       setApiKeyInput("");
       await loadCfg();
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     } finally {
       setBusy(false);
     }
@@ -258,6 +262,7 @@ export default function App() {
     setBusy(true);
     setNotice(null);
     try {
+      clearCpuTierOverrides();
       const resetCfg: DesktopConfigView = {
         ...cfg,
         work_dir: "",
@@ -269,7 +274,7 @@ export default function App() {
       await persistForm({ cfg: resetCfg, policy: resetPolicy, apiKey: "" });
       setNotice({ kind: "ok", text: t("resetSettingsDone") });
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     } finally {
       setBusy(false);
     }
@@ -286,7 +291,7 @@ export default function App() {
       await startWorker();
       await refreshRuntime();
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     } finally {
       setBusy(false);
     }
@@ -299,7 +304,7 @@ export default function App() {
       await stopWorker();
       await refreshRuntime();
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     } finally {
       setBusy(false);
     }
@@ -312,7 +317,7 @@ export default function App() {
       await setIntakeMode(mode);
       await refreshRuntime();
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     } finally {
       setBusy(false);
     }
@@ -329,10 +334,10 @@ export default function App() {
       const report = await runDoctor();
       setDoctor(report);
       if (!report.ok && report.error) {
-        setNotice({ kind: "err", text: report.error });
+        setNotice({ kind: "err", text: formatUiError(report.error, t) });
       }
     } catch (err) {
-      setNotice({ kind: "err", text: String(err) });
+      setNotice({ kind: "err", text: formatUiError(err, t) });
     } finally {
       setBusy(false);
     }
@@ -366,7 +371,7 @@ export default function App() {
       serverUrl={cfg.server_url}
       onOpenConnection={() => openSettings(false)}
       nodeName={nodeName}
-      version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.2.0"}
+      version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.3.0"}
       status={status}
       running={running}
       runningCount={runningCount}
@@ -380,7 +385,7 @@ export default function App() {
       {notice && (
         <NoticeBar kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />
       )}
-      {status?.last_error && <NoticeBar kind="err" text={status.last_error} />}
+      {status?.last_error && <NoticeBar kind="err" text={formatUiError(status.last_error, t)} />}
 
       {page === "dashboard" && (
         <Dashboard

@@ -47,7 +47,7 @@ func (w *workArea) policyView(ctx context.Context) policyView {
 	defaults := w.defaults()
 	v := policyView{Version: version, Build: buildNumber, Revision: saved.Revision, Values: saved.Values, Defaults: defaults,
 		Pending: pending, Damaged: damaged, CPUList: w.c.CPUList, MaxThreads: w.cpuBudget(""),
-		Shared: w.shared != nil, Coordinator: w.shared != nil && w.shared.client != nil, Acceleration: defaults.GPU,
+		Shared: w.shared != nil, Coordinator: w.shared != nil && w.shared.client != nil, Acceleration: defaults.GPU || w.directNVENC(),
 		HEIF: w.heifEnabled(), Encoders: append([]string{}, w.node.tools...), Filter: w.hasFilter(),
 		Affinity: runtime.GOOS == "linux" && w.shared == nil, Disks: []string{"default"}}
 	for id := range w.c.WorkDisks {
@@ -299,6 +299,32 @@ func (w *workArea) selfCheck(ctx context.Context, kind string) (probeResult, err
 			return probeResult{}, fault("policy_write")
 		}
 	case "gpu":
+		if w.shared == nil {
+			if !w.directNVENC() || c.local == nil || !c.local.GPU {
+				return probeResult{}, fault("policy_gpu")
+			}
+			gpu := c.local.Device
+			if gpu < 0 {
+				if cards := readAdapters(ctx); len(cards) > 0 {
+					gpu = selectGPU(cards)
+				} else {
+					gpu = 0
+				}
+			}
+			preset := c.local.Preset
+			if preset == "" {
+				preset = "p5"
+			}
+			cq := c.local.CQ
+			if cq < 1 || cq > 51 {
+				cq = 26
+			}
+			if _, err := c.runTool(ctx, c.Directory, c.FFmpeg, 4096, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x256:r=10:d=1", "-frames:v", "10", "-c:v", "h264_nvenc", "-gpu", strconv.Itoa(gpu), "-preset", preset, "-rc", "vbr", "-cq", strconv.FormatFloat(cq, 'f', -1, 64), "-b:v", "0", "-f", "null", "-"); err != nil {
+				return probeResult{}, fault("gpu_encode_failed")
+			}
+			details = []string{"GPU " + strconv.Itoa(gpu), "h264_nvenc"}
+			break
+		}
 		if !w.defaults().GPU || !c.local.Coordinate || !c.local.GPU {
 			return probeResult{}, fault("policy_gpu")
 		}
@@ -339,7 +365,7 @@ func (w *workArea) selfCheck(ctx context.Context, kind string) (probeResult, err
 		if e != nil || !strings.HasPrefix(string(raw), "ffmpeg version 8.1.1 ") {
 			return probeResult{}, fault("gpu_tool_unavailable")
 		}
-		if _, err := c.runTool(run, c.Directory, tool, 4096, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x128:r=10:d=1", "-frames:v", "10", "-c:v", "h264_nvenc", "-gpu", strconv.Itoa(gpu), "-preset", choice.GPUPreset, "-rc", "vbr", "-cq", strconv.FormatFloat(*choice.GPUCQ, 'f', -1, 64), "-b:v", "0", "-f", "null", "-"); err != nil {
+		if _, err := c.runTool(run, c.Directory, tool, 4096, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x256:r=10:d=1", "-frames:v", "10", "-c:v", "h264_nvenc", "-gpu", strconv.Itoa(gpu), "-preset", choice.GPUPreset, "-rc", "vbr", "-cq", strconv.FormatFloat(*choice.GPUCQ, 'f', -1, 64), "-b:v", "0", "-f", "null", "-"); err != nil {
 			return probeResult{}, fault("gpu_encode_failed")
 		}
 		details = []string{"GPU " + strconv.Itoa(gpu), "h264_nvenc"}

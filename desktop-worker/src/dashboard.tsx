@@ -72,10 +72,17 @@ export function Dashboard({
   const gpuName = worker?.system.adapters?.[0]?.name;
   const runningRows = worker?.activity.running ?? [];
   const historyRows = worker?.activity.history ?? [];
-  const recentRecords = [...runningRows, ...historyRows.slice(0, 3)];
-  const activeCount = recentRecords.filter((r) => matchesGroup(r, "active")).length;
-  const attentionCount = recentRecords.filter((r) => matchesGroup(r, "attention")).length;
-  const doneCount = recentRecords.filter((r) => matchesGroup(r, "completed")).length;
+  const allRecords = [...runningRows, ...historyRows];
+  const summary = worker?.activity.summary;
+  const activeCount = summary
+    ? summary.running
+    : allRecords.filter((r) => matchesGroup(r, "active")).length;
+  const attentionCount = summary
+    ? summary.attention
+    : allRecords.filter((r) => matchesGroup(r, "attention")).length;
+  const doneCount = summary
+    ? summary.completed
+    : allRecords.filter((r) => matchesGroup(r, "completed")).length;
   const intakeMode = worker?.intake.mode;
   const intakeLabel = intakeMode
     ? t(intakeMode === "paused" ? "intakePaused" : intakeMode === "manual" ? "intakeManual" : "intakeAuto")

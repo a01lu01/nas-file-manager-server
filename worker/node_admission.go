@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -60,16 +64,62 @@ func (w *workArea) allowedProfiles() []profileReference {
 	return out
 }
 
-// 对硬件编码器执行 1 秒合成帧短试编码验证，避免驱动列出编码器名但实际不可用导致线上批量失败。
+func safeProbeEnv() []string {
+	keep := []string{
+		"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+		"PROGRAMDATA", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
+		"HOME", "XDG_CACHE_HOME", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES",
+	}
+	env := []string{"LC_ALL=C"}
+	for _, key := range keep {
+		if val, ok := os.LookupEnv(key); ok && val != "" {
+			env = append(env, key+"="+val)
+		}
+	}
+	return env
+}
+
+func trimProbeDiagnostic(raw string) string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return ""
+	}
+	joined := strings.Join(fields, " ")
+	if len(joined) > 220 {
+		return joined[:220] + "..."
+	}
+	return joined
+}
+
+// 对硬件编码器执行 1 秒合成帧短试编码验证（256x256 满足 NVIDIA NVENC 最小宽度限制），
+// 避免驱动列出编码器名但实际不可用导致线上批量失败；失败时输出精简可读的诊断日志。
 func (c settings) probeHardwareEncoder(ctx context.Context, program, encoder string) bool {
 	call, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	_, err := c.runTool(call, c.Directory, program, 64<<10,
+	args := []string{
 		"-hide_banner", "-nostdin", "-v", "error",
-		"-f", "lavfi", "-i", "testsrc2=s=128x128:r=10:d=1",
+		"-f", "lavfi", "-i", "testsrc2=s=256x256:r=10:d=1",
 		"-frames:v", "10", "-pix_fmt", "yuv420p",
-		"-c:v", encoder, "-f", "null", "-")
-	return err == nil
+		"-c:v", encoder, "-f", "null", "-",
+	}
+	_, err := c.runTool(call, c.Directory, program, 64<<10, args...)
+	if err == nil {
+		return true
+	}
+	diagCtx, diagCancel := context.WithTimeout(ctx, 4*time.Second)
+	defer diagCancel()
+	cmd := exec.CommandContext(diagCtx, program, args...)
+	cmd.Dir = c.Directory
+	cmd.Env = safeProbeEnv()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	_ = cmd.Run()
+	detail := trimProbeDiagnostic(stderr.String())
+	if detail == "" {
+		detail = codeOf(err)
+	}
+	fmt.Fprintf(os.Stderr, "hw_encoder_probe_failed encoder=%s detail=%s\n", encoder, detail)
+	return false
 }
 
 func (w *workArea) attachControl(ctx context.Context) error {

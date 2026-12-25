@@ -100,8 +100,12 @@ func buildWindowsCommandLine(program string, args []string) string {
 }
 
 func buildWindowsEnvBlock(directory string) []uint16 {
-	// 仅透传系统运行 DLL 必需的基础变量，避免将节点密钥等敏感环境变量带入 FFmpeg。
-	keep := []string{"SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
+	// 仅透传系统运行 DLL 与 GPU 驱动/着色器缓存必需的基础变量，避免将节点密钥等敏感环境变量带入 FFmpeg。
+	keep := []string{
+		"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATH", "PATHEXT",
+		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+		"PROGRAMDATA", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
+	}
 	entries := make([]string, 0, len(keep)+4)
 	for _, key := range keep {
 		if val, ok := os.LookupEnv(key); ok && val != "" {

@@ -838,3 +838,36 @@ test('diagnostic export is an allowlist with no host or credential details',()=>
  assert.equal(report.checks.tools,true)
  assert.doesNotMatch(JSON.stringify(report),/secret-identifier|privateAlias|invalid\.example/)
 })
+test('dashboard uses full summary counts instead of truncated recent history', () => {
+ const manyHistory = Array.from({ length: 6 }, (_, i) => ({ ...row, key: 'h-' + i, state: 'input_failed', readback: false }))
+ const fullHtml = m.layout('dashboard', { ...view, running: [], history: [row, ...manyHistory] }, lib, 'zh-CN', 'light')
+ assert.ok(fullHtml.includes('<div class="dash-stat-box is-attention"><span>异常 / 待核查</span><strong>6</strong></div>'))
+ assert.ok(fullHtml.includes('<div class="dash-stat-box is-done"><span>已完成</span><strong>1</strong></div>'))
+ const summaryHtml = m.layout('dashboard', { ...view, running: [], history: [row], summary: { total: 10, running: 1, attention: 8, completed: 1 } }, lib, 'zh-CN', 'light')
+ assert.ok(summaryHtml.includes('<div class="dash-stat-box is-running"><span>进行中</span><strong>1</strong></div>'))
+ assert.ok(summaryHtml.includes('<div class="dash-stat-box is-attention"><span>异常 / 待核查</span><strong>8</strong></div>'))
+ assert.ok(summaryHtml.includes('<div class="dash-stat-box is-done"><span>已完成</span><strong>1</strong></div>'))
+})
+test('0.3.0: readable node_id pairing, tier overrides, form validation and Linux direct GPU mode', () => {
+ const secretKey = 'k'.repeat(40)
+ for (const nodeId of ['linux-120', 'office_mac.01', '9'.repeat(32)]) {
+  const encoded = Buffer.from(JSON.stringify({ url: 'https://nas.example/nfm', node_id: nodeId, key: secretKey }), 'utf8').toString('base64url')
+  const parsed = m.parsePairingUri('nfm-worker://pair?v=1&data=' + encoded)
+  assert.equal(parsed.ok, true, nodeId)
+  assert.equal(parsed.preview.nodeId, nodeId)
+ }
+ for (const badId of ['A', '-bad', 'has space', 'a/b']) {
+  const encoded = Buffer.from(JSON.stringify({ url: 'https://nas.example/nfm', node_id: badId, key: secretKey }), 'utf8').toString('base64url')
+  assert.equal(m.parsePairingUri('nfm-worker://pair?v=1&data=' + encoded).ok, false, badId)
+ }
+ assert.deepEqual(m.allTiers, ['eco', 'balanced', 'performance', 'custom'])
+ assert.deepEqual(m.resolveTierPreset('balanced', 80, { balanced: { threads: 30, encodeThreads: 24, maxLoad: 60 } }), { threads: 30, encodeThreads: 24, maxLoad: 60 })
+ const t = m.translator('zh-CN')
+ const policy = samplePolicy()
+ const res = m.validatePolicyForm(policy, { ...policy.values, name: '  ', maxLoad: 120, gpu: true, cq: 0 }, false, t)
+ assert.ok(res.errors.name && res.errors.maxLoad && res.errors.cq && res.summary)
+ const directGpu = { ...policy, shared: false, coordinator: false, acceleration: true, values: { ...policy.values, gpu: true } }
+ const html = m.layout('settings', { ...view, section: 'performance', policy: directGpu }, lib, 'zh-CN', 'light')
+ assert.ok(html.includes(t('gpuModeDirect')) && html.includes(t('gpuDirectHint')))
+ assert.ok(!html.includes('<fieldset disabled=""'))
+})

@@ -21,21 +21,29 @@ import {
   Wrench,
 } from "lucide-react";
 import { inspectCache, clearCache, runProbe } from "./bridge";
-import { bytes, parsePairingUri, stamp } from "./model";
+import { bytes, formatUiError, parsePairingUri, stamp } from "./model";
 import {
+  allCpuTiers,
+  clearCpuTierOverrides,
   cpuBudgetOf,
-  cpuTierPreset,
-  cpuTiers,
   detectHardwareBackends,
   hardwareBackends,
+  loadCpuTierOverrides,
+  resolveCpuTierPreset,
+  saveCpuTierOverrides,
   selectedCpuTier,
   settingsTabs,
   taskKinds,
   updateTaskKinds,
+  validateDesktopSettings,
+  type CpuTierKey,
+  type CpuTierValues,
+  type DesktopFieldKey,
 } from "./policy-model";
 import { Modal } from "./shell";
 import type { T } from "./i18n";
 import type {
+  BinaryCheckItem,
   DesktopCacheSummary,
   DesktopConfigView,
   DesktopPolicyValues,
@@ -76,6 +84,43 @@ const intakeStates: Record<string, string> = {
 
 type ProbeReport = Partial<Record<DesktopProbeKey, { ok: boolean; detail: string }>>;
 
+function formatBinaryTitle(name: string, t: T): string {
+  const base = name.replace(/\.exe$/i, "").toLowerCase();
+  if (base.includes("nfm-media-worker")) return t("binWorker");
+  if (base === "ffmpeg") return t("binFfmpeg");
+  if (base === "ffprobe") return t("binFfprobe");
+  return name;
+}
+
+function parseBinaryVersion(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      const ver = typeof obj.version === "string" ? obj.version.trim() : "";
+      const build = typeof obj.build === "string" ? obj.build.trim() : "";
+      if (ver) return build ? `${ver} (${build})` : ver;
+    } catch {
+      /* fall through */
+    }
+  }
+  const m = trimmed.match(/\bversion\s+([^\s]+)/i);
+  if (m && m[1]) return m[1];
+  const cut = trimmed.split(/\s+Copyright\b/i)[0]?.trim() ?? "";
+  return cut.length > 48 ? cut.slice(0, 48) + "…" : cut;
+}
+
+function formatBinarySubtitle(b: BinaryCheckItem, t: T): string {
+  const ver = parseBinaryVersion(b.version_line || "");
+  const state = !b.exists
+    ? t("binMissing")
+    : !b.checksum_ok
+      ? t("binChecksumFailed")
+      : t("binVerified");
+  return [ver ? t("binVersion", { ver }) : "", state].filter(Boolean).join(" · ");
+}
+
 // 严格白名单脱敏导出：不含 Server 地址、节点 ID/名称、本机路径与 API 密钥。
 export function desktopDiagnostic(
   cfg: DesktopConfigView,
@@ -88,7 +133,7 @@ export function desktopDiagnostic(
   return {
     schema: 1,
     app: "desktop-worker",
-    version: worker?.version ?? "0.2.0",
+    version: worker?.version ?? "0.3.0",
     build: worker?.build ?? "",
     running: Boolean(status?.running),
     powerState: status?.power_state ?? "normal",
@@ -217,15 +262,18 @@ function ScheduleBlock({
   t,
   label,
   value,
+  error,
   disabled,
   onChange,
 }: {
   t: T;
   label: string;
   value: TimeWindow | null;
+  error?: string;
   disabled?: boolean;
   onChange: (next: TimeWindow | null) => void;
 }) {
+  const fieldCls = "settings-field" + (error ? " is-invalid" : "");
   return (
     <div className="settings-stack">
       <ToggleRow
@@ -238,39 +286,42 @@ function ScheduleBlock({
         }
       />
       {value && (
-        <div className="policy-grid">
-          <label className="settings-field">
-            <span>{t("window_start")}</span>
-            <input
-              type="time"
-              required
-              disabled={disabled}
-              value={value.start}
-              onChange={(e) => onChange({ ...value, start: e.target.value })}
-            />
-          </label>
-          <label className="settings-field">
-            <span>{t("window_end")}</span>
-            <input
-              type="time"
-              required
-              disabled={disabled}
-              value={value.end}
-              onChange={(e) => onChange({ ...value, end: e.target.value })}
-            />
-          </label>
-          <label className="settings-field">
-            <span>{t("timezone")}</span>
-            <input
-              type="text"
-              required
-              maxLength={80}
-              disabled={disabled}
-              value={value.timezone}
-              onChange={(e) => onChange({ ...value, timezone: e.target.value })}
-            />
-          </label>
-        </div>
+        <>
+          <div className="policy-grid">
+            <label className={fieldCls}>
+              <span>{t("window_start")}</span>
+              <input
+                type="time"
+                required
+                disabled={disabled}
+                value={value.start}
+                onChange={(e) => onChange({ ...value, start: e.target.value })}
+              />
+            </label>
+            <label className={fieldCls}>
+              <span>{t("window_end")}</span>
+              <input
+                type="time"
+                required
+                disabled={disabled}
+                value={value.end}
+                onChange={(e) => onChange({ ...value, end: e.target.value })}
+              />
+            </label>
+            <label className={fieldCls}>
+              <span>{t("timezone")}</span>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                disabled={disabled}
+                value={value.timezone}
+                onChange={(e) => onChange({ ...value, timezone: e.target.value })}
+              />
+            </label>
+          </div>
+          {error && <small className="field-error">{error}</small>}
+        </>
       )}
     </div>
   );
@@ -305,7 +356,6 @@ export function MaintenanceDialog({
   activeProbe = "",
   busy,
   t,
-  onDoctor,
   onRunProbe,
   onRunAll,
   onReset,
@@ -319,7 +369,7 @@ export function MaintenanceDialog({
   activeProbe?: string;
   busy: boolean;
   t: T;
-  onDoctor: () => void;
+  onDoctor?: () => void;
   onRunProbe: (key: DesktopProbeKey) => void;
   onRunAll: () => void;
   onReset: () => void;
@@ -352,20 +402,11 @@ export function MaintenanceDialog({
                   return (
                     <div className="settings-toggle-row" key={b.name}>
                       <div className="settings-toggle-text">
-                        <strong>
-                          <code>{b.name}</code>
-                        </strong>
-                        <span>
-                          {[
-                            b.version_line || "—",
-                            b.sha256 ? "SHA-256 " + b.sha256.slice(0, 16) + "…" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
+                        <strong>{formatBinaryTitle(b.name, t)}</strong>
+                        <span>{formatBinarySubtitle(b, t)}</span>
                       </div>
                       <span className={"status " + (ok ? "status-completed" : "status-failed")}>
-                        {ok ? "OK" : "FAIL"}
+                        {t(ok ? "probePassed" : "probeFailed")}
                       </span>
                     </div>
                   );
@@ -376,30 +417,43 @@ export function MaintenanceDialog({
               {probeKeys.map((k) => {
                 const res = probes[k];
                 const isRunning = activeProbe === k;
-                const desc = isRunning
+                const badgeTone = res
+                  ? res.ok
+                    ? "status-completed"
+                    : "status-failed"
+                  : "status-idle";
+                const badgeText = isRunning
                   ? t("loading")
                   : res
-                    ? [t(res.ok ? "probePassed" : "probeFailed"), res.detail].filter(Boolean).join(" · ")
+                    ? t(res.ok ? "probePassed" : "probeFailed")
                     : t("notChecked");
+                const desc = isRunning
+                  ? t("loading")
+                  : res?.detail
+                    ? res.detail
+                    : t(res ? (res.ok ? "probePassed" : "probeFailed") : "notChecked");
                 return (
                   <div className="settings-toggle-row" key={k}>
                     <div className="settings-toggle-text">
                       <strong>{t("probe_" + k)}</strong>
                       <span role="status">{desc}</span>
                     </div>
-                    <button
-                      type="button"
-                      className="button"
-                      disabled={checking}
-                      onClick={() => onRunProbe(k)}
-                    >
-                      {t("runProbe")}
-                    </button>
+                    <div className="probe-row-actions">
+                      <span className={"status " + badgeTone}>{badgeText}</span>
+                      <button
+                        type="button"
+                        className="button"
+                        disabled={checking}
+                        onClick={() => onRunProbe(k)}
+                      >
+                        {t("runProbe")}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
             </div>
-            <div className="settings-hero-input-row">
+            <div className="maintenance-footer-row">
               <button
                 type="button"
                 className="button"
@@ -408,15 +462,6 @@ export function MaintenanceDialog({
               >
                 <Download size={15} aria-hidden="true" />
                 <span>{t("exportChecks")}</span>
-              </button>
-              <button
-                type="button"
-                className="button"
-                disabled={checking}
-                onClick={onDoctor}
-              >
-                <ShieldCheck size={14} aria-hidden="true" />
-                <span>{t("runDoctor")}</span>
               </button>
               <HintTip text={t("reportHint")} />
             </div>
@@ -457,6 +502,7 @@ export function MaintenanceDialog({
 function PairFields({
   cfg,
   apiKeyInput,
+  urlError,
   busy,
   t,
   onUpdateCfg,
@@ -465,6 +511,7 @@ function PairFields({
 }: {
   cfg: DesktopConfigView;
   apiKeyInput: string;
+  urlError?: string;
   busy: boolean;
   t: T;
   onUpdateCfg: (patch: Partial<DesktopConfigView>) => void;
@@ -529,7 +576,7 @@ function PairFields({
         </p>
       )}
       <div className="settings-grid-two">
-        <label className="settings-field">
+        <label className={"settings-field" + (urlError ? " is-invalid" : "")}>
           <span>{t("pairServerURL")}</span>
           <input
             type="url"
@@ -537,6 +584,7 @@ function PairFields({
             placeholder="https://nas.example.com:5301/nfm-dev/"
             onChange={(e) => onUpdateCfg({ server_url: e.target.value })}
           />
+          {urlError && <small className="field-error">{urlError}</small>}
         </label>
         <label className="settings-field">
           <span>{t("pairApiKey")}</span>
@@ -551,10 +599,6 @@ function PairFields({
       </div>
     </div>
   );
-}
-
-function invalidWindow(w: TimeWindow | null): boolean {
-  return Boolean(w && (!w.start || !w.end || w.start === w.end || !w.timezone.trim()));
 }
 
 export function SettingsPage({
@@ -622,6 +666,10 @@ export function SettingsPage({
   const [cacheError, setCacheError] = useState("");
   const [probes, setProbes] = useState<ProbeReport>({});
   const [activeProbe, setActiveProbe] = useState("");
+  const [tierOverrides, setTierOverrides] = useState<Partial<Record<CpuTierKey, CpuTierValues>>>(() =>
+    loadCpuTierOverrides()
+  );
+  const [selectedTier, setSelectedTier] = useState<CpuTierKey | null>(null);
 
   useEffect(() => {
     if (initialDialog === "maintenance") setDialog("maintenance");
@@ -636,52 +684,36 @@ export function SettingsPage({
   const detectedBackends = detectHardwareBackends(worker);
   const adapters = worker?.system.adapters ?? [];
   const encoders = worker?.encoders ?? [];
-  const activeTier = selectedCpuTier(cfg.threads, policy.encode_threads, policy.max_load, threadLimit);
+  const activeTier: CpuTierKey =
+    selectedTier ??
+    selectedCpuTier(cfg.threads, policy.encode_threads, policy.max_load, threadLimit, tierOverrides);
 
-  const invalidUrl =
-    Boolean(cfg.server_url.trim()) && !cfg.server_url.trim().startsWith("https://");
-  const invalidNumbers =
-    !Number.isFinite(cfg.threads) ||
-    cfg.threads < 0 ||
-    cfg.threads > threadLimit ||
-    !Number.isFinite(policy.encode_threads) ||
-    policy.encode_threads < 0 ||
-    policy.encode_threads > threadLimit ||
-    !Number.isFinite(policy.max_load) ||
-    policy.max_load < 0 ||
-    policy.max_load > 100 ||
-    !Number.isFinite(policy.memory_gib) ||
-    policy.memory_gib < 0 ||
-    policy.memory_gib > 1024 ||
-    !Number.isFinite(policy.timeout_s) ||
-    policy.timeout_s < 30 ||
-    policy.timeout_s > 86400 ||
-    !Number.isFinite(policy.gpu_quality) ||
-    policy.gpu_quality < 1 ||
-    policy.gpu_quality > 51 ||
-    !Number.isFinite(policy.gpu_min_vram_mib) ||
-    policy.gpu_min_vram_mib < 0 ||
-    policy.gpu_min_vram_mib > 8192 ||
-    !Number.isFinite(cfg.quota_gib) ||
-    cfg.quota_gib < 8 ||
-    cfg.quota_gib > 4096 ||
-    !Number.isFinite(policy.reserve_gib) ||
-    policy.reserve_gib < 1 ||
-    policy.reserve_gib > 4096 ||
-    !Number.isFinite(policy.cache_hours) ||
-    policy.cache_hours < 0 ||
-    policy.cache_hours > 8760 ||
-    !Number.isFinite(policy.rate_mib_s) ||
-    policy.rate_mib_s < 1 ||
-    policy.rate_mib_s > 256 ||
-    !Number.isFinite(policy.range_kib) ||
-    policy.range_kib < 256 ||
-    policy.range_kib > 8192 ||
-    !Number.isFinite(policy.gallery_wait_s) ||
-    policy.gallery_wait_s < 0 ||
-    policy.gallery_wait_s > 10;
-  const formError =
-    invalidUrl || invalidNumbers || invalidWindow(policy.hours) || invalidWindow(policy.gpu_hours);
+  function rememberTierEdit(nextThreads: number, nextEncode: number, nextLoad: number) {
+    const target = activeTier;
+    if (!Number.isFinite(nextThreads) || !Number.isFinite(nextEncode) || !Number.isFinite(nextLoad)) {
+      return;
+    }
+    const nextOverrides: Partial<Record<CpuTierKey, CpuTierValues>> = {
+      ...tierOverrides,
+      [target]: {
+        threads: nextThreads,
+        encode_threads: nextEncode,
+        max_load: nextLoad,
+      },
+    };
+    setTierOverrides(nextOverrides);
+    saveCpuTierOverrides(nextOverrides);
+  }
+
+  const fieldErrors = validateDesktopSettings(cfg, policy, threadLimit, t);
+  const errorList = Object.values(fieldErrors).filter((x): x is string => Boolean(x));
+  const formError = errorList.length > 0;
+  const validationSummary =
+    errorList.length === 1
+      ? errorList[0]
+      : errorList.length > 1
+        ? t("valSummary", { count: errorList.length, first: errorList[0] })
+        : "";
 
   const policyMeta = worker?.policy ?? null;
   const policyReason =
@@ -691,14 +723,18 @@ export function SettingsPage({
         ? "policy_damaged"
         : "";
   const saveStatusText = formError
-    ? "saveBarInvalid"
+    ? validationSummary
     : dirty
-      ? "saveBarDirty"
+      ? t("saveBarDirty")
       : policyMeta?.pending
-        ? "policyPending"
+        ? t("policyPending")
         : policyReason
-          ? policyReason
-          : "saveBarActive";
+          ? t(policyReason)
+          : t("saveBarActive");
+
+  function fieldClass(key: DesktopFieldKey): string {
+    return "settings-field" + (fieldErrors[key] ? " is-invalid" : "");
+  }
 
   async function saveFromPairModal() {
     const ok = await onSave();
@@ -706,6 +742,9 @@ export function SettingsPage({
   }
 
   async function confirmReset() {
+    clearCpuTierOverrides();
+    setTierOverrides({});
+    setSelectedTier(null);
     await onResetDefaults();
     setCacheStats(null);
     setCacheError("");
@@ -723,7 +762,7 @@ export function SettingsPage({
       const total = await inspectCache();
       setCacheStats({ total, cleared: false });
     } catch (err) {
-      setCacheError(String(err));
+      setCacheError(formatUiError(err, t));
     } finally {
       setCacheBusy(false);
     }
@@ -742,7 +781,7 @@ export function SettingsPage({
       setCacheStats({ total, cleared: true });
       setDialog(null);
     } catch (err) {
-      setCacheError(String(err));
+      setCacheError(formatUiError(err, t));
       setDialog(null);
     } finally {
       setCacheBusy(false);
@@ -765,7 +804,7 @@ export function SettingsPage({
         [key]: { ok: res.ok, detail: res.details?.join(" · ") ?? "" },
       }));
     } catch (err) {
-      setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: String(err) } }));
+      setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: formatUiError(err, t) } }));
     } finally {
       setActiveProbe("");
     }
@@ -792,7 +831,7 @@ export function SettingsPage({
           [key]: { ok: res.ok, detail: res.details?.join(" · ") ?? "" },
         }));
       } catch (err) {
-        setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: String(err) } }));
+        setProbes((prev) => ({ ...prev, [key]: { ok: false, detail: formatUiError(err, t) } }));
       }
     }
     setActiveProbe("");
@@ -849,6 +888,7 @@ export function SettingsPage({
         <PairFields
           cfg={cfg}
           apiKeyInput={apiKeyInput}
+          urlError={fieldErrors.server_url}
           busy={busy}
           t={t}
           onUpdateCfg={onUpdateCfg}
@@ -972,6 +1012,7 @@ export function SettingsPage({
           t={t}
           label={t("workHours")}
           value={policy.hours}
+          error={fieldErrors.hours}
           disabled={busy}
           onChange={(hours) => onUpdatePolicy({ hours })}
         />
@@ -997,6 +1038,10 @@ export function SettingsPage({
     policy.gpu_enabled &&
     policy.gpu_backend !== "auto" &&
     !detectedBackends.includes(policy.gpu_backend);
+
+  const hasCleanableFiles = Boolean(
+    cacheStats && !cacheError && !cacheStats.cleared && cacheStats.total.files > 0
+  );
 
   return (
     <div className="settings-page">
@@ -1120,16 +1165,16 @@ export function SettingsPage({
             </div>
             <div className="settings-card-body">
               <div className="settings-hero-input-row" role="group" aria-label={t("tier")}>
-                {[...cpuTiers, "custom" as const].map((k) => (
+                {allCpuTiers.map((k) => (
                   <button
                     key={k}
                     type="button"
                     aria-pressed={activeTier === k}
                     className={activeTier === k ? "primary" : "button"}
-                    disabled={k === "custom" || busy}
+                    disabled={busy}
                     onClick={() => {
-                      if (k === "custom") return;
-                      const preset = cpuTierPreset(k, threadLimit);
+                      setSelectedTier(k);
+                      const preset = resolveCpuTierPreset(k, threadLimit, tierOverrides);
                       onUpdateCfg({ threads: preset.threads });
                       onUpdatePolicy({ encode_threads: preset.encode_threads, max_load: preset.max_load });
                     }}
@@ -1139,17 +1184,22 @@ export function SettingsPage({
                 ))}
               </div>
               <div className="settings-grid-two">
-                <label className="settings-field">
+                <label className={fieldClass("threads")}>
                   <span>{t("decoder")}</span>
                   <input
                     type="number"
                     min={0}
                     max={threadLimit}
                     value={Number.isFinite(cfg.threads) ? cfg.threads : ""}
-                    onChange={(e) => onUpdateCfg({ threads: e.target.valueAsNumber })}
+                    onChange={(e) => {
+                      const next = e.target.valueAsNumber;
+                      onUpdateCfg({ threads: next });
+                      rememberTierEdit(next, policy.encode_threads, policy.max_load);
+                    }}
                   />
+                  {fieldErrors.threads && <small className="field-error">{fieldErrors.threads}</small>}
                 </label>
-                <label className="settings-field">
+                <label className={fieldClass("encode_threads")}>
                   <span className="hint-label">
                     <span>{t("threadCap")}</span>
                     <HintTip text={t("followPreset")} align="start" />
@@ -1159,10 +1209,17 @@ export function SettingsPage({
                     min={0}
                     max={threadLimit}
                     value={Number.isFinite(policy.encode_threads) ? policy.encode_threads : ""}
-                    onChange={(e) => onUpdatePolicy({ encode_threads: e.target.valueAsNumber })}
+                    onChange={(e) => {
+                      const next = e.target.valueAsNumber;
+                      onUpdatePolicy({ encode_threads: next });
+                      rememberTierEdit(cfg.threads, next, policy.max_load);
+                    }}
                   />
+                  {fieldErrors.encode_threads && (
+                    <small className="field-error">{fieldErrors.encode_threads}</small>
+                  )}
                 </label>
-                <label className="settings-field">
+                <label className={fieldClass("max_load")}>
                   <span className="hint-label">
                     <span>{t("loadCap")} · %</span>
                     <HintTip text={t("loadHint")} align="start" />
@@ -1172,10 +1229,15 @@ export function SettingsPage({
                     min={0}
                     max={100}
                     value={Number.isFinite(policy.max_load) ? policy.max_load : ""}
-                    onChange={(e) => onUpdatePolicy({ max_load: e.target.valueAsNumber })}
+                    onChange={(e) => {
+                      const next = e.target.valueAsNumber;
+                      onUpdatePolicy({ max_load: next });
+                      rememberTierEdit(cfg.threads, policy.encode_threads, next);
+                    }}
                   />
+                  {fieldErrors.max_load && <small className="field-error">{fieldErrors.max_load}</small>}
                 </label>
-                <label className="settings-field">
+                <label className={fieldClass("memory_gib")}>
                   <span>{t("memoryReserve")} · GiB</span>
                   <input
                     type="number"
@@ -1185,11 +1247,12 @@ export function SettingsPage({
                     value={Number.isFinite(policy.memory_gib) ? policy.memory_gib : ""}
                     onChange={(e) => onUpdatePolicy({ memory_gib: e.target.valueAsNumber })}
                   />
+                  {fieldErrors.memory_gib && <small className="field-error">{fieldErrors.memory_gib}</small>}
                 </label>
               </div>
               <AdvancedSection title={t("cpuAdvanced")}>
                 <div className="settings-grid-two">
-                  <label className="settings-field">
+                  <label className={fieldClass("timeout_s")}>
                     <span>{t("decodeTimeout")} · s</span>
                     <input
                       type="number"
@@ -1198,6 +1261,7 @@ export function SettingsPage({
                       value={Number.isFinite(policy.timeout_s) ? policy.timeout_s : ""}
                       onChange={(e) => onUpdatePolicy({ timeout_s: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.timeout_s && <small className="field-error">{fieldErrors.timeout_s}</small>}
                   </label>
                 </div>
                 <div className="hint-label">
@@ -1292,7 +1356,7 @@ export function SettingsPage({
                       ))}
                     </select>
                   </label>
-                  <label className="settings-field">
+                  <label className={fieldClass("gpu_quality")}>
                     <span className="hint-label">
                       <span>{t("gpuQuality")}</span>
                       <HintTip text={t("gpuQualityHint")} align="start" />
@@ -1305,6 +1369,9 @@ export function SettingsPage({
                       value={Number.isFinite(policy.gpu_quality) ? policy.gpu_quality : ""}
                       onChange={(e) => onUpdatePolicy({ gpu_quality: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.gpu_quality && (
+                      <small className="field-error">{fieldErrors.gpu_quality}</small>
+                    )}
                   </label>
                   <label className="settings-field">
                     <span>{t("gpuSpeed")}</span>
@@ -1321,7 +1388,7 @@ export function SettingsPage({
                   </label>
                 </div>
                 <AdvancedSection title={t("gpuAdvanced")}>
-                  <label className="settings-field">
+                  <label className={fieldClass("gpu_min_vram_mib")}>
                     <span className="hint-label">
                       <span>{t("minVRAM")} · MiB</span>
                       <HintTip text={t("minVRAMHint")} align="start" />
@@ -1335,6 +1402,9 @@ export function SettingsPage({
                         onUpdatePolicy({ gpu_min_vram_mib: e.target.valueAsNumber })
                       }
                     />
+                    {fieldErrors.gpu_min_vram_mib && (
+                      <small className="field-error">{fieldErrors.gpu_min_vram_mib}</small>
+                    )}
                   </label>
                   <ToggleRow
                     label={t("gpuFallback")}
@@ -1346,6 +1416,7 @@ export function SettingsPage({
                     t={t}
                     label={t("gpuHours")}
                     value={policy.gpu_hours}
+                    error={fieldErrors.gpu_hours}
                     disabled={!policy.gpu_enabled || busy}
                     onChange={(gpu_hours) => onUpdatePolicy({ gpu_hours })}
                   />
@@ -1392,7 +1463,7 @@ export function SettingsPage({
                   </div>
                 </div>
                 <div className="settings-grid-two">
-                  <label className="settings-field">
+                  <label className={fieldClass("quota_gib")}>
                     <span>{t("quotaGib")}</span>
                     <input
                       type="number"
@@ -1401,8 +1472,9 @@ export function SettingsPage({
                       value={Number.isFinite(cfg.quota_gib) ? cfg.quota_gib : ""}
                       onChange={(e) => onUpdateCfg({ quota_gib: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.quota_gib && <small className="field-error">{fieldErrors.quota_gib}</small>}
                   </label>
-                  <label className="settings-field">
+                  <label className={fieldClass("reserve_gib")}>
                     <span>{t("reserve")} · GiB</span>
                     <input
                       type="number"
@@ -1412,8 +1484,11 @@ export function SettingsPage({
                       value={Number.isFinite(policy.reserve_gib) ? policy.reserve_gib : ""}
                       onChange={(e) => onUpdatePolicy({ reserve_gib: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.reserve_gib && (
+                      <small className="field-error">{fieldErrors.reserve_gib}</small>
+                    )}
                   </label>
-                  <label className="settings-field">
+                  <label className={fieldClass("cache_hours")}>
                     <span className="hint-label">
                       <span>{t("retention")} · h</span>
                       <HintTip text={t("retentionHint")} align="start" />
@@ -1425,6 +1500,9 @@ export function SettingsPage({
                       value={Number.isFinite(policy.cache_hours) ? policy.cache_hours : ""}
                       onChange={(e) => onUpdatePolicy({ cache_hours: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.cache_hours && (
+                      <small className="field-error">{fieldErrors.cache_hours}</small>
+                    )}
                   </label>
                 </div>
                 <div className="settings-grid-two">
@@ -1458,7 +1536,7 @@ export function SettingsPage({
               </div>
               <div className="settings-card-body">
                 <div className="settings-grid-two">
-                  <label className="settings-field">
+                  <label className={fieldClass("rate_mib_s")}>
                     <span>{t("transferRate")} · MiB/s</span>
                     <input
                       type="number"
@@ -1468,8 +1546,11 @@ export function SettingsPage({
                       value={Number.isFinite(policy.rate_mib_s) ? policy.rate_mib_s : ""}
                       onChange={(e) => onUpdatePolicy({ rate_mib_s: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.rate_mib_s && (
+                      <small className="field-error">{fieldErrors.rate_mib_s}</small>
+                    )}
                   </label>
-                  <label className="settings-field">
+                  <label className={fieldClass("range_kib")}>
                     <span>{t("blockSize")} · KiB</span>
                     <input
                       type="number"
@@ -1478,8 +1559,9 @@ export function SettingsPage({
                       value={Number.isFinite(policy.range_kib) ? policy.range_kib : ""}
                       onChange={(e) => onUpdatePolicy({ range_kib: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.range_kib && <small className="field-error">{fieldErrors.range_kib}</small>}
                   </label>
-                  <label className="settings-field">
+                  <label className={fieldClass("gallery_wait_s")}>
                     <span className="hint-label">
                       <span>{t("pollTime")} · s</span>
                       <HintTip text={t("pollHint")} align="start" />
@@ -1491,6 +1573,9 @@ export function SettingsPage({
                       value={Number.isFinite(policy.gallery_wait_s) ? policy.gallery_wait_s : ""}
                       onChange={(e) => onUpdatePolicy({ gallery_wait_s: e.target.valueAsNumber })}
                     />
+                    {fieldErrors.gallery_wait_s && (
+                      <small className="field-error">{fieldErrors.gallery_wait_s}</small>
+                    )}
                   </label>
                 </div>
                 <div className="settings-hero-input-row policy-quick-actions">
@@ -1529,38 +1614,46 @@ export function SettingsPage({
               </div>
             </div>
             <div className="settings-card-body">
-              <button
-                type="button"
-                className="button"
-                disabled={busy || cacheBusy || dirty}
-                onClick={() => void handleInspectCache()}
-              >
-                {t(cacheBusy ? "loading" : "inspectCache")}
-              </button>
-              {cacheError && (
-                <span role="status" className="policy-problem">
-                  {cacheError}
-                </span>
-              )}
-              {cacheStats && !cacheError && (
-                <>
-                  <span role="status" className="settings-card-desc">
-                    {t(cacheStats.cleared ? "cleaned" : "cleanable", {
-                      count: cacheStats.total.files,
-                      size: bytes(cacheStats.total.bytes),
-                    })}
+              <div className="policy-clean-info">
+                {cacheError && (
+                  <span role="status" className="policy-problem">
+                    {cacheError}
                   </span>
-                  {!cacheStats.cleared && cacheStats.total.files > 0 && (
-                    <button
-                      type="button"
-                      className="button"
-                      disabled={busy || cacheBusy || dirty}
-                      onClick={() => setDialog("clear")}
-                    >
-                      {t("clearCache")}
-                    </button>
-                  )}
-                </>
+                )}
+                {cacheStats && !cacheError && (
+                  <span role="status" className="settings-card-desc">
+                    {cacheStats.cleared
+                      ? t("cleaned", {
+                          count: cacheStats.total.files,
+                          size: bytes(cacheStats.total.bytes),
+                        })
+                      : cacheStats.total.files > 0
+                        ? t("cleanable", {
+                            count: cacheStats.total.files,
+                            size: bytes(cacheStats.total.bytes),
+                          })
+                        : t("cleanableEmpty")}
+                  </span>
+                )}
+              </div>
+              {hasCleanableFiles ? (
+                <button
+                  type="button"
+                  className="button policy-danger-btn"
+                  disabled={busy || cacheBusy || dirty}
+                  onClick={() => setDialog("clear")}
+                >
+                  {t(cacheBusy ? "loading" : "clearCache")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy || cacheBusy || dirty}
+                  onClick={() => void handleInspectCache()}
+                >
+                  {t(cacheBusy ? "loading" : "inspectCache")}
+                </button>
               )}
             </div>
           </section>
@@ -1576,7 +1669,7 @@ export function SettingsPage({
         <div className="settings-save-info" role="status">
           <div className="settings-save-info-row">
             <strong className={formError || (!dirty && policyReason) ? "policy-problem" : ""}>
-              {t(saveStatusText)}
+              {saveStatusText}
             </strong>
             <HintTip text={t(running ? "saveBarTabsApplyRunning" : "saveBarTabsApplyStopped")} align="start" />
           </div>
@@ -1605,6 +1698,7 @@ export function SettingsPage({
           <PairFields
             cfg={cfg}
             apiKeyInput={apiKeyInput}
+            urlError={fieldErrors.server_url}
             busy={busy}
             t={t}
             onUpdateCfg={onUpdateCfg}

@@ -58,6 +58,18 @@ func TestParsePairingCode(t *testing.T) {
 		t.Fatalf("unexpected payload: %+v", got)
 	}
 
+	// 支持新版安全主体名格式的 node_id（如 node-<18位hex>）
+	principalURI := makeTestPairingURI(t, map[string]any{
+		"url":         "https://nas.example:5301/nfm-dev/",
+		"instance_id": testInstance,
+		"node_id":     "node-0123456789abcdef12",
+		"key":         key,
+	})
+	gotPrincipal, err := parsePairingCode(principalURI)
+	if err != nil || gotPrincipal.NodeID != "node-0123456789abcdef12" {
+		t.Fatalf("principal node_id should pass: got=%+v err=%v", gotPrincipal, err)
+	}
+
 	// 支持带填充的标准 Base64URL
 	raw, _ := json.Marshal(map[string]any{"url": "https://nas.example/nfm", "key": key})
 	padded := "nfm-worker://pair?v=1&data=" + base64.URLEncoding.EncodeToString(raw)
@@ -74,6 +86,9 @@ func TestParsePairingCode(t *testing.T) {
 		makeTestPairingURI(t, map[string]any{"url": "http://nas.example/nfm", "key": key}),
 		makeTestPairingURI(t, map[string]any{"url": "https://nas.example/nfm", "key": "short"}),
 		makeTestPairingURI(t, map[string]any{"url": "https://nas.example/nfm", "key": key, "instance_id": "bad"}),
+		makeTestPairingURI(t, map[string]any{"url": "https://nas.example/nfm", "key": key, "node_id": "-bad"}),
+		makeTestPairingURI(t, map[string]any{"url": "https://nas.example/nfm", "key": key, "node_id": "bad/node"}),
+		makeTestPairingURI(t, map[string]any{"url": "https://nas.example/nfm", "key": key, "node_id": "a"}),
 	}
 	for _, bad := range badCases {
 		if _, err := parsePairingCode(bad); err == nil {

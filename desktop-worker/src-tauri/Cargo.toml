@@ -1,6 +1,6 @@
 [package]
 name = "nfm-media-worker-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "NFM Media Worker 桌面常驻客户端"
 authors = ["NFM Team"]
 edition = "2021"

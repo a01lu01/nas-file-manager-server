@@ -8,14 +8,17 @@ import {
   updateKinds,
   GiB,
   MiB,
-  tiers,
+  allTiers,
+  resolveTierPreset,
   selectedTier,
   cpuLimit,
-  preset,
   type Section,
   type Hours,
   type Values,
   type Policy,
+  type PolicyFieldKey,
+  type TierKey,
+  type TierValues,
 } from './policy-model'
 
 // A stable callback ref targets the shortcut only when the card mounts,
@@ -152,13 +155,16 @@ function Schedule({
   t,
   label,
   value,
+  error,
   change,
 }: {
   t: T
   label: string
   value: Hours | null
+  error?: string
   change: (v: Hours | null) => void
 }) {
+  const fieldCls = 'settings-field' + (error ? ' is-invalid' : '')
   return (
     <div className="settings-stack">
       <Toggle
@@ -168,36 +174,61 @@ function Schedule({
         change={(on) => change(on ? { start: '22:00', end: '08:00', timezone: 'Asia/Shanghai' } : null)}
       />
       {value && (
-        <div className="policy-grid">
-          {(['start', 'end'] as const).map((k) => (
-            <label key={k} className="settings-field">
-              <span>{t('window_' + k)}</span>
+        <>
+          <div className="policy-grid">
+            {(['start', 'end'] as const).map((k) => (
+              <label key={k} className={fieldCls}>
+                <span>{t('window_' + k)}</span>
+                <input
+                  required
+                  type="time"
+                  value={value[k]}
+                  onChange={(e) => change({ ...value, [k]: e.target.value })}
+                />
+              </label>
+            ))}
+            <label className={fieldCls}>
+              <span>{t('timezone')}</span>
               <input
                 required
-                type="time"
-                value={value[k]}
-                onChange={(e) => change({ ...value, [k]: e.target.value })}
+                value={value.timezone ?? 'Asia/Shanghai'}
+                maxLength={80}
+                onChange={(e) => change({ ...value, timezone: e.target.value })}
               />
             </label>
-          ))}
-          <label className="settings-field">
-            <span>{t('timezone')}</span>
-            <input
-              required
-              value={value.timezone ?? 'Asia/Shanghai'}
-              maxLength={80}
-              onChange={(e) => change({ ...value, timezone: e.target.value })}
-            />
-          </label>
-        </div>
+          </div>
+          {error && <small className="field-error">{error}</small>}
+        </>
       )}
     </div>
   )
 }
 
 type NumberKey = { [K in keyof Values]: Values[K] extends number ? K : never }[keyof Values]
-type EditProps = { t: T; v: Values; p: Policy; edit: (patch: Partial<Values>) => void; section: Section }
-export function PolicyFields({ t, v, p, edit, section }: EditProps) {
+type EditProps = {
+  t: T
+  v: Values
+  p: Policy
+  edit: (patch: Partial<Values>) => void
+  section: Section
+  errors?: Partial<Record<PolicyFieldKey, string>>
+  tierOverrides?: Partial<Record<TierKey, TierValues>>
+  activeTierOverride?: TierKey | null
+  onSelectTier?: (tier: TierKey) => void
+  onEditTierField?: (patch: Partial<Values>) => void
+}
+export function PolicyFields({
+  t,
+  v,
+  p,
+  edit,
+  section,
+  errors = {},
+  tierOverrides = {},
+  activeTierOverride = null,
+  onSelectTier,
+  onEditTierField,
+}: EditProps) {
   const tab = tabFor(section)
   const limit = cpuLimit(v.cpuSet, p.maxThreads)
   const number = (
@@ -209,36 +240,45 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
     factor = 1,
     step: number | 'any' = 1,
     hint = '',
-  ) => (
-    <label className="settings-field">
-      <span className="hint-label">
-        <span>
-          {t(label)}
-          {unit && ' · ' + unit}
+  ) => {
+    const err = errors[key as PolicyFieldKey]
+    return (
+      <label className={'settings-field' + (err ? ' is-invalid' : '')}>
+        <span className="hint-label">
+          <span>
+            {t(label)}
+            {unit && ' · ' + unit}
+          </span>
+          {hint && <HintTip text={hint} align="start" />}
         </span>
-        {hint && <HintTip text={hint} align="start" />}
-      </span>
-      <input
-        type="number"
-        min={min}
-        max={max}
-        required
-        step={step}
-        value={Number.isFinite(v[key]) ? v[key] / factor : ''}
-        onChange={(e) => {
-          const raw = e.target.valueAsNumber
-          edit({ [key]: factor > 1 ? Math.round(raw * factor) : raw })
-        }}
-      />
-    </label>
-  )
+        <input
+          type="number"
+          min={min}
+          max={max}
+          required
+          step={step}
+          value={Number.isFinite(v[key]) ? v[key] / factor : ''}
+          onChange={(e) => {
+            const raw = e.target.valueAsNumber
+            const patch = { [key]: factor > 1 ? Math.round(raw * factor) : raw } as Partial<Values>
+            edit(patch)
+            if (key === 'threads' || key === 'encodeThreads' || key === 'maxLoad') {
+              onEditTierField?.(patch)
+            }
+          }}
+        />
+        {err && <small className="field-error">{err}</small>}
+      </label>
+    )
+  }
   if (tab === 'connection')
     return (
       <Card title={t('policyTasks')} hint={!p.filter ? t('tasksHint') + ' ' + t('filterHint') : t('tasksHint')}>
         <div className="settings-grid-two">
-          <label className="settings-field">
+          <label className={'settings-field' + (errors.name ? ' is-invalid' : '')}>
             <span>{t('alias')}</span>
             <input value={v.name} maxLength={120} required onChange={(e) => edit({ name: e.target.value })} />
+            {errors.name && <small className="field-error">{errors.name}</small>}
           </label>
           <label className="settings-field">
             <span className="hint-label">
@@ -277,11 +317,19 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
             )
           })}
         </div>
-        <Schedule t={t} label={t('workHours')} value={v.hours} change={(hours) => edit({ hours })} />
+        <Schedule t={t} label={t('workHours')} value={v.hours} error={errors.hours} change={(hours) => edit({ hours })} />
       </Card>
     )
   if (tab === 'performance') {
-    const activeTier = selectedTier(v, limit)
+    const activeTier: TierKey = activeTierOverride ?? selectedTier(v, limit, tierOverrides)
+    const gpuToggleDisabled = !p.acceleration || (p.shared && !v.coordinate)
+    const gpuToggleHint = !p.acceleration
+      ? 'noGPU'
+      : p.shared && !v.coordinate
+        ? 'enableCoordination'
+        : p.shared
+          ? 'preferHint'
+          : 'gpuDirectHint'
     return (
       <div className="policy-split">
         <Card
@@ -290,14 +338,16 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
           hint={t('threadHint', { count: limit })}
         >
           <div className="settings-hero-input-row" role="group" aria-label={t('tier')}>
-            {[...tiers, 'custom' as const].map((k) => (
+            {allTiers.map((k) => (
               <button
                 key={k}
                 type="button"
                 aria-pressed={activeTier === k}
                 className={activeTier === k ? 'primary' : 'button'}
-                disabled={k === 'custom'}
-                onClick={() => k !== 'custom' && edit(preset(k, limit))}
+                onClick={() => {
+                  onSelectTier?.(k)
+                  edit(resolveTierPreset(k, limit, tierOverrides))
+                }}
               >
                 {t('tier_' + k)}
               </button>
@@ -355,12 +405,21 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
             </div>
           </Advanced>
         </Card>
-        <Card title={t('gpuPolicy')} hint={t('gpuHint')} target={section === 'acceleration'}>
+        <Card
+          title={t('gpuPolicy')}
+          hint={t('gpuHint')}
+          target={section === 'acceleration'}
+          action={
+            p.acceleration ? (
+              <span className="task-chip is-ok">{t(p.shared ? 'gpuModeShared' : 'gpuModeDirect')}</span>
+            ) : undefined
+          }
+        >
           <Toggle
             label={t('gpuPrefer')}
             value={v.gpu}
-            disabled={!p.acceleration || !v.coordinate}
-            hint={t(!p.acceleration ? 'noGPU' : !v.coordinate ? 'enableCoordination' : 'preferHint')}
+            disabled={gpuToggleDisabled}
+            hint={t(gpuToggleHint)}
             change={(gpu) => edit({ gpu })}
           />
           <fieldset disabled={!v.gpu} className="policy-controls">
@@ -405,6 +464,7 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
                 t={t}
                 label={t('gpuHours')}
                 value={v.gpuHours}
+                error={errors.gpuHours}
                 change={(gpuHours) => edit({ gpuHours })}
               />
             </fieldset>

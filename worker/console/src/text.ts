@@ -495,7 +495,11 @@ export const words: Record<string, [string, string, string]> = {
   pair_busy: ['有任务正在运行，请等待空闲后再切换 Server 实例', '有工作正在執行，請等候空閒後再切換 Server 實例', 'Wait until idle before switching Server instances'],
   pair_storage: ['无法写入配对文件，请检查工作区权限与空间', '無法寫入配對檔案，請檢查工作區權限與空間', 'Cannot write pairing file. Check workspace permissions and disk space'],
   server_url_invalid: ['请输入合法的 HTTPS Server 地址（不含查询参数或片段）', '請輸入合法的 HTTPS Server 位址（不含查詢參數或片段）', 'Enter a valid HTTPS Server URL without query or fragment'],
-  node_identity_invalid: ['实例或节点标识格式无效（需 32 位小写十六进制）', '實例或節點識別碼格式無效（須 32 位小寫十六進位）', 'Invalid instance or node ID (expected 32 lowercase hex characters)'],
+  node_identity_invalid: [
+    '实例或节点标识格式无效（实例需 32 位小写十六进制，节点支持 32 位十六进制或 2–64 位可读标识）',
+    '實例或節點識別碼格式無效（實例須 32 位小寫十六進位，節點支援 32 位十六進位或 2–64 位可讀識別碼）',
+    'Invalid instance or node ID (instance requires 32 lowercase hex; node accepts 32 hex or a 2–64 char slug)',
+  ],
   dashboard: ['总览', '總覽', 'Overview'],
   settings: ['设置', '設定', 'Settings'],
   dashboardOverview: ['运行总览', '運行總覽', 'Status Overview'],

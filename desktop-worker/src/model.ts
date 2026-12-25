@@ -220,6 +220,73 @@ function isHexToken(value: string, length: number): boolean {
   return value.length === length && /^[0-9a-f]+$/.test(value);
 }
 
+export function isValidNodeId(value: string): boolean {
+  return isHexToken(value, 32) || /^[a-z0-9][a-z0-9._-]{1,63}$/.test(value);
+}
+
+const knownErrorCodes = new Set([
+  "workspace_busy",
+  "policy_busy",
+  "policy_invalid",
+  "policy_changed",
+  "policy_damaged",
+  "policy_identity",
+  "policy_write",
+  "unpaired",
+  "encoder_unavailable",
+  "policy_gpu",
+  "gpu_busy",
+  "gpu_encode_failed",
+  "source_changed",
+  "unauthorized",
+]);
+
+export function formatUiError(
+  err: unknown,
+  t: (key: string, params?: Record<string, string | number>) => string
+): string {
+  const raw = String(err ?? "")
+    .replace(/^Error:\s*/i, "")
+    .trim();
+  if (!raw) return "";
+  const mapCode = (code: string): string => {
+    if (!knownErrorCodes.has(code)) return code;
+    const direct =
+      code === "gpu_busy" ||
+      code === "source_changed" ||
+      code === "unauthorized" ||
+      code === "unpaired" ||
+      code === "policy_damaged";
+    return t(direct ? code : "err_" + code);
+  };
+  const tryJson = (text: string): string | null => {
+    try {
+      const obj = JSON.parse(text) as Record<string, unknown>;
+      const code =
+        typeof obj?.code === "string"
+          ? obj.code
+          : typeof obj?.error === "string"
+            ? obj.error
+            : "";
+      return code ? mapCode(code) : null;
+    } catch {
+      return null;
+    }
+  };
+  if (raw.startsWith("{")) {
+    const mapped = tryJson(raw);
+    if (mapped) return mapped;
+  }
+  const jsonStart = raw.indexOf("{");
+  if (jsonStart > 0) {
+    const prefix = raw.slice(0, jsonStart).replace(/[:：\s]+$/, "");
+    const mapped = tryJson(raw.slice(jsonStart));
+    if (mapped) return prefix ? `${prefix}: ${mapped}` : mapped;
+  }
+  if (knownErrorCodes.has(raw)) return mapCode(raw);
+  return raw;
+}
+
 // 离线解析 nfm-worker://pair?v=1&data=... 仅返回脱敏预览，绝不在预览对象中暴露明文 key。
 export function parsePairingUri(raw: string): PairingParseResult {
   const trimmed = raw.trim();
@@ -271,7 +338,7 @@ export function parsePairingUri(raw: string): PairingParseResult {
     return { ok: false, code: "pair_key_invalid" };
   }
   if (instanceId && !isHexToken(instanceId, 32)) return { ok: false, code: "node_identity_invalid" };
-  if (nodeId && !isHexToken(nodeId, 32)) return { ok: false, code: "node_identity_invalid" };
+  if (nodeId && !isValidNodeId(nodeId)) return { ok: false, code: "node_identity_invalid" };
   return {
     ok: true,
     preview: {

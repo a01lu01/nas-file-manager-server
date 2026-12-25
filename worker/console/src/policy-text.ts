@@ -98,15 +98,22 @@ export const policyWords: Record<string, [string, string, string]> = {
     'Disabling also turns off shared GPU acceleration.',
   ],
   gpuPrefer: ['优先使用 NVENC', '優先使用 NVENC', 'Prefer NVENC'],
+  gpuModeShared: ['云龙调度', '雲龍調度', 'Yunlong scheduled'],
+  gpuModeDirect: ['本机直连', '本機直連', 'Direct local'],
   noGPU: [
-    '需先部署可用的 NVENC 工具和调度服务。',
-    '需先部署可用的 NVENC 工具和調度服務。',
-    'Requires NVENC tools and a configured coordinator.',
+    '未检测到可用的 NVENC 硬件编码器。',
+    '未偵測到可用的 NVENC 硬體編碼器。',
+    'No usable NVENC hardware encoder detected.',
   ],
   preferHint: [
     '只在获得调度许可后使用 GPU。',
     '只在獲得調度許可後使用 GPU。',
     'Only use the GPU with a scheduler grant.',
+  ],
+  gpuDirectHint: [
+    '直接调用本机 NVIDIA NVENC 硬件编码。',
+    '直接調用本機 NVIDIA NVENC 硬體編碼。',
+    'Use local NVIDIA NVENC hardware encoding directly.',
   ],
   whichGPU: ['选择显卡', '選擇顯示卡', 'GPU selection'],
   gpuAuto: ['自动选择空闲显存最多的显卡', '自動選擇可用顯示記憶體最多的顯示卡', 'Most free VRAM'],
@@ -306,5 +313,22 @@ export const policyWords: Record<string, [string, string, string]> = {
     '缓存操作未完成，请重新检查空间',
     '快取操作未完成，請重新檢查空間',
     'Cache operation incomplete. Inspect again.',
+  ],
+  cleanableEmpty: ['当前没有可清理的过期副本', '目前沒有可清理的過期副本', 'No expired copies to clean'],
+  valNameRequired: ['请填写本机名称', '請填寫本機名稱', 'Host name is required'],
+  valRange: [
+    '{label}需在 {min}–{max} 之间',
+    '{label}須介於 {min}–{max} 之間',
+    '{label} must be between {min} and {max}',
+  ],
+  valWindow: [
+    '{label}需填写有效的开始/结束时间与时区，且开始与结束不能相同',
+    '{label}須填寫有效的開始／結束時間與時區，且開始與結束不能相同',
+    '{label} needs distinct start/end times and a time zone',
+  ],
+  valSummary: [
+    '请修正 {count} 项参数：{first}',
+    '請修正 {count} 項參數：{first}',
+    'Fix {count} settings: {first}',
   ],
 }

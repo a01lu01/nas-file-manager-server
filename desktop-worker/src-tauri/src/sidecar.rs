@@ -428,7 +428,7 @@ impl SidecarManager {
             .map_err(|e| format!("切换接单模式请求失败: {e}"))?;
         if !resp.status().is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(format!("切换接单模式失败: {body}"));
+            return Err(format!("切换接单模式失败: {}", format_worker_error(&body)));
         }
         self.push_log("host", format!("已切换接单模式为: {mode}"));
         Ok(())
@@ -450,7 +450,7 @@ impl SidecarManager {
             .map_err(|e| format!("推送运行策略失败: {e}"))?;
         if !resp.status().is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(format!("应用运行策略失败: {body}"));
+            return Err(format!("应用运行策略失败: {}", format_worker_error(&body)));
         }
         let json: serde_json::Value = resp
             .json()
@@ -489,7 +489,7 @@ impl SidecarManager {
             .map_err(|e| format!("缓存维护请求失败: {e}"))?;
         if !resp.status().is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(format!("缓存维护失败: {body}"));
+            return Err(format!("缓存维护失败: {}", format_worker_error(&body)));
         }
         resp.json::<CacheSummary>()
             .await
@@ -516,7 +516,7 @@ impl SidecarManager {
             .map_err(|e| format!("自检请求失败: {e}"))?;
         if !resp.status().is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(format!("执行自检失败: {body}"));
+            return Err(format!("执行自检失败: {}", format_worker_error(&body)));
         }
         resp.json::<ProbeResult>()
             .await
@@ -619,6 +619,21 @@ impl SidecarManager {
             }
         };
 
+        // 节点已在运行中时，工作区已由当前 Sidecar 持锁；不再重复拉起离线 doctor 进程以避免 workspace_busy。
+        if self.is_running().await {
+            self.push_log("host", "节点运行中，已完成内置组件完整性校验");
+            return DoctorReport {
+                ok: true,
+                binaries,
+                worker_doctor: Some(serde_json::json!({
+                    "status": "ok",
+                    "running": true,
+                    "mode": "live"
+                })),
+                error: None,
+            };
+        }
+
         let runtime_cfg_path = match config::write_worker_runtime_config(
             app,
             &cfg,
@@ -658,13 +673,14 @@ impl SidecarManager {
                         error: None,
                     }
                 } else {
-                    let msg = if !stderr.is_empty() {
+                    let raw = if !stderr.is_empty() {
                         stderr
                     } else if !stdout.is_empty() {
                         stdout
                     } else {
                         format!("doctor 返回非零状态码: {}", out.status)
                     };
+                    let msg = format_worker_error(&raw);
                     self.push_log("host", format!("自检失败: {msg}"));
                     DoctorReport {
                         ok: false,
@@ -682,4 +698,35 @@ impl SidecarManager {
             },
         }
     }
+}
+
+fn format_worker_error(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "未知错误".to_string();
+    }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        let code = val
+            .get("code")
+            .and_then(|v| v.as_str())
+            .or_else(|| val.get("error").and_then(|v| v.as_str()));
+        if let Some(code) = code {
+            return match code {
+                "workspace_busy" => "节点正在运行中，工作区已锁定".to_string(),
+                "policy_busy" => "当前有任务正在执行或处于维护状态，请稍后再试".to_string(),
+                "policy_invalid" => "运行策略参数校验未通过，请检查输入项".to_string(),
+                "policy_changed" => "运行策略已被其他操作更新，请刷新后重试".to_string(),
+                "policy_damaged" => "本地策略文件异常，请重置为默认设置".to_string(),
+                "policy_identity" => "节点尚未完成身份绑定，请先启动并连接 Server".to_string(),
+                "policy_write" => "工作区目录不可写，请检查磁盘权限与剩余空间".to_string(),
+                "unpaired" => "节点尚未配对或未连接 Server".to_string(),
+                "encoder_unavailable" => "未检测到可用的视频编码器".to_string(),
+                "policy_gpu" => "当前节点未启用或不支持 GPU 加速".to_string(),
+                "gpu_busy" => "GPU 当前正忙，请稍后再试".to_string(),
+                "gpu_encode_failed" => "GPU 编码自检失败，请检查驱动或回退 CPU".to_string(),
+                other => other.to_string(),
+            };
+        }
+    }
+    trimmed.to_string()
 }

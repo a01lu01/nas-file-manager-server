@@ -211,6 +211,12 @@ export interface SidecarWorkerStatus {
     node: string;
     running: ActivityRow[];
     history: ActivityRow[];
+    summary?: {
+      total: number;
+      running: number;
+      attention: number;
+      completed: number;
+    };
     warnings: string[];
     used: number;
     lastNAS: number;

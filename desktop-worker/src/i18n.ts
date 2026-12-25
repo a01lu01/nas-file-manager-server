@@ -268,7 +268,11 @@ export const words: Record<string, [string, string, string]> = {
   pair_code_invalid: ["配对码格式无效", "配對碼格式無效", "Invalid pairing code"],
   pair_key_invalid: ["密钥长度需为 32–256 位且不含空白字符", "密鑰長度須為 32–256 位且不含空白字元", "Key must be 32–256 characters with no spaces"],
   server_url_invalid: ["请输入合法的 HTTPS Server 地址", "請輸入合法的 HTTPS Server 位址", "Enter a valid HTTPS Server URL"],
-  node_identity_invalid: ["实例或节点标识格式无效（需 32 位小写十六进制）", "實例或節點識別碼格式無效（須 32 位小寫十六進位）", "Invalid instance or node ID (32 lowercase hex)"],
+  node_identity_invalid: [
+    "实例或节点标识格式无效（实例需 32 位小写十六进制，节点可为 32 位十六进制或字母数字标识）",
+    "實例或節點識別碼格式無效（實例須 32 位小寫十六進位，節點可為 32 位十六進位或英數識別碼）",
+    "Invalid instance or node ID (32-char hex or alphanumeric node principal)",
+  ],
   appearanceTitle: ["外观与语言", "外觀與語言", "Appearance & language"],
   appearanceDesc: ["调整控制台显示语言与浅色 / 深色主题。", "調整控制台顯示語言與淺色／深色主題。", "Choose display language and light or dark theme."],
   themeLabel: ["外观主题", "外觀主題", "Theme"],
@@ -498,6 +502,83 @@ export const words: Record<string, [string, string, string]> = {
     "当前为前端预览配置，接通阶段二桌面 IPC 后自动同步到 Worker 内核。",
     "目前為前端預覽設定，接通階段二桌面 IPC 後自動同步至 Worker 核心。",
     "Stored in frontend preview until Stage 2 desktop IPC connects to the Worker core.",
+  ],
+  valServerUrl: [
+    "Server 地址需为合法的 https:// 地址",
+    "Server 位址須為合法的 https:// 位址",
+    "Server URL must start with https://",
+  ],
+  valRange: [
+    "{field} 需在 {min}–{max} 之间",
+    "{field} 須在 {min}–{max} 之間",
+    "{field} must be between {min} and {max}",
+  ],
+  valWindow: [
+    "工作时段的开始与结束时间不能相同且需填写有效时区",
+    "工作時段的開始與結束時間不能相同且須填寫有效時區",
+    "Start and end times must differ with a valid time zone",
+  ],
+  valSummary: [
+    "共 {count} 项参数需修正：{first}",
+    "共 {count} 項參數須修正：{first}",
+    "{count} fields need attention: {first}",
+  ],
+  binWorker: ["内置处理内核", "內建處理核心", "Bundled worker core"],
+  binFfmpeg: ["内置 FFmpeg", "內建 FFmpeg", "Bundled FFmpeg"],
+  binFfprobe: ["内置 FFprobe", "內建 FFprobe", "Bundled FFprobe"],
+  binVerified: ["完整性校验通过", "完整性校驗通過", "Integrity verified"],
+  binMissing: ["文件缺失", "檔案缺失", "Missing binary"],
+  binChecksumFailed: ["校验和异常", "校驗和異常", "Checksum mismatch"],
+  binVersion: ["版本 {ver}", "版本 {ver}", "Version {ver}"],
+  cleanableEmpty: [
+    "当前没有可清理的过期副本",
+    "目前沒有可清理的過期副本",
+    "No expired cached copies to clean",
+  ],
+  err_workspace_busy: [
+    "节点正在运行中，工作区已锁定",
+    "節點正在運行中，工作區已鎖定",
+    "Node is running and workspace is locked",
+  ],
+  err_policy_busy: [
+    "当前有任务正在执行或处于维护状态，请稍后再试",
+    "目前有工作正在執行或處於維護狀態，請稍後再試",
+    "A task or maintenance action is running; try again shortly",
+  ],
+  err_policy_invalid: [
+    "运行策略参数校验未通过，请检查输入项",
+    "執行策略參數校驗未通過，請檢查輸入項",
+    "Invalid policy values; please check your inputs",
+  ],
+  err_policy_changed: [
+    "配置已被其他操作更新，请刷新后重试",
+    "設定已被其他操作更新，請重新整理後重試",
+    "Settings changed elsewhere; refresh and retry",
+  ],
+  err_policy_identity: [
+    "节点尚未完成身份绑定，请先启动并连接 Server",
+    "節點尚未完成身分綁定，請先啟動並連接 Server",
+    "Node identity is not bound yet; start and connect to Server first",
+  ],
+  err_policy_write: [
+    "工作区目录不可写，请检查磁盘权限与剩余空间",
+    "工作區目錄不可寫入，請檢查磁碟權限與剩餘空間",
+    "Workspace is not writable; check disk permissions and free space",
+  ],
+  err_encoder_unavailable: [
+    "未检测到可用的视频编码器",
+    "未偵測到可用的影片編碼器",
+    "No usable video encoder detected",
+  ],
+  err_policy_gpu: [
+    "当前节点未启用或不支持 GPU 加速",
+    "目前節點未啟用或不支援 GPU 加速",
+    "GPU acceleration is disabled or unavailable on this node",
+  ],
+  err_gpu_encode_failed: [
+    "GPU 编码自检失败，请检查驱动或回退 CPU",
+    "GPU 編碼自檢失敗，請檢查驅動或回退 CPU",
+    "GPU encode probe failed; check drivers or fall back to CPU",
   ],
 };
 

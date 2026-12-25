@@ -367,6 +367,11 @@ pub fn write_worker_runtime_config(
     let cache_hours = cfg.policy.cache_hours.min(8760);
     let gallery_wait = cfg.policy.gallery_wait_s.min(10);
     let timeout_s = cfg.policy.timeout_s.clamp(30, 86400);
+    let cpu_list = if logical_cpus <= 1 {
+        "0".to_string()
+    } else {
+        format!("0-{}", logical_cpus - 1)
+    };
     let runtime_json = serde_json::json!({
         "node_protocol": "managed",
         "completed_cache_hours": cache_hours,
@@ -381,7 +386,7 @@ pub fn write_worker_runtime_config(
         "ffmpeg": ffmpeg_path.to_string_lossy(),
         "ffprobe": ffprobe_path.to_string_lossy(),
         "tool_version": tool_version,
-        "cpu_list": "auto",
+        "cpu_list": cpu_list,
         "decode_threads": threads,
         "decode_timeout_seconds": timeout_s
     });

@@ -92,7 +92,7 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 	}
 	if w.shared == nil {
 		p := w.c.local
-		if p != nil && p.DesktopGPU != nil && !p.DesktopGPU.Enabled {
+		if p != nil && ((p.DesktopGPU != nil && !p.DesktopGPU.Enabled) || (p.DesktopGPU == nil && !p.GPU)) {
 			b.HardwareBackends = nil
 			b.NVENC = false
 			b.GPUWindow = 0

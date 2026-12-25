@@ -122,21 +122,39 @@ func (s *sampler) sample(ctx context.Context) hostSample {
 	return s.stats
 }
 
+type activitySummary struct {
+	Total     int `json:"total"`
+	Running   int `json:"running"`
+	Attention int `json:"attention"`
+	Completed int `json:"completed"`
+}
+
+func isAttentionState(state string) bool {
+	switch state {
+	case "failed", "input_failed", "expired", "needs_review", "interrupted", "local":
+		return true
+	default:
+		return false
+	}
+}
+
 type activitySnapshot struct {
-	Now      int64      `json:"now"`
-	Node     string     `json:"node"`
-	Running  []activity `json:"running"`
-	History  []activity `json:"history"`
-	Warnings []string   `json:"warnings"`
-	Used     int64      `json:"used"`
-	LastNAS  int64      `json:"lastNAS"`
+	Now      int64            `json:"now"`
+	Node     string           `json:"node"`
+	Running  []activity       `json:"running"`
+	History  []activity       `json:"history"`
+	Summary  *activitySummary `json:"summary,omitempty"`
+	Warnings []string         `json:"warnings"`
+	Used     int64            `json:"used"`
+	LastNAS  int64            `json:"lastNAS"`
 }
 
 func (b *activityBoard) snapshot(limit int) activitySnapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
-	view := activitySnapshot{Now: now.UnixMilli(), Node: b.node, Running: []activity{}, History: []activity{}, Warnings: []string{}, Used: b.used, LastNAS: b.lastNAS}
+	summary := &activitySummary{}
+	view := activitySnapshot{Now: now.UnixMilli(), Node: b.node, Running: []activity{}, History: []activity{}, Summary: summary, Warnings: []string{}, Used: b.used, LastNAS: b.lastNAS}
 	for _, slot := range []string{"active.json", "active-2.json"} {
 		if msg := b.problems[slot]; msg != "" && !slices.Contains(view.Warnings, msg) {
 			view.Warnings = append(view.Warnings, msg)
@@ -146,18 +164,28 @@ func (b *activityBoard) snapshot(limit int) activitySnapshot {
 			a.Spent = maps.Clone(a.Spent)
 			a.Spent[a.Phase] += max(0, now.Sub(t.since).Milliseconds())
 			view.Running = append(view.Running, a)
+			summary.Running++
 		}
 	}
 	if b.diskError {
 		view.Warnings = append(view.Warnings, "history_storage")
 	}
 	for _, row := range b.history {
-		if len(view.History) >= limit {
-			break
+		if slices.ContainsFunc(view.Running, func(a activity) bool { return row.Key == a.Key }) {
+			continue
 		}
-		if !slices.ContainsFunc(view.Running, func(a activity) bool { return row.Key == a.Key }) {
+		switch {
+		case row.State == "running":
+			summary.Running++
+		case isAttentionState(row.State):
+			summary.Attention++
+		default:
+			summary.Completed++
+		}
+		if len(view.History) < limit {
 			view.History = append(view.History, row)
 		}
 	}
+	summary.Total = summary.Running + summary.Attention + summary.Completed
 	return view
 }

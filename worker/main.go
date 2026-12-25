@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-const version = "0.2.9"
-const buildNumber = "2"
+const version = "0.3.0"
+const buildNumber = "1"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")

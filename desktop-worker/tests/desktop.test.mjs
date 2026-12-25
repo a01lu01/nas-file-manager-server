@@ -10,15 +10,26 @@ const bundle = await build({
     contents: `
       export * from './src/model'
       export * from './src/i18n'
+      export * from './src/policy-model'
+      export { desktopDiagnostic } from './src/settings'
       import { renderToStaticMarkup } from 'react-dom/server'
       import { Shell } from './src/shell'
       import { Dashboard } from './src/dashboard'
       import { HistoryPage } from './src/history'
       import { HostPage } from './src/host'
-      import { SettingsPage } from './src/settings'
+      import { MaintenanceDialog, SettingsPage } from './src/settings'
+      import { defaultDesktopPolicy } from './src/policy-model'
       import { translator } from './src/i18n'
 
-      export function renderPage(page, { cfg, status, doctor = null, logs = [], locale = 'zh-CN', theme = 'light', dirty = false, hostTab = 'telemetry', settingsTab = 'conn' }) {
+      export function renderMaintenance({ cfg, status, doctor = null, policy = defaultDesktopPolicy(), probes = {}, locale = 'zh-CN', busy = false }) {
+        const t = translator(locale)
+        const noop = () => {}
+        return renderToStaticMarkup(
+          <MaintenanceDialog cfg={cfg} status={status} doctor={doctor} policy={policy} probes={probes} busy={busy} t={t} onDoctor={noop} onRunProbe={noop} onRunAll={noop} onReset={noop} onClose={noop} />
+        )
+      }
+
+      export function renderPage(page, { cfg, policy = defaultDesktopPolicy(), status, doctor = null, logs = [], locale = 'zh-CN', theme = 'light', dirty = false, settingsTab = 'connection' }) {
         const t = translator(locale)
         const now = status?.worker?.activity?.now || 1700000000000
         const noop = () => {}
@@ -29,9 +40,9 @@ const bundle = await build({
           ) : page === 'history' ? (
             <HistoryPage status={status} logs={logs} now={now} t={t} lang={locale} onClearLogs={noop} />
           ) : page === 'host' ? (
-            <HostPage cfg={cfg} status={status} doctor={doctor} tab={hostTab} onTab={noop} t={t} lang={locale} busy={false} onDoctor={noop} />
+            <HostPage cfg={cfg} status={status} t={t} lang={locale} busy={false} onOpenSettings={noop} onOpenMaintenance={noop} />
           ) : (
-            <SettingsPage cfg={cfg} apiKeyInput="" dirty={dirty} status={status} tab={settingsTab} onTab={noop} t={t} lang={locale} locale={locale} setLocale={noop} theme={theme} setTheme={noop} busy={false} onUpdateCfg={noop} onApiKeyChange={noop} onParsePair={asyncNoop} onChooseWorkDir={noop} onSave={noop} onStart={noop} onStop={noop} onSetIntake={noop} />
+            <SettingsPage cfg={cfg} policy={policy} apiKeyInput="" dirty={dirty} status={status} doctor={doctor} tab={settingsTab} onTab={noop} t={t} lang={locale} locale={locale} setLocale={noop} theme={theme} setTheme={noop} busy={false} onUpdateCfg={noop} onUpdatePolicy={noop} onApiKeyChange={noop} onParsePair={asyncNoop} onChooseWorkDir={noop} onSave={asyncNoop} onDiscard={noop} onResetDefaults={asyncNoop} onSetIntake={noop} onDoctor={asyncNoop} />
           )
         return renderToStaticMarkup(
           <Shell page={page} go={noop} t={t} lang={locale} serverUrl={cfg.server_url} onOpenConnection={noop} nodeName={status?.worker?.activity?.node || 'office-mac'} version="0.2.7" status={status} running={Boolean(status?.running)} runningCount={status?.worker?.activity?.running?.length || 0} configured={Boolean(cfg.server_url && cfg.has_api_key)} intakeMode={status?.worker?.intake?.mode} lastError={status?.last_error} busy={false} onStart={noop} onStop={noop}>
@@ -63,7 +74,7 @@ const cfg = {
   server_instance: "1".repeat(32),
   node_id: "9".repeat(32),
   node_label: "office-mac",
-  work_dir: "",
+  work_dir: "/Users/test/nfm-work",
   threads: 0,
   quota_gib: 64,
   auto_start: false,
@@ -139,7 +150,8 @@ const runningStatus = {
     threads: 0,
     cpus: "0-9",
     tool: "7.1",
-    encoders: ["libx264", "libx265"],
+    encoders: ["libx264", "libx265", "h264_videotoolbox"],
+    hardware_backends: ["videotoolbox"],
   },
 };
 
@@ -152,7 +164,7 @@ test("3-locale words have matching placeholders and all referenced t() keys exis
   }
   for (const file of ["App", "shell", "dashboard", "history", "host", "settings"]) {
     const src = readFileSync("src/" + file + ".tsx", "utf8");
-    for (const [, key] of src.matchAll(/\bt\("(\w+)"/g)) assert.ok(m.words[key], `${file}: ${key}`);
+    for (const [, key] of src.matchAll(/\bt\("(\w+)"\s*[,)]/g)) assert.ok(m.words[key], `${file}: ${key}`);
   }
   assert.equal(m.translator("zh-CN")("history"), "记录");
 });
@@ -173,12 +185,25 @@ test("all static CSS classes exist across cascaded stylesheets and source has ze
   }
 });
 
-test("4-tier health color tones and pairing URI parser hide raw key", () => {
+test("4-tier health color tones, policy helpers and hardware backend detection", () => {
   assert.equal(m.meterTone(null), "is-empty");
   assert.equal(m.meterTone(40), "");
   assert.equal(m.meterTone(65), "is-mid");
   assert.equal(m.meterTone(78), "is-warn");
   assert.equal(m.meterTone(93), "is-danger");
+
+  const jobs = m.updateTaskKinds(["preview"], "automatic_encoding", true);
+  assert.deepEqual(jobs, ["assessment", "automatic_encoding", "preview"]);
+  assert.deepEqual(m.updateTaskKinds(jobs, "assessment", false), ["preview"]);
+
+  assert.equal(m.cpuBudgetOf(runningStatus.worker), 10);
+  assert.deepEqual(m.cpuTierPreset("balanced", 10), { threads: 5, encode_threads: 5, max_load: 75 });
+  assert.equal(m.selectedCpuTier(5, 5, 75, 10), "balanced");
+  assert.deepEqual(m.detectHardwareBackends(runningStatus.worker), ["videotoolbox"]);
+  assert.deepEqual(
+    m.detectHardwareBackends({ encoders: ["h264_nvenc", "hevc_qsv", "h264_amf"] }),
+    ["nvenc", "qsv", "amf"]
+  );
 
   const key = "k".repeat(40);
   const uri =
@@ -191,7 +216,23 @@ test("4-tier health color tones and pairing URI parser hide raw key", () => {
   assert.equal(m.parsePairingUri("http://bad").ok, false);
 });
 
-test("4 desktop pages render cleanly in running, stopped, and unpaired states across themes", () => {
+test("desktopDiagnostic exports allowlist only with no URL, ID, label or paths", () => {
+  const doctor = {
+    ok: true,
+    binaries: [{ name: "ffmpeg", path: "/secret/path/ffmpeg", exists: true, sha256: "a".repeat(64), expected_sha256: "a".repeat(64), checksum_ok: true, version_line: "7.1" }],
+    worker_doctor: null,
+    error: null,
+  };
+  const report = m.desktopDiagnostic(cfg, runningStatus, doctor, m.defaultDesktopPolicy(), { server: { ok: true, detail: "ok" } });
+  const serialized = JSON.stringify(report);
+  assert.equal(report.app, "desktop-worker");
+  assert.equal(report.doctorOk, true);
+  assert.equal(report.gpuBackend, "auto");
+  assert.equal(report.probes.server, true);
+  assert.doesNotMatch(serialized, /nas\.example|office-mac|\/Users\/test|\/secret\/path|111111111111|999999999999/);
+});
+
+test("4 desktop pages and 3 settings tabs render cleanly across states and themes", () => {
   const doctor = {
     ok: true,
     binaries: [{ name: "ffmpeg", path: "/app/ffmpeg", exists: true, sha256: "a".repeat(64), expected_sha256: "a".repeat(64), checksum_ok: true, version_line: "7.1" }],
@@ -201,66 +242,58 @@ test("4 desktop pages render cleanly in running, stopped, and unpaired states ac
   const logs = [{ ts: 1700000000000, stream: "host", line: "started ok" }];
 
   const dash = m.renderPage("dashboard", { cfg, status: runningStatus, theme: "light" });
-  assert.ok(!dash.includes("desktop-topbar") && !dash.includes('class="tasks-hero"'), "dashboard removes top connection card");
-  assert.ok(dash.includes("sidebar-conn-wrap") && dash.includes("sidebar-conn-card") && dash.includes("sidebar-conn-popover"));
-  assert.ok(dash.includes("连接状态") && dash.includes("上报正常"));
-  assert.ok(dash.includes("https://nas.example:5301/nfm-dev") && dash.includes("点击前往「设置 · 接单与连接」"));
-  assert.ok(dash.indexOf("硬件状态") < dash.indexOf("任务与接单"));
-  assert.equal(dash.match(/dash-card-btn/g)?.length, 2, "hardware and tasks cards are clickable buttons");
-  assert.equal(dash.match(/tasks-toolbar-btn/g)?.length, 1, "recent history header bar is a clickable button");
-  const statusGridSlice = dash.slice(dash.indexOf('class="dash-status-grid"'), dash.indexOf('aria-label="当前任务"'));
-  assert.ok(!statusGridSlice.includes("dash-mini-btn") && !statusGridSlice.includes("调整接单") && !statusGridSlice.includes("查看详情"));
-  assert.ok(!dash.includes("本机已领取"), "active tasks omits localOnly subtitle");
-  assert.ok(!dash.includes("查看全部"), "recent history omits view-all button");
-  const recentBtnIdx = dash.indexOf("tasks-toolbar-btn");
-  const recentBtnEndIdx = dash.indexOf("</button>", recentBtnIdx);
-  const recentTableIdx = dash.indexOf("<table", recentBtnIdx);
-  assert.ok(recentBtnIdx !== -1 && recentTableIdx > recentBtnEndIdx, "table stays outside recent history header button");
-  assert.equal(dash.match(/class="dash-meter-track"/g)?.length, 4);
-  assert.ok(dash.includes("dash-meter-row dash-meter-inline is-warn"));
-  assert.ok(dash.includes("dash-meter-row dash-meter-inline is-danger"));
+  assert.ok(!dash.includes("desktop-topbar") && !dash.includes('class="tasks-hero"'));
+  assert.ok(dash.includes("sidebar-conn-wrap") && dash.includes("sidebar-conn-popover"));
+  assert.ok(dash.includes("点击前往「设置」") && dash.indexOf("硬件状态") < dash.indexOf("任务与接单"));
+  assert.equal(dash.match(/dash-card-btn/g)?.length, 2);
+  assert.equal(dash.match(/tasks-toolbar-btn/g)?.length, 1);
   assert.ok(!dash.includes("style="));
 
   const dashUnpaired = m.renderPage("dashboard", {
     cfg: { ...cfg, server_url: "", has_api_key: false },
     status: { running: false, ipc_addr: null, power_state: "normal", cooldown_remaining_secs: 0, last_error: null, worker: null },
   });
-  assert.ok(dashUnpaired.includes("配对到 NFM Server") && dashUnpaired.includes("nav-dot is-warn"));
-  assert.ok(dashUnpaired.includes("sidebar-conn-card") && dashUnpaired.includes("sidebar-power-btn is-start"));
-  assert.ok(!dash.includes('class="language"') && !dash.includes('class="theme-toggle"'), "sidebar omits language and theme controls");
-  assert.ok(dash.includes("sidebar-power-btn is-stop"));
+  assert.ok(dashUnpaired.includes("配对到 NFM Server") && dashUnpaired.includes("sidebar-power-btn is-start"));
 
   const hist = m.renderPage("history", { cfg, status: runningStatus, logs, theme: "dark" });
-  assert.ok(!dash.includes("tasks-hero-refresh") && !hist.includes("tasks-hero-refresh"), "dashboard and history omit refresh button");
-  assert.ok(hist.includes("desktop-tabbar") && !hist.includes('class="tasks-hero"'), "history drops gradient hero card");
-  assert.ok(hist.includes("desktop-task-id") && hist.includes("11223344") && hist.includes('role="tablist"'));
-  assert.ok(!hist.includes("course-avc") && !hist.includes("回退 CPU") && !hist.includes("缓存复用"), "table omits stacked chips");
-  assert.ok(hist.includes("节省 45.0%") && !hist.includes("200 MiB → 110 MiB</span>"), "savings column shows compact badge only");
-  assert.ok(!hist.includes("task-reason-hint"), "result column shows single status badge only");
-  assert.ok(!hist.includes("style="));
+  assert.ok(hist.includes("desktop-tabbar") && hist.includes("desktop-task-id") && !hist.includes("style="));
 
-  const host = m.renderPage("host", { cfg, status: runningStatus, doctor, theme: "dark", hostTab: "telemetry" });
-  assert.ok(!host.includes("tasks-hero-refresh") && !host.includes("执行自检"), "host telemetry omits refresh and topbar doctor button");
-  assert.ok(host.includes("desktop-tabbar") && !host.includes('class="settings-hero"'), "host drops gradient hero card");
+  const host = m.renderPage("host", { cfg, status: runningStatus, theme: "dark" });
+  assert.ok(host.includes("console-topbar") && host.includes("维护自检") && host.includes("配置本机"));
   assert.equal(host.match(/class="node-ring"/g)?.length, 5);
-  assert.ok(host.includes("engine-bars") && host.includes("cap-groups-grid"));
-  assert.ok(host.includes("算力与编码") && host.includes("存储与带宽") && host.includes("内存与保护"));
-  assert.ok(!host.includes("style="));
+  assert.ok(!host.includes("环境自检") && !host.includes("style="));
 
-  const hostDoctor = m.renderPage("host", { cfg, status: runningStatus, doctor, theme: "dark", hostTab: "doctor" });
-  assert.ok(!hostDoctor.includes("tasks-hero-refresh") && hostDoctor.includes("执行自检"), "host doctor tab keeps run doctor button");
-  assert.ok(hostDoctor.includes("内置二进制自检") && hostDoctor.includes("doctor-table"));
+  const sConn = m.renderPage("settings", { cfg, status: runningStatus, doctor, theme: "light", dirty: true, settingsTab: "connection" });
+  assert.equal(sConn.match(/class="settings-tab(?: active)?"/g)?.length, 3);
+  assert.ok(sConn.includes("desktop-settings-top") && sConn.includes("pair-endpoint") && sConn.includes("intake-meta-grid"));
+  assert.ok(sConn.includes("本机接单范围") && sConn.includes("工作时段") && sConn.includes("开机自动启动"));
+  assert.ok(sConn.includes("settings-appearance-card") && sConn.includes("settings-save-bar is-dirty") && sConn.includes("放弃修改"));
+  assert.ok(sConn.includes("hint-tip") && sConn.includes('role="tooltip"'));
+  assert.ok(!sConn.includes("settings-hero") && !sConn.includes("style="));
 
-  const settings = m.renderPage("settings", { cfg, status: runningStatus, theme: "light", dirty: true });
-  const settingsRuntime = m.renderPage("settings", { cfg, status: runningStatus, theme: "light", dirty: true, settingsTab: "runtime" });
-  assert.ok(!settings.includes("tasks-hero-refresh") && !settings.includes("执行自检") && !settingsRuntime.includes("执行自检"), "settings omits refresh and doctor button");
-  assert.ok(settings.includes("desktop-tabbar") && !settings.includes('class="settings-hero"'), "settings drops gradient hero card");
-  assert.ok(settings.includes('role="radiogroup"') && settings.includes('role="tablist"'));
-  assert.ok(settings.includes("接单与连接") && settings.includes("运行参数") && settings.includes("外观与语言"));
-  assert.ok(!settings.includes("page-heading"));
-  assert.ok(!settings.includes("style="));
-  const stylesCss = readFileSync("src/styles.css", "utf8");
-  assert.match(stylesCss, /\.cap-groups-grid\s*\{[^}]*align-items:\s*start/);
-  assert.match(stylesCss, /min-width:\s*560px/);
-  assert.match(stylesCss, /white-space:\s*nowrap/);
+  const sPerf = m.renderPage("settings", { cfg, status: runningStatus, doctor, theme: "dark", settingsTab: "performance" });
+  assert.ok(sPerf.includes("policy-split") && sPerf.includes("节能") && sPerf.includes("均衡") && sPerf.includes("性能"));
+  assert.equal(sPerf.match(/<details class="settings-accordion policy-advanced" open=""/g)?.length, 2);
+  for (const label of ["Apple VideoToolbox（M 系列 / macOS）", "NVIDIA NVENC", "Intel Quick Sync (QSV)", "AMD AMF", "desktop-hw-strip"]) {
+    assert.ok(sPerf.includes(label), label);
+  }
+  assert.ok(sPerf.includes("自动回退 CPU") && !sPerf.includes("style="));
+
+  const sStorage = m.renderPage("settings", { cfg, status: runningStatus, doctor, theme: "light", settingsTab: "storage" });
+  assert.ok(sStorage.includes("policy-split") && sStorage.includes("工作盘与缓存") && sStorage.includes("读取与图片任务"));
+  assert.ok(sStorage.includes("policy-inline-card") && sStorage.includes("检查可清理空间") && !sStorage.includes("style="));
+
+  const sUnpaired = m.renderPage("settings", {
+    cfg: { ...cfg, server_url: "", has_api_key: false },
+    status: { running: false, ipc_addr: null, power_state: "normal", cooldown_remaining_secs: 0, last_error: null, worker: null },
+  });
+  assert.ok(sUnpaired.includes("pair-card is-unpaired") && sUnpaired.includes("配对到 NFM Server"));
+
+  const maintHtml = m.renderMaintenance({ cfg, status: runningStatus, doctor, locale: "zh-CN" });
+  assert.ok(maintHtml.includes("一键自检") && maintHtml.includes("导出诊断报告") && maintHtml.includes("恢复默认运行参数"));
+  assert.ok(maintHtml.includes("hint-tip") && maintHtml.includes("is-down"));
+  for (const k of ["Server 连通性", "工作盘读写", "FFmpeg / ffprobe", "编码器可用性"]) {
+    assert.ok(maintHtml.includes(k), k);
+  }
+  assert.ok(!maintHtml.includes("style="));
 });

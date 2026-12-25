@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
+  DesktopCacheSummary,
   DesktopConfigView,
+  DesktopProbeKey,
+  DesktopProbeResult,
   DoctorReport,
   IntakeMode,
   LogEntry,
@@ -22,6 +25,9 @@ interface DesktopMockBridge {
   getLogs: () => Promise<LogEntry[]>;
   clearLogs: () => Promise<void>;
   chooseDirectory: (defaultPath?: string) => Promise<string | null>;
+  inspectCache?: () => Promise<DesktopCacheSummary>;
+  clearCache?: () => Promise<DesktopCacheSummary>;
+  runProbe?: (probe: DesktopProbeKey) => Promise<DesktopProbeResult>;
 }
 
 declare global {
@@ -95,4 +101,22 @@ export async function chooseDirectory(defaultPath?: string): Promise<string | nu
     defaultPath: defaultPath || undefined,
   });
   return typeof selected === "string" && selected.trim() ? selected.trim() : null;
+}
+
+export function inspectCache(): Promise<DesktopCacheSummary> {
+  const mock = getMock();
+  if (mock?.inspectCache) return mock.inspectCache();
+  return Promise.resolve({ files: 0, bytes: 0 });
+}
+
+export function clearCache(): Promise<DesktopCacheSummary> {
+  const mock = getMock();
+  if (mock?.clearCache) return mock.clearCache();
+  return Promise.resolve({ files: 0, bytes: 0 });
+}
+
+export function runProbe(probe: DesktopProbeKey): Promise<DesktopProbeResult> {
+  const mock = getMock();
+  if (mock?.runProbe) return mock.runProbe(probe);
+  return Promise.resolve({ ok: false, details: ["pending_stage_2"] });
 }

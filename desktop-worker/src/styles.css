@@ -763,3 +763,183 @@ button.tasks-toolbar-btn:focus-visible .dash-card-chevron {
     flex-direction: column;
   }
 }
+
+/* 设置页阶段一：固定底部保存条、980×760 窗口左右等高与维护弹窗适配 */
+.settings-page:has(.settings-save-bar) {
+  padding-bottom: 68px;
+}
+.settings-page .settings-save-bar {
+  left: calc(184px + 18px);
+  right: 18px;
+  bottom: 14px;
+  padding: 10px 14px;
+}
+.desktop-settings-top {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.desktop-settings-top .desktop-runtime-card,
+.desktop-settings-top .policy-col > .settings-card {
+  display: flex;
+  flex-direction: column;
+}
+.desktop-settings-top .desktop-runtime-card > .settings-card-body,
+.desktop-settings-top .policy-col > .settings-card > .settings-card-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.desktop-runtime-card .settings-grid-two {
+  flex: 0 0 auto;
+  align-items: start;
+}
+.desktop-runtime-card .settings-field {
+  align-content: start;
+}
+.desktop-runtime-card .settings-field > span {
+  line-height: 1.4;
+}
+.desktop-runtime-card .settings-toggle-row {
+  padding: 8px 10px;
+}
+.desktop-power-note {
+  margin-top: auto;
+}
+.desktop-power-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #f6f7fb;
+  border: 1px solid #ebeef5;
+  margin-top: auto;
+}
+:root[data-theme='dark'] .desktop-power-row {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+.desktop-hw-strip {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #f6f7fb;
+  border: 1px solid #ebeef5;
+}
+.desktop-hw-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.desktop-dir-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+:root[data-theme='dark'] .desktop-power-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #f6f7fb;
+  border: 1px solid #ebeef5;
+  margin-top: auto;
+}
+:root[data-theme='dark'] .desktop-power-row {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+.desktop-hw-strip {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+.policy-split > .settings-card {
+  display: flex;
+  flex-direction: column;
+}
+.policy-split > .settings-card > .settings-card-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+dialog:has(.policy-maintenance) {
+  width: min(560px, calc(100vw - 32px));
+}
+.settings-appearance-card .settings-field > span {
+  line-height: 1.4;
+}
+@media (min-width: 780px) {
+  .settings-appearance-card,
+  .policy-inline-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 12px 14px;
+  }
+  .settings-appearance-card .settings-card-header,
+  .settings-appearance-card .settings-card-body,
+  .policy-inline-card .settings-card-header,
+  .policy-inline-card .settings-card-body {
+    padding: 0;
+    border-bottom: 0;
+  }
+  .policy-inline-card .settings-card-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .settings-appearance-card .settings-appearance-grid {
+    grid-template-columns: repeat(2, 160px);
+    gap: 10px 12px;
+  }
+}
+@media (min-width: 860px) {
+  .desktop-settings-top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    align-items: stretch;
+  }
+  .desktop-settings-top:has(.pair-card.is-unpaired) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desktop-settings-top .policy-general-left {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .desktop-settings-top .policy-general-left > .settings-card:last-child {
+    flex: 1 1 auto;
+  }
+  .policy-split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+@media (min-width: 700px) and (max-width: 860px) {
+  .settings-page .settings-save-bar {
+    left: calc(168px + 14px);
+    right: 14px;
+    bottom: 14px;
+  }
+}
+@media (max-width: 699px) {
+  .settings-page:has(.settings-save-bar) {
+    padding-bottom: 104px;
+  }
+  .settings-page .settings-save-bar {
+    left: 14px;
+    right: 14px;
+    bottom: 12px;
+  }
+}

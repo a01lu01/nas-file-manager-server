@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Activity, Cpu, ShieldCheck } from "lucide-react";
+import { Activity, Cpu, Server, SlidersHorizontal, Wrench } from "lucide-react";
 import { bytes, counters, displayPercent, meterTone, pickAdapter, stamp } from "./model";
 import type { T } from "./i18n";
-import type { DesktopConfigView, DoctorReport, SidecarStatus } from "./types";
+import type { DesktopConfigView, SidecarStatus } from "./types";
 
 function Ring({ title, value, detail }: { title: string; value: number | null; detail: string }) {
   const text = displayPercent(value);
@@ -61,27 +61,24 @@ function EngineBar({ label, value }: { label: string; value: number }) {
 export function HostPage({
   cfg,
   status,
-  doctor,
-  tab,
-  onTab,
   t,
   lang,
   busy,
-  onDoctor,
+  onOpenSettings,
+  onOpenMaintenance,
 }: {
   cfg: DesktopConfigView;
   status: SidecarStatus | null;
-  doctor: DoctorReport | null;
-  tab: "telemetry" | "doctor";
-  onTab: (next: "telemetry" | "doctor") => void;
   t: T;
   lang: string;
   busy: boolean;
-  onDoctor: () => void;
+  onOpenSettings: () => void;
+  onOpenMaintenance: () => void;
 }) {
   const [device, choose] = useState(0);
   const worker = status?.worker ?? null;
   const running = Boolean(status?.running && worker);
+  const nodeName = worker?.activity.node || cfg.node_label || "desktop";
   const adapters = worker?.system.adapters ?? [];
   const card = pickAdapter(adapters, device);
   const usedBytes = worker?.activity.used ?? 0;
@@ -119,183 +116,118 @@ export function HostPage({
 
   return (
     <div className="settings-page">
-      <div className="desktop-tabbar">
-        <div className="tasks-tabs" role="tablist" aria-label={t("host")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "telemetry"}
-            className={"tasks-tab" + (tab === "telemetry" ? " active" : "")}
-            onClick={() => onTab("telemetry")}
-          >
-            <Activity size={15} aria-hidden="true" />
-            <span>{t("tabHostTelemetry")}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "doctor"}
-            className={"tasks-tab" + (tab === "doctor" ? " active" : "")}
-            onClick={() => onTab("doctor")}
-          >
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>{t("tabHostDoctor")}</span>
-            {doctor && <span className="tasks-tab-pill">{doctor.binaries.length}</span>}
-          </button>
-        </div>
-        {worker?.activity.lastNAS ? (
-          <div className="desktop-tabbar-right">
-            <span className="desktop-topbar-meta">
+      <div className="console-topbar">
+        <div className="console-topbar-main">
+          <Server size={17} aria-hidden="true" />
+          <strong>{nodeName}</strong>
+          <span className={"status " + (running ? "status-completed" : "status-needs_verification")}>
+            {t(running ? "online" : "statusStopped")}
+          </span>
+          {worker?.activity.lastNAS ? (
+            <span className="console-topbar-meta">
               {t("lastNAS")} {stamp(worker.activity.lastNAS, lang)}
             </span>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
+        <div className="console-topbar-actions">
+          <button type="button" className="button" disabled={busy} onClick={onOpenMaintenance}>
+            <Wrench size={14} aria-hidden="true" />
+            <span>{t("hostMaintenance")}</span>
+          </button>
+          <button type="button" className="button" disabled={busy} onClick={onOpenSettings}>
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>{t("policyConfigure")}</span>
+          </button>
+        </div>
       </div>
 
-      {tab === "telemetry" ? (
-        <>
-          <section className="settings-card">
-            <div className="settings-card-header">
-              <div className="settings-card-title">
-                <Activity size={18} aria-hidden="true" />
-                <div>
-                  <h3>{t("utilization")}</h3>
-                  <p className="settings-card-desc">{running ? t("nodeMetricsHint") : t("hostStartHint")}</p>
-                </div>
-              </div>
-              {adapters.length > 1 && card && (
-                <label className="settings-field">
-                  {t("device")}
-                  <select value={card.index} onChange={(e) => choose(Number(e.target.value))}>
-                    {adapters.map((d) => (
-                      <option key={d.index} value={d.index}>
-                        GPU {d.index} · {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+      <section className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title">
+            <Activity size={18} aria-hidden="true" />
+            <div>
+              <h3>{t("utilization")}</h3>
+              <p className="settings-card-desc">{running ? t("nodeMetricsHint") : t("hostStartHint")}</p>
             </div>
-            <div className="settings-card-body">
-              <div className="node-rings">
-                <Ring
-                  title="CPU"
-                  value={running ? metrics.cpu : null}
-                  detail={running ? (metrics.cpu === null ? t("loadingSample") : t("wholeHost")) : t("statusStopped")}
-                />
-                <Ring
-                  title={t("ram")}
-                  value={running ? metrics.ram : null}
-                  detail={
-                    running && worker && worker.system.ram > 0 && metrics.ram !== null
-                      ? pair(worker.system.ram - worker.system.available, worker.system.ram)
-                      : noSample
-                  }
-                />
-                <Ring title="GPU" value={running ? metrics.gpu : null} detail={card?.name || noSample} />
-                <Ring
-                  title={t("memoryGPU")}
-                  value={running ? metrics.vram : null}
-                  detail={
-                    running && metrics.vram !== null && card?.used != null && card.total != null
-                      ? pair(card.used, card.total)
-                      : noSample
-                  }
-                />
-                <Ring
-                  title={t("workspace")}
-                  value={running ? metrics.workspace : null}
-                  detail={running && metrics.workspace !== null ? pair(usedBytes, quotaBytes) : t("noEstimate")}
-                />
-              </div>
-              {running && card && (card.encode != null || card.decode != null) && (
-                <div className="engine-bars">
-                  <span className="engine-title">{t("engineActivity")}</span>
-                  {card.encode != null && <EngineBar label={t("driverLoad")} value={card.encode} />}
-                  {card.decode != null && <EngineBar label={t("driverDecode")} value={card.decode} />}
-                </div>
-              )}
+          </div>
+          {adapters.length > 1 && card && (
+            <label className="settings-field">
+              {t("device")}
+              <select value={card.index} onChange={(e) => choose(Number(e.target.value))}>
+                {adapters.map((d) => (
+                  <option key={d.index} value={d.index}>
+                    GPU {d.index} · {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="settings-card-body">
+          <div className="node-rings">
+            <Ring
+              title="CPU"
+              value={running ? metrics.cpu : null}
+              detail={running ? (metrics.cpu === null ? t("loadingSample") : t("wholeHost")) : t("statusStopped")}
+            />
+            <Ring
+              title={t("ram")}
+              value={running ? metrics.ram : null}
+              detail={
+                running && worker && worker.system.ram > 0 && metrics.ram !== null
+                  ? pair(worker.system.ram - worker.system.available, worker.system.ram)
+                  : noSample
+              }
+            />
+            <Ring title="GPU" value={running ? metrics.gpu : null} detail={card?.name || noSample} />
+            <Ring
+              title={t("memoryGPU")}
+              value={running ? metrics.vram : null}
+              detail={
+                running && metrics.vram !== null && card?.used != null && card.total != null
+                  ? pair(card.used, card.total)
+                  : noSample
+              }
+            />
+            <Ring
+              title={t("workspace")}
+              value={running ? metrics.workspace : null}
+              detail={running && metrics.workspace !== null ? pair(usedBytes, quotaBytes) : t("noEstimate")}
+            />
+          </div>
+          {running && card && (card.encode != null || card.decode != null) && (
+            <div className="engine-bars">
+              <span className="engine-title">{t("engineActivity")}</span>
+              {card.encode != null && <EngineBar label={t("driverLoad")} value={card.encode} />}
+              {card.decode != null && <EngineBar label={t("driverDecode")} value={card.decode} />}
             </div>
-          </section>
+          )}
+        </div>
+      </section>
 
-          <section className="settings-card">
-            <div className="settings-card-header">
-              <div className="settings-card-title">
-                <Cpu size={18} aria-hidden="true" />
-                <h3>{t("nodeCapacity")}</h3>
-              </div>
-            </div>
-            <div className="settings-card-body cap-groups-grid">
-              {groups.map(([groupKey, items]) => (
-                <div key={groupKey} className="cap-group">
-                  <h4 className="cap-group-title">{t(groupKey)}</h4>
-                  <div className="cap-kv-list">
-                    {items.map(([key, value]) => (
-                      <div key={key} className="settings-info-strip">
-                        <span className="settings-info-label">{key}</span>
-                        <span className="settings-info-value">{value}</span>
-                      </div>
-                    ))}
+      <section className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-card-title">
+            <Cpu size={18} aria-hidden="true" />
+            <h3>{t("nodeCapacity")}</h3>
+          </div>
+        </div>
+        <div className="settings-card-body cap-groups-grid">
+          {groups.map(([groupKey, items]) => (
+            <div key={groupKey} className="cap-group">
+              <h4 className="cap-group-title">{t(groupKey)}</h4>
+              <div className="cap-kv-list">
+                {items.map(([key, value]) => (
+                  <div key={key} className="settings-info-strip">
+                    <span className="settings-info-label">{key}</span>
+                    <span className="settings-info-value">{value}</span>
                   </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        </>
-      ) : (
-        <section className="settings-card" aria-label={t("doctorTitle")}>
-          <div className="settings-card-header">
-            <div className="settings-card-title">
-              <ShieldCheck size={18} aria-hidden="true" />
-              <div>
-                <h3>{t("doctorTitle")}</h3>
-                <p className="settings-card-desc">{t("licenseNote")}</p>
+                ))}
               </div>
             </div>
-            <button type="button" className="button" disabled={busy} onClick={onDoctor}>
-              {t("runDoctor")}
-            </button>
-          </div>
-          <div className="settings-card-body">
-            {!doctor ? (
-              <p className="settings-card-desc">{t("doctorEmpty")}</p>
-            ) : (
-              <div className="tasks-table-wrap">
-                <table className="tasks-table doctor-table">
-                  <thead>
-                    <tr>
-                      <th>{t("doctorBinary")}</th>
-                      <th>{t("doctorStatus")}</th>
-                      <th>{t("doctorVersion")}</th>
-                      <th>SHA-256</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {doctor.binaries.map((b) => (
-                      <tr key={b.name}>
-                        <td>
-                          <code>{b.name}</code>
-                        </td>
-                        <td>
-                          <span className={"status " + (b.exists && b.checksum_ok ? "status-completed" : "status-failed")}>
-                            {b.exists && b.checksum_ok ? "OK" : "FAIL"}
-                          </span>
-                        </td>
-                        <td>
-                          <code>{b.version_line || "—"}</code>
-                        </td>
-                        <td>
-                          <code>{b.sha256 ? b.sha256.slice(0, 16) + "…" : "—"}</code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

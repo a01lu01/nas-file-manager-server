@@ -14,6 +14,7 @@ import {
 } from "./bridge";
 import { translator } from "./i18n";
 import { applyTheme, initialTheme } from "./model";
+import { defaultDesktopPolicy, loadStoredPolicy, saveStoredPolicy } from "./policy-model";
 import { NoticeBar, Shell } from "./shell";
 import { Dashboard } from "./dashboard";
 import { HistoryPage } from "./history";
@@ -21,11 +22,13 @@ import { HostPage } from "./host";
 import { SettingsPage } from "./settings";
 import type {
   DesktopConfigView,
+  DesktopPolicyValues,
   DoctorReport,
   IntakeMode,
   Locale,
   LogEntry,
   Page,
+  SettingsTab,
   SidecarStatus,
   Theme,
 } from "./types";
@@ -58,8 +61,9 @@ export default function App() {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [theme, setTheme] = useState<Theme>(loadInitialTheme);
   const [page, setPage] = useState<Page>("dashboard");
-  const [hostTab, setHostTab] = useState<"telemetry" | "doctor">("telemetry");
-  const [settingsTab, setSettingsTab] = useState<"conn" | "runtime" | "appearance">("conn");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("connection");
+  const [settingsDialog, setSettingsDialog] = useState<"maintenance" | null>(null);
+  const [policy, setPolicy] = useState<DesktopPolicyValues>(loadStoredPolicy);
   const t = translator(locale);
 
   const [cfg, setCfg] = useState<DesktopConfigView>({
@@ -147,6 +151,18 @@ export default function App() {
     setDirty(true);
   };
 
+  const updatePolicy = (patch: Partial<DesktopPolicyValues>) => {
+    setPolicy((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.cache_hours === 0) {
+        next.reuse = false;
+        next.auto_clean = false;
+      }
+      return next;
+    });
+    setDirty(true);
+  };
+
   const handleParsePair = async (code: string) => {
     setNotice(null);
     const parsed = await parsePairingCode(code);
@@ -195,12 +211,52 @@ export default function App() {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<boolean> => {
     setBusy(true);
     setNotice(null);
     try {
       await persistForm();
+      saveStoredPolicy(policy);
       setNotice({ kind: "ok", text: t("savedOk") });
+      return true;
+    } catch (err) {
+      setNotice({ kind: "err", text: String(err) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDiscard = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      setApiKeyInput("");
+      setPolicy(loadStoredPolicy());
+      await loadCfg();
+    } catch (err) {
+      setNotice({ kind: "err", text: String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const resetCfg: DesktopConfigView = {
+        ...cfg,
+        work_dir: "",
+        threads: 0,
+        quota_gib: 64,
+        auto_start: false,
+      };
+      const resetPolicy = defaultDesktopPolicy();
+      await persistForm({ cfg: resetCfg, apiKey: "" });
+      setPolicy(resetPolicy);
+      saveStoredPolicy(resetPolicy);
+      setNotice({ kind: "ok", text: t("resetSettingsDone") });
     } catch (err) {
       setNotice({ kind: "err", text: String(err) });
     } finally {
@@ -264,8 +320,6 @@ export default function App() {
       if (!report.ok && report.error) {
         setNotice({ kind: "err", text: report.error });
       }
-      setHostTab("doctor");
-      setPage("host");
     } catch (err) {
       setNotice({ kind: "err", text: String(err) });
     } finally {
@@ -282,8 +336,8 @@ export default function App() {
   const running = Boolean(status?.running);
   const nodeName = status?.worker?.activity.node || cfg.node_label || "desktop";
   const runningCount = status?.worker?.activity.running.length ?? 0;
-  const openSettingsConn = () => {
-    setSettingsTab("conn");
+  const openSettings = (openMaintenance = false) => {
+    setSettingsDialog(openMaintenance ? "maintenance" : null);
     setPage("settings");
     window.scrollTo(0, 0);
   };
@@ -292,13 +346,14 @@ export default function App() {
     <Shell
       page={page}
       go={(next) => {
+        if (next !== "settings") setSettingsDialog(null);
         setPage(next);
         window.scrollTo(0, 0);
       }}
       t={t}
       lang={locale}
       serverUrl={cfg.server_url}
-      onOpenConnection={openSettingsConn}
+      onOpenConnection={() => openSettings(false)}
       nodeName={nodeName}
       version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.2.0"}
       status={status}
@@ -327,7 +382,7 @@ export default function App() {
           onQuickPair={handleQuickPairAndStart}
           openHistory={() => setPage("history")}
           openHost={() => setPage("host")}
-          openSettings={openSettingsConn}
+          openSettings={() => openSettings(false)}
         />
       )}
 
@@ -346,22 +401,22 @@ export default function App() {
         <HostPage
           cfg={cfg}
           status={status}
-          doctor={doctor}
-          tab={hostTab}
-          onTab={setHostTab}
           t={t}
           lang={locale}
           busy={busy}
-          onDoctor={() => void handleDoctor()}
+          onOpenSettings={() => openSettings(false)}
+          onOpenMaintenance={() => openSettings(true)}
         />
       )}
 
       {page === "settings" && (
         <SettingsPage
           cfg={cfg}
+          policy={policy}
           apiKeyInput={apiKeyInput}
           dirty={dirty}
           status={status}
+          doctor={doctor}
           tab={settingsTab}
           onTab={setSettingsTab}
           t={t}
@@ -372,6 +427,7 @@ export default function App() {
           setTheme={setTheme}
           busy={busy}
           onUpdateCfg={updateCfg}
+          onUpdatePolicy={updatePolicy}
           onApiKeyChange={(val) => {
             setApiKeyInput(val);
             setDirty(true);
@@ -384,10 +440,12 @@ export default function App() {
             }
           }}
           onChooseWorkDir={() => void handleChooseWorkDir()}
-          onSave={() => void handleSave()}
-          onStart={() => void handleStart()}
-          onStop={() => void handleStop()}
+          onSave={handleSave}
+          onDiscard={() => void handleDiscard()}
+          onResetDefaults={handleResetDefaults}
           onSetIntake={(mode) => void handleSetIntake(mode)}
+          onDoctor={handleDoctor}
+          initialDialog={settingsDialog}
         />
       )}
     </Shell>

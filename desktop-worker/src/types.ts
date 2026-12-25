@@ -2,6 +2,61 @@ export type Locale = "zh-CN" | "zh-TW" | "en";
 export type Page = "dashboard" | "history" | "host" | "settings";
 export type Theme = "light" | "dark";
 export type IntakeMode = "auto" | "manual" | "paused";
+export type SettingsTab = "connection" | "performance" | "storage";
+export type TaskKind =
+  | "verification"
+  | "encoding"
+  | "assessment"
+  | "automatic_encoding"
+  | "preview"
+  | "heif";
+export type HardwareBackend = "videotoolbox" | "nvenc" | "qsv" | "amf";
+export type GpuBackendChoice = "auto" | HardwareBackend;
+export type GpuSpeedPreset = "fast" | "balanced" | "quality";
+
+export interface TimeWindow {
+  start: string;
+  end: string;
+  timezone: string;
+}
+
+export interface DesktopPolicyValues {
+  jobs: TaskKind[];
+  hours: TimeWindow | null;
+  encode_threads: number;
+  max_load: number;
+  memory_gib: number;
+  timeout_s: number;
+  x264: boolean;
+  x265: boolean;
+  gpu_enabled: boolean;
+  gpu_backend: GpuBackendChoice;
+  gpu_device: number;
+  gpu_quality: number;
+  gpu_preset: GpuSpeedPreset;
+  gpu_min_vram_mib: number;
+  gpu_fallback_cpu: boolean;
+  gpu_hours: TimeWindow | null;
+  reserve_gib: number;
+  cache_hours: number;
+  reuse: boolean;
+  auto_clean: boolean;
+  rate_mib_s: number;
+  range_kib: number;
+  gallery_wait_s: number;
+}
+
+export interface DesktopCacheSummary {
+  files: number;
+  bytes: number;
+}
+
+export type DesktopProbeKey = "server" | "disk" | "tools" | "encoders";
+
+export interface DesktopProbeResult {
+  ok: boolean;
+  details?: string[];
+}
 
 export interface DesktopConfigView {
   server_url: string;
@@ -150,6 +205,7 @@ export interface SidecarWorkerStatus {
   cpus: string;
   tool: string;
   encoders: string[];
+  hardware_backends?: HardwareBackend[];
 }
 
 export interface SidecarStatus {

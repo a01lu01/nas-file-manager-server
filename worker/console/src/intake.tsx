@@ -121,23 +121,32 @@ export function IntakePanel({
         </div>
       </div>
       <div className="settings-card-body">
-        <div className="settings-info-strip">
-          <span className="settings-info-label">{t('dispatchMode')}</span>
-          <span className="settings-info-value">{t(protocols[value.protocol])}</span>
+        <dl className="intake-meta-grid">
+          <div className="intake-meta-item">
+            <dt className="intake-meta-label">{t('dispatchMode')}</dt>
+            <dd className="intake-meta-value">{t(protocols[value.protocol])}</dd>
+          </div>
           {value.protocol !== 'legacy' && (
             <>
-              <span className="settings-info-label">{t('nodeStatus')}</span>
-              <span className="settings-info-value">{t(online ? states[value.state] : 'noConnection')}</span>
-              <span className="settings-info-label">{t('lastReport')}</span>
-              <span className="settings-info-value">{stamp(value.lastReport || 0, lang)}</span>
+              <div className="intake-meta-item">
+                <dt className="intake-meta-label">{t('nodeStatus')}</dt>
+                <dd className="intake-meta-value">{t(online ? states[value.state] : 'noConnection')}</dd>
+              </div>
+              <div className="intake-meta-item">
+                <dt className="intake-meta-label">{t('lastReport')}</dt>
+                <dd className="intake-meta-value">{stamp(value.lastReport || 0, lang)}</dd>
+              </div>
               {!!value.interval && (
-                <span className="settings-info-value">
-                  {t('beatPeriod', { seconds: String(value.interval) })}
-                </span>
+                <div className="intake-meta-item">
+                  <dt className="intake-meta-label">{t('reportInterval')}</dt>
+                  <dd className="intake-meta-value">
+                    {t('beatPeriod', { seconds: String(value.interval) })}
+                  </dd>
+                </div>
               )}
             </>
           )}
-        </div>
+        </dl>
         {online && value.reason && <ErrorMessage code={value.reason} t={t} />}
         {value.rejected > 0 && (
           <div role="status" className="settings-card-desc">

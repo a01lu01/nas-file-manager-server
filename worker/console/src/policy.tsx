@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { SlidersHorizontal, Cpu, HardDrive, Wrench, Download } from 'lucide-react'
+import { SlidersHorizontal, Cpu, HardDrive, Wrench, Download, ShieldCheck } from 'lucide-react'
 import { Modal } from '../../../web/src/components'
 import { call, bytes } from './model'
 import { words, type T } from './text'
@@ -27,6 +27,7 @@ interface Props {
   expire: () => void
   refresh: () => void
   children: ReactNode
+  footer?: ReactNode
 }
 function download(p: Policy, checks: Checks) {
   const a = document.createElement('a')
@@ -49,6 +50,7 @@ export function PolicyEditor({
   token,
   online,
   children,
+  footer,
   refresh,
   expire,
 }: Props) {
@@ -65,7 +67,12 @@ export function PolicyEditor({
   const [report, setReport] = useState<Report>()
   if (!policy) {
     if (tab !== 'connection' && loading) return <p role="status">{t('loading')}</p>
-    return <>{children}</>
+    return (
+      <div className="policy-general-layout">
+        <div className="policy-general-cards">{children}</div>
+        {footer}
+      </div>
+    )
   }
   // A late overview must not revert a saved form. A conflicting revision never
   // overwrites an unsaved draft, even during the periodic background refresh.
@@ -147,10 +154,13 @@ export function PolicyEditor({
   }
   function check(probe: keyof Checks) {
     function remember(ok: boolean, details?: string[]) {
-      setReport({
-        revision: p.revision,
-        results: { ...currentReport?.results, [probe]: ok },
-        details: { ...currentReport?.details, [probe]: details?.join(' · ') || '' },
+      setReport((prev) => {
+        const base = prev?.revision === p.revision ? prev : undefined
+        return {
+          revision: p.revision,
+          results: { ...base?.results, [probe]: ok },
+          details: { ...base?.details, [probe]: details?.join(' · ') || '' },
+        }
       })
     }
     void execute(probe, async () => {
@@ -163,11 +173,66 @@ export function PolicyEditor({
       }
     })
   }
+  async function checkAll() {
+    if (disabled || p.pending) return
+    const targets = probes.filter((k) => k !== 'gpu' || p.values.gpu)
+    const results: Checks = { ...currentReport?.results }
+    const details: Partial<Record<keyof Checks, string>> = { ...currentReport?.details }
+    let lastErr = ''
+    fail('')
+    notify('')
+    try {
+      for (const probe of targets) {
+        working(probe)
+        try {
+          const r = await call<{ ok: boolean; details?: string[] }>('settings/checks', token, 'POST', { probe })
+          results[probe] = r.ok
+          details[probe] = r.details?.join(' · ') || ''
+          setReport({ revision: p.revision, results: { ...results }, details: { ...details } })
+        } catch (err) {
+          const code = (err as Error).message
+          if (code === 'session_expired') {
+            expire()
+            return
+          }
+          results[probe] = false
+          details[probe] = ''
+          setReport({ revision: p.revision, results: { ...results }, details: { ...details } })
+          lastErr = Object.hasOwn(words, code) ? code : err instanceof TypeError ? 'offline' : 'worker_error'
+          if (code === 'policy_changed') {
+            refresh()
+            break
+          }
+        }
+      }
+    } finally {
+      working('')
+      if (lastErr) fail(lastErr)
+    }
+  }
   function closeConfirmation() {
     setDialog(dialog?.action === 'reset' ? { action: 'maintenance' } : undefined)
   }
   const status =
     error || problem || (draft ? 'policyDraft' : p.pending ? 'policyPending' : notice || 'policyCurrent')
+  const form = (
+    <form
+      id="policy-form"
+      className="policy-form"
+      onInvalidCapture={(e) => {
+        const group = (e.target as HTMLElement).closest('details')
+        if (group) group.open = true
+      }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (draft && !problem && !disabled) save()
+      }}
+    >
+      <fieldset className="policy-controls" disabled={disabled || p.damaged || stale}>
+        <PolicyFields key={tab} {...{ p, v, edit, t, section }} />
+      </fieldset>
+    </form>
+  )
   return (
     <>
       <div className="policy-navigation">
@@ -211,24 +276,19 @@ export function PolicyEditor({
           {t(p.reason)}
         </div>
       )}
-      {tab === 'connection' && children}
-      <form
-        id="policy-form"
-        onInvalidCapture={(e) => {
-          const group = (e.target as HTMLElement).closest('details')
-          if (group) group.open = true
-        }}
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (draft && !problem && !disabled) save()
-        }}
-      >
-        <fieldset className="policy-controls" disabled={disabled || p.damaged || stale}>
-          <PolicyFields key={tab} {...{ p, v, edit, t, section }} />
-        </fieldset>
-      </form>
+      {tab === 'connection' ? (
+        <div className="policy-general-layout">
+          <div className="policy-general-top">
+            <div className="policy-col policy-general-left">{children}</div>
+            {form}
+          </div>
+          {footer}
+        </div>
+      ) : (
+        form
+      )}
       {tab === 'storage' && (
-        <Card title={t('cleanTitle')} hint={t('cleanHint')}>
+        <Card className="policy-inline-card" title={t('cleanTitle')} hint={t('cleanHint')}>
           <div className="settings-hero-input-row">
             <button
               type="button"
@@ -263,13 +323,17 @@ export function PolicyEditor({
       )}
       {dialog?.action === 'maintenance' && (
         <MaintenanceDialog
-          {...{ p, t, busy, disabled, stale, check, error }}
+          {...{ p, t, busy, disabled, stale, check, checkAll, error }}
           report={currentReport}
           onClose={() => setDialog(undefined)}
           onReset={() => setDialog({ action: 'reset', revision: p.revision })}
         />
       )}
-      <div className="settings-save-bar">
+      <div
+        className={
+          'settings-save-bar' + (error || problem ? ' is-problem' : draft || p.pending ? ' is-dirty' : '')
+        }
+      >
         <div className="settings-save-info" role="status">
           <strong className={error || problem ? 'policy-problem' : ''}>{t(status)}</strong>
           <span>{t('policyApply')}</span>
@@ -344,6 +408,7 @@ interface MaintenanceProps {
   error: string
   report?: Report
   check: (probe: keyof Checks) => void
+  checkAll?: () => void
   onReset: () => void
   onClose: () => void
 }
@@ -357,6 +422,7 @@ export function MaintenanceDialog({
   error,
   report,
   check,
+  checkAll,
   onReset,
   onClose,
 }: MaintenanceProps) {
@@ -374,7 +440,21 @@ export function MaintenanceDialog({
             {t('policyPending')}
           </p>
         )}
-        <Card title={t('probeTitle')} hint={t('probeHint')}>
+        <Card
+          title={t('probeTitle')}
+          hint={t('probeHint')}
+          action={
+            <button
+              type="button"
+              className="primary"
+              disabled={disabled || p.pending}
+              onClick={checkAll}
+            >
+              <ShieldCheck size={15} aria-hidden="true" />
+              {t(probes.some((k) => k === busy) ? 'loading' : 'runAllProbes')}
+            </button>
+          }
+        >
           <div className="settings-toggle-list">
             {probes.map((k) => (
               <div className="settings-toggle-row" key={k}>

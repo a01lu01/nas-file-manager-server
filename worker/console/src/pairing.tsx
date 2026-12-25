@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Check, KeyRound, Link2, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { ErrorMessage, Modal } from '../../../web/src/components'
 import { call, parsePairingUri, type View } from './model'
+import { OpenNAS } from './shell'
 import type { T } from './text'
 
 interface PairingResult {
@@ -234,15 +235,27 @@ export function PairingCard({ view, t, token, online, refresh, expire }: Pairing
           <LockKeyhole size={18} aria-hidden="true" />
           <div>
             <h3>{t('pairConnTitle')}</h3>
-            <p className="settings-card-desc">
-              <code>{serverDisplay}</code>
-            </p>
           </div>
         </div>
         <div className="pair-header-actions">
           <span className={'task-chip ' + (source === 'console' ? 'is-ok' : '')}>
             {t(source === 'console' ? 'pairSourceConsole' : 'pairSourceEnv')}
           </span>
+        </div>
+      </div>
+      <div className="settings-card-body pair-bound-body">
+        <div className="pair-endpoint">
+          <span className="intake-meta-label">{t('pairServerURL')}</span>
+          <code className="pair-endpoint-url">{serverDisplay}</code>
+        </div>
+        {source === 'env' && <p className="settings-card-desc">{t('pairEnvReadonly')}</p>}
+        {notice && (
+          <div className="pair-success" role="status">
+            <Check size={15} aria-hidden="true" />
+            <span>{t(notice)}</span>
+          </div>
+        )}
+        <div className="pair-bound-actions">
           {source === 'console' && (
             <button
               type="button"
@@ -257,19 +270,9 @@ export function PairingCard({ view, t, token, online, refresh, expire }: Pairing
               {t('pairRotateBtn')}
             </button>
           )}
+          {view.home && <OpenNAS home={view.home} t={t} />}
         </div>
       </div>
-      {(source === 'env' || notice) && (
-        <div className="settings-card-body">
-          {source === 'env' && <p className="settings-card-desc">{t('pairEnvReadonly')}</p>}
-          {notice && (
-            <div className="pair-success" role="status">
-              <Check size={15} aria-hidden="true" />
-              <span>{t(notice)}</span>
-            </div>
-          )}
-        </div>
-      )}
       {modalOpen && (
         <Modal title={t('pairRotateTitle')} t={t} onClose={() => setModalOpen(false)}>
           <p className="pair-modal-desc">{t('pairRotateDesc')}</p>

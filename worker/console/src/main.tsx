@@ -206,9 +206,12 @@ function Console() {
     <Shell
       info={info}
       t={t}
+      lang={lang}
+      view={view}
       node={node}
       page={page}
       go={go}
+      onOpenConnection={() => go('settings', 'connection')}
       signOut={() => logout(false)}
       runningCount={view?.running.length ?? 0}
       intake={view?.intake}

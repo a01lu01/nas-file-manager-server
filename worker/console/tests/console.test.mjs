@@ -21,7 +21,7 @@ const bundle = await build({
  import {SettingsPage} from './src/settings'
  import {MaintenanceDialog} from './src/policy'
  export function maintenance(p, lang, overrides={}) {
-  const props={p,t:translator(lang),busy:'',disabled:false,stale:false,error:'',check:()=>{},onReset:()=>{},onClose:()=>{},...overrides}
+  const props={p,t:translator(lang),busy:'',disabled:false,stale:false,error:'',check:()=>{},checkAll:()=>{},onReset:()=>{},onClose:()=>{},...overrides}
   return renderToStaticMarkup(<MaintenanceDialog {...props}/>)
  }
  export function layout(page,view,lib,lang,theme,ssh=true,online=true,linux=false) {
@@ -35,7 +35,7 @@ const bundle = await build({
     page==='node' ? <Node {...props} lib={lib}/> :
     <TaskPage {...props} all={page==='tasks'?()=>{}:undefined}/>
   const navPage = page==='tasks' ? 'dashboard' : page==='node' ? 'host' : page==='profiles' ? 'settings' : page
-  return renderToStaticMarkup(<Shell {...props} node={view.node} paired={view.paired} page={navPage}>{body}</Shell>)
+  return renderToStaticMarkup(<Shell {...props} view={view} node={view.node} intake={view.intake} paired={view.paired} page={navPage} onOpenConnection={()=>{}}>{body}</Shell>)
  }
  import {Profiles} from './src/profiles'
  import {Node} from './src/node'
@@ -230,7 +230,6 @@ test('the console uses the Server styles in cascade order and the same icon', ()
     'sidebar-footer',
     'workspace',
     'main-content',
-    'page-heading',
   ]
   const layout = m.layout('tasks', view, lib, 'zh-CN', 'light')
   for (const name of classes) {
@@ -290,10 +289,10 @@ test('Server language, version, theme toggle and all login paths work in three l
 test('four pages use Server task and settings components with labelled narrow-screen cells', () => {
   const sample = { ...view, running: [{ ...row, state: 'running' }], history: [row] }
   for (const [page, classes] of Object.entries({
-    dashboard: ['tasks-page', 'tasks-hero', 'dash-status-grid', 'dash-card', 'task-row', 'tasks-card', 'tasks-table'],
-    history: ['tasks-toolbar', 'tasks-search-box', 'tasks-table', 'tasks-pagination'],
-    host: ['settings-page', 'settings-hero', 'settings-card', 'settings-info-strip'],
-    settings: ['settings-page', 'settings-hero', 'settings-card'],
+    dashboard: ['tasks-page', 'dash-status-grid', 'dash-card dash-card-btn', 'task-row', 'tasks-card', 'tasks-table'],
+    history: ['console-topbar', 'tasks-toolbar', 'tasks-search-box', 'tasks-table', 'tasks-pagination'],
+    host: ['settings-page', 'console-topbar', 'settings-card', 'settings-info-strip'],
+    settings: ['settings-page', 'settings-card'],
     profiles: [
       'settings-page',
       'settings-hero',
@@ -307,6 +306,8 @@ test('four pages use Server task and settings components with labelled narrow-sc
     for (const name of classes) assert.ok(html.includes('class="' + name + '"'), name)
     assert.equal(html.match(/aria-current="page"/g)?.length, 1)
     assert.ok(!html.includes('style='))
+    assert.ok(!html.includes('class="page-heading"'))
+    if (page !== 'profiles') assert.ok(!html.includes('tasks-hero-refresh'), page + ' omits refresh button')
     if (page === 'settings') {
       assert.ok(html.includes('外观与语言') && html.includes('class="language"') && html.includes('浅色') && html.includes('深色') && html.includes('theme-segment-opt'))
     }
@@ -475,7 +476,7 @@ test('intake controls and managed-only profiles are translated and cannot edit r
    const sample={...view,intake:{mode:'paused',revision:1,state:'ready',protocol:'managed',interval:30,lastReport:1000,rejected:2}}
    const html=m.layout('settings',sample,remote,lang,'dark')
    for(const key of ['localIntake','intakePaused','pausedHint','nodeReady','managedMode'])assert.ok(html.includes(t(key)),key)
-   assert.ok(html.includes(t('beatPeriod',{seconds:'30'})))
+   assert.ok(html.includes('intake-meta-grid') && html.includes(t('reportInterval')) && html.includes(t('beatPeriod',{seconds:'30'})))
    assert.ok(!html.includes(t('duplicate')))
    assert.ok(!html.includes(t('new')))
    const hostHtml=m.layout('host',sample,remote,lang,'light')
@@ -558,7 +559,7 @@ test('console UX enhancements: segmented intake, meter thresholds, grouped capab
   assert.ok(!nodeHtml.includes('style='))
 
   const historyHtml = m.layout('history', richView, lib, 'zh-CN', 'light')
-  assert.ok(historyHtml.includes('原片已更改'), 'history exposes failure reason')
+  assert.ok(!historyHtml.includes('task-reason-hint') && historyHtml.includes('title="原片已更改"'), 'history moves failure reason to tooltip')
   assert.ok(historyHtml.includes('回退 CPU'), 'history exposes fallback chip')
   assert.ok(historyHtml.includes('缓存复用'), 'history exposes reuse chip')
   assert.ok(historyHtml.includes('course-avc'), 'history exposes profile name chip')
@@ -656,10 +657,18 @@ test('4-page IA separation: dashboard summary, host telemetry+presets, settings 
   const remoteLib = { ...lib, remote: true }
 
   const dashHtml = m.layout('dashboard', richView, remoteLib, 'zh-CN', 'light')
-  assert.ok(dashHtml.includes('连接状态') && dashHtml.includes('dash-hero-url'), 'hero shows connection status')
-  assert.ok(!dashHtml.includes('tasks-polling-pill'), 'hero removes redundant online pill')
+  assert.ok(!dashHtml.includes('class="tasks-hero"'), 'dashboard drops top gradient hero card')
+  assert.ok(dashHtml.includes('sidebar-conn-wrap') && dashHtml.includes('sidebar-conn-popover') && dashHtml.includes('sidebar-conn-pop-url'), 'sidebar shows hover connection popover')
+  const connCardSlice = dashHtml.slice(dashHtml.indexOf('class="sidebar-conn-card"'), dashHtml.indexOf('class="sidebar-conn-popover"'))
+  assert.ok(connCardSlice.includes('nav-dot is-ok'), 'healthy connection card dot stays green despite rejected preset')
+  const hostNavSlice = dashHtml.slice(dashHtml.indexOf('<span>本机</span>'), dashHtml.indexOf('<span>设置</span>'))
+  assert.ok(hostNavSlice.includes('nav-dot is-warn'), 'host nav dot keeps amber warning for rejected preset')
+  assert.ok(dashHtml.includes('连接状态') && dashHtml.includes('https://nas.example:5301/nfm-dev') && dashHtml.includes('控制台配对') && dashHtml.includes('每 30 秒'), 'popover includes full connection metadata')
+  assert.ok(!dashHtml.includes('tasks-polling-pill'), 'no redundant online pill')
   assert.ok(dashHtml.includes('dash-alert-bar'), 'rejected preset triggers standalone alert bar')
-  assert.ok(!dashHtml.includes('dash-hero-meta') || dashHtml.includes('控制台配对 · 每 30 秒 · 上次上报'))
+  assert.equal(dashHtml.match(/dash-card-btn/g)?.length, 2, 'hardware and tasks cards are clickable buttons')
+  assert.equal(dashHtml.match(/tasks-toolbar-btn/g)?.length, 1, 'recent history header is clickable button')
+  assert.ok(!dashHtml.includes('dash-card-foot') && !dashHtml.includes('查看全部') && !dashHtml.includes('本机已领取'))
   const cleanDash = m.layout(
     'dashboard',
     { ...richView, intake: { ...richView.intake, rejected: 0 } },
@@ -673,8 +682,8 @@ test('4-page IA separation: dashboard summary, host telemetry+presets, settings 
   assert.equal(m.translator('zh-CN')('history'), '记录')
   assert.equal(dashHtml.match(/class="dash-meter-track"/g)?.length, 4)
   assert.ok(!dashHtml.includes('<linearGradient'), 'horizontal meters use uniform threshold color')
-  assert.ok(dashHtml.includes('dash-meter-row is-warn'), 'CPU 76% row uses warning threshold')
-  assert.ok(dashHtml.includes('dash-meter-row is-danger'), 'GPU 91% row uses danger threshold')
+  assert.ok(dashHtml.includes('dash-meter-row dash-meter-inline is-warn'), 'CPU 76% row uses warning threshold')
+  assert.ok(dashHtml.includes('dash-meter-row dash-meter-inline is-danger'), 'GPU 91% row uses danger threshold')
   assert.ok(dashHtml.includes('task-body'), 'dashboard owns active task progress')
   assert.ok(dashHtml.includes('course-avc'), 'dashboard shows recent history')
   assert.ok(!dashHtml.includes('node-ring'), 'dashboard uses compact bars instead of big rings')
@@ -729,7 +738,7 @@ test('three localized tabs keep related controls together with one shared save a
   const policy = samplePolicy()
   const groups = {
     connection: ['pairConnTitle', 'appearanceTitle', 'policyTasks', 'workHours'],
-    performance: ['policyThreads', 'cpuAdvanced', 'gpuPolicy', 'gpuAdvanced', 'scheduling'],
+    performance: ['policyThreads', 'cpuAdvanced', 'gpuPolicy', 'gpuAdvanced'],
     storage: ['diskPolicy', 'policyTraffic', 'inspectCache'],
   }
   assert.deepEqual(m.tabs, Object.keys(groups))
@@ -751,17 +760,27 @@ test('three localized tabs keep related controls together with one shared save a
         assert.ok(m.words['tab_' + tab] && html.includes(t('tab_' + tab)))
         for (const key of groups[tab]) assert.equal(html.includes(t(key)), tab === section, lang + '/' + section + '/' + key)
       }
-      if (section === 'connection') for (const k of m.kinds) assert.ok(html.includes(t(k)))
+      if (section === 'connection') {
+        for (const k of m.kinds) assert.ok(html.includes(t(k)))
+        assert.ok(html.includes('policy-general-layout') && html.includes('policy-general-top') && html.includes('policy-general-left') && html.includes('settings-appearance-card'))
+        assert.ok(html.includes('pair-endpoint'))
+      }
       if (section === 'performance') {
         assert.ok(html.includes(t('noGPU')) && html.includes('<fieldset disabled=""'))
-        assert.equal(html.match(/<details class="settings-accordion policy-advanced"/g)?.length, 2)
-        assert.ok(!html.includes('policy-advanced" open'))
+        assert.ok(html.includes('policy-split') && !html.includes(t('scheduling')))
+        assert.equal(html.match(/<details class="settings-accordion policy-advanced" open=""/g)?.length, 2)
         for (const key of [...m.tiers, 'custom']) assert.ok(html.includes(t('tier_' + key)))
+      }
+      if (section === 'storage') {
+        assert.ok(html.includes('policy-split') && html.includes('policy-inline-card'))
       }
       const damaged = m.layout('settings', { ...view, policy: { ...policy, damaged: true }, section }, lib, lang, 'light')
       assert.ok(damaged.includes(t('policy_damaged')) && damaged.includes(t('maintenance')))
+      assert.ok(damaged.includes('settings-save-bar is-problem'))
     }
   }
+  const nodeCss = readFileSync(new URL('../src/node.css', import.meta.url), 'utf8')
+  assert.ok(nodeCss.includes('.settings-save-bar.is-dirty') && nodeCss.includes('.settings-save-bar.is-problem') && nodeCss.includes('.policy-general-top') && nodeCss.includes('.policy-controls .settings-grid-two') && nodeCss.includes('.settings-appearance-card .settings-field select.language'))
 })
 test('host shortcuts target the right card and only expand the requested advanced controls', () => {
   const policy = samplePolicy()
@@ -776,13 +795,13 @@ test('host shortcuts target the right card and only expand the requested advance
     assert.match(html, new RegExp('class="settings-tab active"[^>]*>.*?</svg>' + t('tab_' + tab) + '</button>'))
     assert.ok(html.includes('tabindex="-1" aria-label="' + t(card) + '"'))
     const opened = [...html.matchAll(/<details[^>]* open=""[^>]*>(.*?)<\/summary>/g)]
-    assert.equal(opened.length, advanced ? 1 : 0)
-    if (advanced) assert.ok(opened[0][1].includes(t(advanced)))
+    assert.equal(opened.length, advanced ? 2 : 0)
+    if (advanced) assert.ok(opened.some((item) => item[1].includes(t(advanced))))
   }
   const shared = { ...policy, shared: true, coordinator: true, acceleration: true, values: { ...policy.values, coordinate: true, gpu: true } }
   const html = m.layout('settings', { ...view, section: 'performance', policy: shared }, lib, 'zh-CN', 'light')
   assert.ok(html.includes('NUMA 1') && !html.includes(t('processCpu')))
-  for (const k of ['gpuQuality', 'gpuHours', 'minVRAM', 'busyWait', 'coordinate']) assert.ok(html.includes(t(k)))
+  for (const k of ['gpuQuality', 'gpuHours', 'minVRAM', 'busyWait']) assert.ok(html.includes(t(k)))
 })
 test('maintenance keeps five checks, diagnostic export and a separate reset confirmation', () => {
   const policy = samplePolicy()
@@ -791,18 +810,21 @@ test('maintenance keeps five checks, diagnostic export and a separate reset conf
     const html = m.maintenance(policy, lang).replaceAll('&amp;', '&')
     assert.ok(html.includes('<dialog aria-label="' + t('maintenance') + '"'))
     for (const k of ['server', 'disk', 'tools', 'encoders', 'gpu']) assert.ok(html.includes(t('probe_' + k)))
-    assert.ok(html.includes(t('gpuOff')) && html.includes(t('exportChecks')))
+    assert.ok(html.includes(t('gpuOff')) && html.includes(t('exportChecks')) && html.includes(t('runAllProbes')))
     assert.ok(html.includes('aria-haspopup="dialog">' + t('policyReset')))
     assert.ok(!html.includes(t('resetConfirm')) && !html.includes(t('clearCache')) && !html.includes('style='))
     const pending = m.maintenance({ ...policy, pending: true }, lang, { stale: true })
     assert.ok(pending.includes(t('policyPending')))
     assert.equal(pending.match(/<button type="button" class="button" disabled="">/g)?.length, 5)
+    assert.equal(pending.match(/<button type="button" class="primary" disabled="">/g)?.length, 1)
     assert.ok(pending.includes('aria-haspopup="dialog" disabled=""'))
     const report = { revision: policy.revision, results: { server: false, tools: true }, details: { tools: 'ffmpeg' } }
     const failed = m.maintenance(policy, lang, { report, error: 'offline' })
     assert.ok(failed.includes(t('probeFailed')) && failed.includes(t('probePassed') + ' · ffmpeg'))
     assert.ok(failed.includes('role="alert"') && failed.includes(t('offline')))
   }
+  const nodeCss = readFileSync(new URL('../src/node.css', import.meta.url), 'utf8')
+  assert.ok(nodeCss.includes('position: fixed') && nodeCss.includes('.settings-page:has(.settings-save-bar)'))
 })
 test('diagnostic export is an allowlist with no host or credential details',()=>{
  const policy=samplePolicy()

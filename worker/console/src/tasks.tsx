@@ -25,7 +25,7 @@ import {
   type View,
   type Task,
 } from './model'
-import { OpenNAS, Refresh, type Controls } from './shell'
+import { OpenNAS, type Controls } from './shell'
 import { PairingCard } from './pairing'
 import type { T } from './text'
 
@@ -78,10 +78,17 @@ export function Copy({ value, t }: { value: string; t: T }) {
     </span>
   )
 }
-function TaskStatus({ row, t }: { row: Task; t: T }) {
+function TaskStatus({ row, t, showHint = false }: { row: Task; t: T; showHint?: boolean }) {
   const result = row.state === 'decoded' && row.readback ? 'returned' : row.state
   const style = attention(row) ? 'failed' : row.state === 'running' ? 'running' : 'completed'
-  return <span className={'status status-' + style}>{t(result)}</span>
+  return (
+    <span
+      className={'status status-' + style}
+      title={showHint && attention(row) && row.reason ? t(row.reason) : undefined}
+    >
+      {t(result)}
+    </span>
+  )
 }
 function Savings({ row, t }: { row: Task; t: T }) {
   const value = savings(row)
@@ -99,13 +106,11 @@ type Props = { view: View; t: T; lang: string; all?: () => void }
 export function Running({
   view,
   t,
-  home,
   remote = false,
   openNode,
 }: {
   view: Pick<View, 'now' | 'running' | 'intake'>
   t: T
-  home?: string
   remote?: boolean
   openNode?: () => void
 }) {
@@ -117,14 +122,8 @@ export function Running({
           <ListTodo size={17} />
           <div className="tasks-type-meta">
             <strong>{t('current')}</strong>
-            <span className="tasks-path-sub">{t(remote ? 'remoteOnly' : 'localOnly')}</span>
           </div>
         </div>
-        {home && (
-          <div className="tasks-toolbar-actions">
-            <OpenNAS t={t} home={home} />
-          </div>
-        )}
       </div>
       {!view.running.length && (
         <div className="idle-panel">
@@ -359,20 +358,15 @@ export function History({
   return (
     <section className="tasks-card" aria-label={t(all ? 'recent' : 'history')}>
       {all ? (
-        <div className="tasks-toolbar">
+        <button type="button" className="tasks-toolbar tasks-toolbar-btn" onClick={all}>
           <div className="tasks-type-cell">
             <HistoryIcon size={17} />
             <div className="tasks-type-meta">
               <strong>{t('recent')}</strong>
             </div>
           </div>
-          <div className="tasks-toolbar-actions">
-            <button className="button" onClick={all}>
-              {t('all')}
-              <ChevronRight size={15} />
-            </button>
-          </div>
-        </div>
+          <ChevronRight size={16} className="dash-card-chevron" aria-hidden="true" />
+        </button>
       ) : (
         <div className="tasks-toolbar">
           <label className="tasks-filter-field is-search">
@@ -488,12 +482,7 @@ export function History({
                       <span className="tasks-path-main">{row.node}</span>
                     </td>
                     <td data-label={t('result')}>
-                      <div className="task-result-cell">
-                        <TaskStatus row={row} t={t} />
-                        {attention(row) && row.reason && (
-                          <span className="task-reason-hint">{t(row.reason)}</span>
-                        )}
-                      </div>
+                      <TaskStatus row={row} t={t} showHint />
                     </td>
                     <td data-label={t('elapsed')} className="tasks-num-cell">
                       {elapsed((row.ended ?? view.now) - row.started)}
@@ -596,65 +585,48 @@ export function TaskPage(
     : null
   return (
     <section className="tasks-page" aria-label={t(all ? 'tasks' : 'history')}>
-      <div className="tasks-hero">
-        <div className="tasks-hero-intro">
-          <div className="tasks-hero-heading">
-            <Icon size={18} />
-            <h2>{t(all ? 'overview' : 'historyTitle')}</h2>
-          </div>
-          <p className="tasks-hero-desc">
-            {all
-              ? t('tasksNote', { limit: recentLimit }) + (lang === 'en' ? ' ' : '') + t('queue')
-              : t('recordNote')}
-          </p>
-          <div className="tasks-polling-meta">
-            <span className="tasks-polling-pill">
-              <span className={'tasks-polling-dot' + (online ? ' is-live' : '')} />
-              {t(online ? 'online' : 'offline')}
-            </span>
-            {all && intakeLabel && (
-              <button
-                type="button"
-                className={
-                  'tasks-polling-pill intake-pill' +
-                  (view.intake?.mode === 'paused' ? ' is-paused' : '')
-                }
-                onClick={openNode}
-              >
-                {t('quickIntake')} · {intakeLabel}
-              </button>
-            )}
-            <span>
-              {t('updated', { time: new Date(view.now).toLocaleTimeString(lang, { hour12: false }) })}
-            </span>
-          </div>
+      <div className="console-topbar">
+        <div className="console-topbar-main">
+          <Icon size={17} aria-hidden="true" />
+          <strong>{t(all ? 'overview' : 'historyTitle')}</strong>
+          <span className="console-topbar-meta">
+            {t('updated', { time: new Date(view.now).toLocaleTimeString(lang, { hour12: false }) })}
+          </span>
         </div>
-        <div className="tasks-hero-right">
-          <div className="tasks-kpi-grid" role="group" aria-label={t('result')}>
+        <div className="console-topbar-actions">
+          <div className="console-kpi-pills" role="group" aria-label={t('result')}>
             {cards.map(([key, label, style]) => (
               <button
                 key={key}
-                className={'tasks-kpi ' + style + (group === key ? ' is-active' : '')}
+                type="button"
+                className={'console-kpi-pill ' + style + (group === key ? ' is-active' : '')}
                 aria-pressed={group === key}
                 onClick={() => choose(group === key ? 'all' : key)}
               >
-                <span className="tasks-kpi-label" title={t(label)}>
-                  {t(label)}
-                </span>
-                <strong className="tasks-kpi-value">
-                  {records.filter((row) => matchesGroup(row, key)).length}
-                </strong>
+                <span>{t(label)}</span>
+                <strong>{records.filter((row) => matchesGroup(row, key)).length}</strong>
               </button>
             ))}
           </div>
-          <Refresh {...props} />
+          {all && intakeLabel && (
+            <button
+              type="button"
+              className={
+                'tasks-polling-pill intake-pill' +
+                (view.intake?.mode === 'paused' ? ' is-paused' : '')
+              }
+              onClick={openNode}
+            >
+              {t('quickIntake')} · {intakeLabel}
+            </button>
+          )}
         </div>
       </div>
       {all && view.paired === false && (
         <PairingCard view={view} t={t} token={token} online={online} refresh={props.refresh} expire={expire} />
       )}
       {all && (group === 'all' || group === 'active') && (
-        <Running t={t} view={view} home={view.home} openNode={openNode} />
+        <Running t={t} view={view} openNode={openNode} />
       )}
       {group !== 'active' && <History {...props} group={group} reset={() => choose('all')} />}
     </section>

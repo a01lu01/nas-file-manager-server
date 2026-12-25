@@ -14,9 +14,9 @@ export const policyWords: Record<string, [string, string, string]> = {
   gpuAdvanced: ['GPU 高级设置', 'GPU 進階設定', 'Advanced GPU settings'],
   scheduling: ['资源调度', '資源調度', 'Resource scheduling'],
   enableCoordination: [
-    '请先在下方「资源调度」中开启云龙工具集资源协调。',
-    '請先在下方「資源調度」啟用雲龍工具集資源協調。',
-    'Enable Yunlong coordination under Resource scheduling below.',
+    '需在节点部署配置中启用云龙工具集资源协调。',
+    '需在節點部署設定中啟用雲龍工具集資源協調。',
+    'Enable Yunlong resource coordination in the host deployment settings.',
   ],
   policyTasks: ['本机接单范围', '本機接單範圍', 'Local job preferences'],
   tasksHint: [
@@ -301,6 +301,7 @@ export const policyWords: Record<string, [string, string, string]> = {
   policy_device: ['所选显卡不可用', '所選顯示卡無法使用', 'Selected GPU unavailable'],
   policy_identity: ['尚未确认 Server 身份', '尚未確認 Server 身分', 'Server identity unconfirmed'],
   policy_write: ['工作盘读写失败', '工作磁碟讀寫失敗', 'Workspace read/write failed'],
+  runAllProbes: ['一键自检', '一鍵自檢', 'Run all checks'],
   policy_cache_error: [
     '缓存操作未完成，请重新检查空间',
     '快取操作未完成，請重新檢查空間',

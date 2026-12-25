@@ -1,7 +1,7 @@
-import { Activity, AlertTriangle, ChevronRight, Link2, ListTodo } from 'lucide-react'
-import { bytes, meterTone, stamp, type View } from './model'
+import { Activity, AlertTriangle, ChevronRight, ListTodo } from 'lucide-react'
+import { bytes, meterTone, type View } from './model'
 import { counters, displayPercent, nodeList, nodeState, pickNode } from './node-metrics'
-import { OpenNAS, Refresh, type Controls } from './shell'
+import { type Controls } from './shell'
 import { PairingCard } from './pairing'
 import { History, matchesGroup, Running } from './tasks'
 
@@ -18,27 +18,6 @@ type DashboardProps = Controls & {
   openSettings: () => void
 }
 
-function connStatusKey(view: View, online: boolean): { key: string; tone: string } {
-  if (!online) return { key: 'noConnection', tone: 'status-failed' }
-  if (view.paired === false) return { key: 'unpaired', tone: 'status-needs_verification' }
-  const intake = view.intake
-  if (!intake) return { key: 'online', tone: 'status-completed' }
-  switch (intake.state) {
-    case 'ready':
-      return { key: 'nodeReady', tone: 'status-completed' }
-    case 'paused':
-      return { key: 'nodePaused', tone: 'status-needs_verification' }
-    case 'expired':
-      return { key: 'nodeExpired', tone: 'status-failed' }
-    case 'disabled':
-      return { key: 'node_disabled', tone: 'status-failed' }
-    case 'legacy':
-      return { key: 'nodeLegacy', tone: 'status-completed' }
-    default:
-      return { key: 'nodeWaiting', tone: 'status-needs_verification' }
-  }
-}
-
 function MeterBar({
   label,
   value,
@@ -51,11 +30,8 @@ function MeterBar({
   const tone = meterTone(value)
   const width = value === null ? 0 : Math.min(100, Math.max(0, value))
   return (
-    <div className={'dash-meter-row' + (tone ? ' ' + tone : '')}>
-      <div className="dash-meter-head">
-        <span className="dash-meter-label">{label}</span>
-        <span className="dash-meter-value">{displayPercent(value)}</span>
-      </div>
+    <div className={'dash-meter-row dash-meter-inline' + (tone ? ' ' + tone : '')}>
+      <span className="dash-meter-label">{label}</span>
       <svg
         className="dash-meter-track"
         viewBox="0 0 100 6"
@@ -69,20 +45,18 @@ function MeterBar({
       >
         {width > 0 && <rect className="dash-meter-fill" x="0" y="0" width={width} height="6" />}
       </svg>
+      <span className="dash-meter-value">{displayPercent(value)}</span>
     </div>
   )
 }
 
 export function Dashboard(props: DashboardProps) {
-  const { view, lang, t, online, token, expire, refresh, loading, openHistory, openHost, openSettings } =
-    props
+  const { view, lang, t, online, token, expire, refresh, openHistory, openHost, openSettings } = props
   const nodes = nodeList(view)
   const localNode = pickNode(nodes, 'local')
   const hostState = nodeState(localNode, online, view.now)
   const hostLive = hostState === 'availableNode'
   const metrics = counters(localNode)
-  const conn = connStatusKey(view, online)
-  const serverText = (view.serverURL || view.home || '').replace(/\/+$/, '')
   const gpuName = localNode.system.adapters?.[0]?.name
   const records = [...view.running, ...view.history.slice(0, recentLimit)]
   const activeCount = records.filter((r) => matchesGroup(r, 'active')).length
@@ -95,41 +69,6 @@ export function Dashboard(props: DashboardProps) {
 
   return (
     <section className="tasks-page" aria-label={t('dashboard')}>
-      <div className="tasks-hero">
-        <div className="tasks-hero-intro">
-          <div className="tasks-hero-heading">
-            <Link2 size={18} aria-hidden="true" />
-            <h2>{t('dashConn')}</h2>
-            <span className={'status ' + conn.tone}>{t(conn.key)}</span>
-            <span className="dash-hero-host">· {view.node}</span>
-          </div>
-          <div className="dash-hero-conn">
-            <code className="dash-hero-url">{serverText || '—'}</code>
-          </div>
-          <p className="dash-hero-meta">
-            {[
-              view.pairingSource === 'console'
-                ? t('pairSourceConsole')
-                : view.pairingSource === 'env'
-                  ? t('pairSourceEnv')
-                  : '',
-              view.intake?.interval ? t('beatPeriod', { seconds: String(view.intake.interval) }) : '',
-              t('lastReport') + ' ' + stamp(view.intake?.lastReport || view.lastNAS || 0, lang),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
-        </div>
-        <div className="tasks-hero-right dash-hero-actions">
-          <button type="button" className="button" onClick={openSettings}>
-            {t('dashManageConn')}
-            <ChevronRight size={14} aria-hidden="true" />
-          </button>
-          <Refresh t={t} loading={loading} refresh={refresh} />
-          <OpenNAS home={view.home} t={t} />
-        </div>
-      </div>
-
       {(view.intake?.rejected ?? 0) > 0 && (
         <div className="dash-alert-bar" role="status">
           <div className="dash-alert-content">
@@ -148,19 +87,22 @@ export function Dashboard(props: DashboardProps) {
       )}
 
       <div className="dash-status-grid" aria-label={t('dashboardOverview')}>
-        <section className="dash-card">
+        <button type="button" className="dash-card dash-card-btn" onClick={openHost}>
           <div className="dash-card-head">
             <div className="dash-card-title">
               <Activity size={16} aria-hidden="true" />
-              <h3>{t('dashHardware')}</h3>
+              <span className="dash-card-heading">{t('dashHardware')}</span>
             </div>
-            <span
-              className={
-                'status ' + (hostLive ? 'status-completed' : 'status-needs_verification')
-              }
-            >
-              {t(hostState)}
-            </span>
+            <div className="dash-card-head-right">
+              <span
+                className={
+                  'status ' + (hostLive ? 'status-completed' : 'status-needs_verification')
+                }
+              >
+                {t(hostState)}
+              </span>
+              <ChevronRight size={15} className="dash-card-chevron" aria-hidden="true" />
+            </div>
           </div>
           <div className="dash-card-body">
             <MeterBar
@@ -186,34 +128,31 @@ export function Dashboard(props: DashboardProps) {
               detail={hostLive ? bytes(localNode.used) + ' / ' + bytes(localNode.quota) : undefined}
             />
           </div>
-          <div className="dash-card-foot">
-            <button type="button" className="button" onClick={openHost}>
-              {t('dashViewHost')}
-              <ChevronRight size={14} aria-hidden="true" />
-            </button>
-          </div>
-        </section>
+        </button>
 
-        <section className="dash-card">
+        <button type="button" className="dash-card dash-card-btn" onClick={openSettings}>
           <div className="dash-card-head">
             <div className="dash-card-title">
               <ListTodo size={16} aria-hidden="true" />
-              <h3>{t('dashTasks')}</h3>
+              <span className="dash-card-heading">{t('dashTasks')}</span>
             </div>
-            {intakeLabel && (
-              <span
-                className={
-                  'status ' +
-                  (intakeMode === 'paused'
-                    ? 'status-needs_verification'
-                    : intakeMode === 'manual'
-                      ? 'status-running'
-                      : 'status-completed')
-                }
-              >
-                {intakeLabel}
-              </span>
-            )}
+            <div className="dash-card-head-right">
+              {intakeLabel && (
+                <span
+                  className={
+                    'status ' +
+                    (intakeMode === 'paused'
+                      ? 'status-needs_verification'
+                      : intakeMode === 'manual'
+                        ? 'status-running'
+                        : 'status-completed')
+                  }
+                >
+                  {intakeLabel}
+                </span>
+              )}
+              <ChevronRight size={15} className="dash-card-chevron" aria-hidden="true" />
+            </div>
           </div>
           <div className="dash-card-body">
             <div className="dash-slot-line">
@@ -237,16 +176,10 @@ export function Dashboard(props: DashboardProps) {
               </div>
             </div>
           </div>
-          <div className="dash-card-foot">
-            <button type="button" className="button" onClick={openSettings}>
-              {t('openNode')}
-              <ChevronRight size={14} aria-hidden="true" />
-            </button>
-          </div>
-        </section>
+        </button>
       </div>
 
-      <Running t={t} view={view} home={view.home} openNode={openSettings} />
+      <Running t={t} view={view} openNode={openSettings} />
       <History view={view} t={t} lang={lang} all={openHistory} />
     </section>
   )

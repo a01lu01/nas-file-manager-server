@@ -31,15 +31,19 @@ export function Card({
   hint,
   children,
   target,
+  className,
+  action,
 }: {
   title: string
   hint?: string
   children: ReactNode
   target?: boolean
+  className?: string
+  action?: ReactNode
 }) {
   return (
     <section
-      className="settings-card"
+      className={'settings-card' + (className ? ' ' + className : '')}
       ref={target ? revealCard : undefined}
       tabIndex={target ? -1 : undefined}
       aria-label={target ? title : undefined}
@@ -51,6 +55,7 @@ export function Card({
             {hint && <p className="settings-card-desc">{hint}</p>}
           </div>
         </div>
+        {action}
       </div>
       <div className="settings-card-body">{children}</div>
     </section>
@@ -234,7 +239,7 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
   if (tab === 'performance') {
     const activeTier = selectedTier(v, limit)
     return (
-      <>
+      <div className="policy-split">
         <Card
           target={section === 'compute'}
           title={t('policyThreads')}
@@ -260,7 +265,7 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
             {number('maxLoad', 'loadCap', 0, 100, '%', 1, 1, t('loadHint'))}
             {number('memory', 'memoryReserve', 0, 1024, 'GiB', GiB, 'any')}
           </div>
-          <Advanced title={t('cpuAdvanced')} expanded={section === 'compute'}>
+          <Advanced title={t('cpuAdvanced')} expanded={true}>
             <div className="settings-grid-two">
               {number('timeout', 'decodeTimeout', 30, 86400, 's')}
               {p.shared ? (
@@ -333,7 +338,7 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
               {number('cq', 'gpuQuality', 1, 51, 'CQ', 1, 'any')}
             </div>
           </fieldset>
-          <Advanced title={t('gpuAdvanced')} expanded={section === 'acceleration'}>
+          <Advanced title={t('gpuAdvanced')} expanded={true}>
             <fieldset disabled={!v.gpu} className="policy-controls">
               <div className="settings-grid-two">
                 <label className="settings-field">
@@ -359,20 +364,11 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
             </fieldset>
           </Advanced>
         </Card>
-        <Card title={t('scheduling')}>
-          <Toggle
-            label={t('coordinate')}
-            value={v.coordinate}
-            disabled={!p.coordinator}
-            hint={!p.coordinator ? t('noCoordinator') : t('coordinateHint')}
-            change={(on) => edit({ coordinate: on, gpu: on && v.gpu })}
-          />
-        </Card>
-      </>
+      </div>
     )
   }
   return (
-    <>
+    <div className="policy-split">
       <Card title={t('diskPolicy')} hint={t('diskHint')}>
         <div className="settings-grid-two">
           <label className="settings-field">
@@ -413,22 +409,22 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
           {number('rate', 'transferRate', 1, 256, 'MiB/s', MiB, 'any')}
           {number('range', 'blockSize', 256, 8192, 'KiB', 1024, 'any')}
           {number('galleryWait', 'pollTime', 0, 10, 's', 1, 1, t('pollHint'))}
-          <div className="settings-hero-input-row">
-            <button type="button" className="button" onClick={() => edit({ galleryWait: 8 })}>
-              {t('quickGallery')}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() =>
-                edit({ rate: p.defaults.rate, range: p.defaults.range, galleryWait: p.defaults.galleryWait })
-              }
-            >
-              {t('trafficDefault', { rate: bytes(p.defaults.rate) })}
-            </button>
-          </div>
+        </div>
+        <div className="settings-hero-input-row policy-quick-actions">
+          <button type="button" className="button" onClick={() => edit({ galleryWait: 8 })}>
+            {t('quickGallery')}
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() =>
+              edit({ rate: p.defaults.rate, range: p.defaults.range, galleryWait: p.defaults.galleryWait })
+            }
+          >
+            {t('trafficDefault', { rate: bytes(p.defaults.rate) })}
+          </button>
         </div>
       </Card>
-    </>
+    </div>
   )
 }

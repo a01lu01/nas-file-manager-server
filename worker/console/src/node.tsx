@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Activity, Check, Cpu, Server, SlidersHorizontal } from 'lucide-react'
 import { bytes, meterTone, stamp, type Library, type NodeSnapshot, type View } from './model'
 import { counters, displayPercent, nodeList, nodeState, pickAdapter, pickNode } from './node-metrics'
-import { Refresh, OpenNAS, type Controls } from './shell'
+import { OpenNAS, type Controls } from './shell'
 import { Copy, Running } from './tasks'
 import type { T } from './text'
 import type { Section } from './policy-model'
@@ -413,7 +413,7 @@ function ManagedPresets({
   )
 }
 
-export function Node({ configure, view, lib, t, lang, refresh, loading, online }: NodeProps) {
+export function Node({ configure, view, lib, t, lang, online }: NodeProps) {
   const [picked, choose] = useState('local')
   const nodes = nodeList(view)
   const node = pickNode(nodes, picked)
@@ -425,35 +425,33 @@ export function Node({ configure, view, lib, t, lang, refresh, loading, online }
       {nodes.length > 1 && (
         <Compare nodes={nodes} selected={node.id} choose={choose} t={t} online={online} now={view.now} />
       )}
-      <section className="settings-hero">
-        <div className="settings-hero-intro">
-          <div className="settings-hero-heading">
-            <Server size={18} aria-hidden="true" />
-            <h2 className="node-hostname">{node.node}</h2>
-            {local && <span className="status">{t('host')}</span>}
-            <Availability state={state} t={t} />
-          </div>
-          {live && (
-            <p className="settings-hero-desc">
-              {t('usedSlots')} {node.running.length} / {node.capacity}
-            </p>
-          )}
-          <div className="settings-hero-active">
-            <span>{t(local ? 'lastNAS' : 'lastSample')}</span>
-            <code>{stamp(local ? view.lastNAS : (node.system.sampledAt ?? 0), lang)}</code>
-          </div>
+      <div className="console-topbar">
+        <div className="console-topbar-main">
+          <Server size={17} aria-hidden="true" />
+          <strong className="node-hostname">{node.node}</strong>
+          {local && <span className="status">{t('host')}</span>}
+          <Availability state={state} t={t} />
+          <span className="console-topbar-meta">
+            {[
+              live ? t('usedSlots') + ' ' + node.running.length + ' / ' + node.capacity : '',
+              t(local ? 'lastNAS' : 'lastSample') +
+                ' ' +
+                stamp(local ? view.lastNAS : (node.system.sampledAt ?? 0), lang),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </div>
-        <div className="settings-hero-input-row">
+        <div className="console-topbar-actions">
           {local && configure && (
             <button type="button" className="button" onClick={() => configure('connection')}>
               <SlidersHorizontal size={15} aria-hidden="true" />
               {t('policyConfigure')}
             </button>
           )}
-          <Refresh {...{ t, loading, refresh }} />
           <OpenNAS home={view.home} t={t} />
         </div>
-      </section>
+      </div>
       {live && (
         <>
           <Resources key={node.id} node={node} t={t} lang={lang} />

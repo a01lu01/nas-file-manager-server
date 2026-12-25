@@ -4,6 +4,7 @@ import {
   ExternalLink,
   History,
   LayoutDashboard,
+  Link2,
   LoaderCircle,
   LockKeyhole,
   LogOut,
@@ -14,7 +15,7 @@ import {
 import { LanguageSelect, ThemeToggle, ErrorMessage } from '../../../web/src/components'
 import { formatServerVersion } from '../../../web/src/brand'
 import type { Theme } from '../../../web/src/theme'
-import type { Info, Intake, Page } from './model'
+import { stamp, type Info, type Intake, type Page, type View } from './model'
 import type { Language, T } from './text'
 
 const tabs = {
@@ -22,6 +23,27 @@ const tabs = {
   history: History,
   host: Server,
   settings: Settings,
+}
+
+export function connStatusKey(view: View | undefined, online: boolean): { key: string; tone: string } {
+  if (!online) return { key: 'noConnection', tone: 'status-failed' }
+  if (view?.paired === false) return { key: 'unpaired', tone: 'status-needs_verification' }
+  const intake = view?.intake
+  if (!intake) return { key: 'online', tone: 'status-completed' }
+  switch (intake.state) {
+    case 'ready':
+      return { key: 'nodeReady', tone: 'status-completed' }
+    case 'paused':
+      return { key: 'nodePaused', tone: 'status-needs_verification' }
+    case 'expired':
+      return { key: 'nodeExpired', tone: 'status-failed' }
+    case 'disabled':
+      return { key: 'node_disabled', tone: 'status-failed' }
+    case 'legacy':
+      return { key: 'nodeLegacy', tone: 'status-completed' }
+    default:
+      return { key: 'nodeWaiting', tone: 'status-needs_verification' }
+  }
 }
 
 interface Common {
@@ -34,12 +56,15 @@ interface Common {
 }
 interface Frame extends Pick<Common, 'info' | 't'> {
   page: Page
+  lang: string
+  view?: View
   node?: string
   runningCount?: number
   intake?: Intake
   paired?: boolean
   online?: boolean
   go: (page: Page) => void
+  onOpenConnection?: () => void
   signOut: () => void
   children: ReactNode
 }
@@ -73,7 +98,22 @@ function Preferences({ t, lang, language, theme, toggleTheme }: Common) {
 }
 
 export function Shell(props: Frame) {
-  const { page, go, node, runningCount = 0, intake, paired, online = true, signOut, t, children } = props
+  const {
+    page,
+    lang,
+    view,
+    info,
+    go,
+    onOpenConnection,
+    node,
+    runningCount = 0,
+    intake,
+    paired,
+    online = true,
+    signOut,
+    t,
+    children,
+  } = props
   const dotTone = !online
     ? 'is-danger'
     : paired === false
@@ -85,6 +125,33 @@ export function Shell(props: Frame) {
           : intake.state === 'disabled' || intake.state === 'expired'
             ? 'is-danger'
             : 'is-ok'
+  const conn = connStatusKey(view, online)
+  const connDot =
+    conn.tone === 'status-completed'
+      ? 'is-ok'
+      : conn.tone === 'status-failed'
+        ? 'is-danger'
+        : 'is-warn'
+  const serverText = (view?.serverURL || info?.serverURL || view?.home || '').replace(/\/+$/, '')
+  const intakeLabel =
+    paired === false
+      ? t('unpaired')
+      : intake
+        ? t(
+            intake.mode === 'paused'
+              ? 'intakePaused'
+              : intake.mode === 'manual'
+                ? 'intakeManual'
+                : 'intakeAuto',
+          )
+        : ''
+  const sourceKey =
+    (view?.pairingSource || info?.pairingSource) === 'console'
+      ? 'pairSourceConsole'
+      : (view?.pairingSource || info?.pairingSource) === 'env'
+        ? 'pairSourceEnv'
+        : ''
+  const lastReportTs = view?.intake?.lastReport || view?.lastNAS || 0
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -115,20 +182,77 @@ export function Shell(props: Frame) {
           })}
         </nav>
         <div className="sidebar-footer">
-          <span>{node}</span>
-          {paired === false ? (
-            <span className="nav-intake-hint">{t('unpaired')}</span>
-          ) : intake ? (
-            <span className="nav-intake-hint">
-              {t(
-                intake.mode === 'paused'
-                  ? 'intakePaused'
-                  : intake.mode === 'manual'
-                    ? 'intakeManual'
-                    : 'intakeAuto',
+          <div className="sidebar-conn-wrap">
+            <button
+              type="button"
+              className="sidebar-conn-card"
+              onClick={onOpenConnection ?? (() => go('settings'))}
+            >
+              <div className="sidebar-conn-row">
+                <span className={'nav-dot ' + connDot} aria-hidden="true" />
+                <span className="sidebar-conn-title">{t(conn.key)}</span>
+                <ChevronRight size={13} className="sidebar-conn-chevron" aria-hidden="true" />
+              </div>
+              {(node || intakeLabel) && (
+                <span className="sidebar-conn-sub">
+                  {[node, intakeLabel].filter(Boolean).join(' · ')}
+                </span>
               )}
-            </span>
-          ) : null}
+            </button>
+            <div className="sidebar-conn-popover" role="region" aria-label={t('dashConn')}>
+              <div className="sidebar-conn-pop-head">
+                <span className="sidebar-conn-pop-title">
+                  <Link2 size={14} aria-hidden="true" />
+                  <strong>{t('dashConn')}</strong>
+                </span>
+                <span className={'status ' + conn.tone}>{t(conn.key)}</span>
+              </div>
+              <code className="sidebar-conn-pop-url">{serverText || '—'}</code>
+              <dl className="sidebar-conn-pop-grid">
+                <div>
+                  <dt>{t('node')}</dt>
+                  <dd>{node || '—'}</dd>
+                </div>
+                <div>
+                  <dt>{t('pairingSource')}</dt>
+                  <dd>{sourceKey ? t(sourceKey) : '—'}</dd>
+                </div>
+                <div>
+                  <dt>{t('reportInterval')}</dt>
+                  <dd>
+                    {view?.intake?.interval
+                      ? t('beatPeriod', { seconds: String(view.intake.interval) })
+                      : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t('lastReport')}</dt>
+                  <dd>{lastReportTs ? stamp(lastReportTs, lang) : '—'}</dd>
+                </div>
+              </dl>
+              <div className="sidebar-conn-pop-actions">
+                <button
+                  type="button"
+                  className="sidebar-conn-pop-foot"
+                  onClick={onOpenConnection ?? (() => go('settings'))}
+                >
+                  <span>{t('connOpenSettings')}</span>
+                  <ChevronRight size={13} aria-hidden="true" />
+                </button>
+                {view?.home?.startsWith('https://') && (
+                  <a
+                    className="sidebar-conn-pop-nas"
+                    href={view.home}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    <ExternalLink size={12} aria-hidden="true" />
+                    <span>{t('nas')}</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          </div>
           <button className="text-button" onClick={signOut} aria-label={t('logout')}>
             <LogOut size={17} />
             {t('logout')}
@@ -136,12 +260,7 @@ export function Shell(props: Frame) {
         </div>
       </aside>
       <div className="workspace">
-        <main className="main-content">
-          <header className="page-heading">
-            <h1>{t(page)}</h1>
-          </header>
-          {children}
-        </main>
+        <main className="main-content">{children}</main>
       </div>
     </div>
   )

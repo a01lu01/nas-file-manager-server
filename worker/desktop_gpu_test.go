@@ -130,7 +130,7 @@ func TestLinuxGPUDualModeValidationAndPolicyView(t *testing.T) {
 	wSched := testNodeWork(t, "managed")
 	wSched.node.nvenc = true
 	cq := 34.5
-	wSched.c.Shared = &sharedResources{GPUFFmpeg: "/usr/bin/ffmpeg", GPUPreset: "p5", GPUCQ: &cq, GPUHold: 900}
+	wSched.c.Shared = &resourceSettings{GPUFFmpeg: "/usr/bin/ffmpeg", GPUPreset: "p5", GPUCQ: &cq, GPUHold: 900}
 	wSched.shared = &sharedScheduler{client: &resourceClient{}}
 	if err := wSched.loadPolicy(); err != nil {
 		t.Fatal(err)

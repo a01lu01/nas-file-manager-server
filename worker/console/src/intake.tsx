@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Radio } from 'lucide-react'
 import { ErrorMessage } from '../../../web/src/components'
 import { call, stamp, type Intake, type IntakeMode } from './model'
+import { HintTip } from './policy-fields'
 import type { T } from './text'
 
 const modes: Record<IntakeMode, string> = {
@@ -83,16 +84,19 @@ export function IntakePanel({
         <div className="settings-card-title">
           <Radio size={18} aria-hidden="true" />
           <div>
-            <h3>{t('localIntake')}</h3>
-            <p className="settings-card-desc">
-              {t(
-                current.mode === 'paused'
-                  ? 'pausedHint'
-                  : current.mode === 'manual'
-                    ? 'manualHint'
-                    : 'automaticHint',
-              )}
-            </p>
+            <h3>
+              {t('localIntake')}
+              <HintTip
+                align="start"
+                text={t(
+                  current.mode === 'paused'
+                    ? 'pausedHint'
+                    : current.mode === 'manual'
+                      ? 'manualHint'
+                      : 'automaticHint',
+                )}
+              />
+            </h3>
           </div>
         </div>
         <div

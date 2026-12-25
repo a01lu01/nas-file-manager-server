@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Check, KeyRound, Link2, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { ErrorMessage, Modal } from '../../../web/src/components'
 import { call, parsePairingUri, type View } from './model'
+import { HintTip } from './policy-fields'
 import { OpenNAS } from './shell'
 import type { T } from './text'
 
@@ -204,8 +205,10 @@ export function PairingCard({ view, t, token, online, refresh, expire }: Pairing
           <div className="settings-card-title">
             <Link2 size={18} aria-hidden="true" />
             <div>
-              <h3>{t('pairTitle')}</h3>
-              <p className="settings-card-desc">{t('pairDesc')}</p>
+              <h3>
+                {t('pairTitle')}
+                <HintTip text={t('pairDesc')} align="start" />
+              </h3>
             </div>
           </div>
           <span className="status status-needs_verification">{t('unpaired')}</span>

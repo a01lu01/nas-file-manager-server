@@ -3,7 +3,7 @@ import { SlidersHorizontal, Cpu, HardDrive, Wrench, Download, ShieldCheck } from
 import { Modal } from '../../../web/src/components'
 import { call, bytes } from './model'
 import { words, type T } from './text'
-import { Card, PolicyFields } from './policy-fields'
+import { Card, HintTip, PolicyFields } from './policy-fields'
 import {
   tabs,
   tabFor,
@@ -335,8 +335,10 @@ export function PolicyEditor({
         }
       >
         <div className="settings-save-info" role="status">
-          <strong className={error || problem ? 'policy-problem' : ''}>{t(status)}</strong>
-          <span>{t('policyApply')}</span>
+          <div className="settings-save-info-row">
+            <strong className={error || problem ? 'policy-problem' : ''}>{t(status)}</strong>
+            <HintTip text={t('policyApply')} align="start" />
+          </div>
         </div>
         <div className="settings-save-actions">
           {draft && (
@@ -441,6 +443,7 @@ export function MaintenanceDialog({
           </p>
         )}
         <Card
+          tipDown
           title={t('probeTitle')}
           hint={t('probeHint')}
           action={
@@ -488,10 +491,10 @@ export function MaintenanceDialog({
               <Download size={15} aria-hidden="true" />
               {t('exportChecks')}
             </button>
-            <small className="settings-card-desc">{t('reportHint')}</small>
+            <HintTip text={t('reportHint')} />
           </div>
         </Card>
-        <Card title={t('policyReset')} hint={t('resetHint')}>
+        <Card tipDown title={t('policyReset')} hint={t('resetHint')}>
           <div>
             <button
               type="button"

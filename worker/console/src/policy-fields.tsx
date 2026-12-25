@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, HelpCircle } from 'lucide-react'
 import type { T } from './text'
 import { bytes } from './model'
 import {
@@ -26,6 +26,38 @@ function revealCard(card: HTMLElement | null) {
   card.scrollIntoView({ block: 'start' })
 }
 
+export function HintTip({
+  text,
+  align = 'center',
+  down = false,
+}: {
+  text: string
+  align?: 'center' | 'start' | 'end'
+  down?: boolean
+}) {
+  const cls =
+    'hint-tip' +
+    (align === 'start' ? ' is-start' : align === 'end' ? ' is-end' : '') +
+    (down ? ' is-down' : '')
+  return (
+    <span
+      className={cls}
+      tabIndex={0}
+      role="note"
+      aria-label={text}
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }}
+    >
+      <HelpCircle size={13} aria-hidden="true" />
+      <span className="hint-tip-bubble" role="tooltip">
+        {text}
+      </span>
+    </span>
+  )
+}
+
 export function Card({
   title,
   hint,
@@ -33,6 +65,7 @@ export function Card({
   target,
   className,
   action,
+  tipDown = false,
 }: {
   title: string
   hint?: string
@@ -40,6 +73,7 @@ export function Card({
   target?: boolean
   className?: string
   action?: ReactNode
+  tipDown?: boolean
 }) {
   return (
     <section
@@ -51,8 +85,10 @@ export function Card({
       <div className="settings-card-header">
         <div className="settings-card-title">
           <div>
-            <h3>{title}</h3>
-            {hint && <p className="settings-card-desc">{hint}</p>}
+            <h3>
+              {title}
+              {hint && <HintTip text={hint} align="start" down={tipDown} />}
+            </h3>
           </div>
         </div>
         {action}
@@ -79,12 +115,14 @@ function Advanced({ title, expanded, children }: { title: string; expanded: bool
 function Toggle({
   label,
   hint,
+  status,
   value,
   disabled,
   change,
 }: {
   label: string
   hint?: string
+  status?: string
   value: boolean
   disabled?: boolean
   change: (on: boolean) => void
@@ -92,8 +130,11 @@ function Toggle({
   return (
     <label className="settings-toggle-row">
       <span className="settings-toggle-text">
-        <strong>{label}</strong>
-        {hint && <span>{hint}</span>}
+        <strong className="hint-label">
+          <span>{label}</span>
+          {hint && <HintTip text={hint} align="start" />}
+        </strong>
+        {status && <span>{status}</span>}
       </span>
       <span className="settings-switch">
         <input
@@ -170,9 +211,12 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
     hint = '',
   ) => (
     <label className="settings-field">
-      <span>
-        {t(label)}
-        {unit && ' · ' + unit}
+      <span className="hint-label">
+        <span>
+          {t(label)}
+          {unit && ' · ' + unit}
+        </span>
+        {hint && <HintTip text={hint} align="start" />}
       </span>
       <input
         type="number"
@@ -186,19 +230,21 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
           edit({ [key]: factor > 1 ? Math.round(raw * factor) : raw })
         }}
       />
-      {hint && <small className="settings-card-desc">{hint}</small>}
     </label>
   )
   if (tab === 'connection')
     return (
-      <Card title={t('policyTasks')} hint={t('tasksHint')}>
+      <Card title={t('policyTasks')} hint={!p.filter ? t('tasksHint') + ' ' + t('filterHint') : t('tasksHint')}>
         <div className="settings-grid-two">
           <label className="settings-field">
             <span>{t('alias')}</span>
             <input value={v.name} maxLength={120} required onChange={(e) => edit({ name: e.target.value })} />
           </label>
           <label className="settings-field">
-            <span>{t('slots')}</span>
+            <span className="hint-label">
+              <span>{t('slots')}</span>
+              {!p.shared && <HintTip text={t('noShared')} align="start" />}
+            </span>
             <select
               disabled={!p.shared}
               value={v.slots}
@@ -207,13 +253,12 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
               <option value="1">1</option>
               {p.shared && <option value="2">2</option>}
             </select>
-            {!p.shared && <small className="settings-card-desc">{t('noShared')}</small>}
           </label>
         </div>
         <div className="settings-grid-two">
           {kinds.map((k) => {
             const unsupported = k === 'heif' && !p.heif
-            const hint = unsupported
+            const status = unsupported
               ? 'noTool'
               : p.grant === null
                 ? 'grantUnknown'
@@ -226,13 +271,12 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
                 label={t(k)}
                 disabled={unsupported}
                 value={!unsupported && v.jobs.includes(k)}
-                hint={t(hint)}
+                status={t(status)}
                 change={(on) => edit({ jobs: updateKinds(v.jobs, k, on) })}
               />
             )
           })}
         </div>
-        {!p.filter && <p className="settings-card-desc">{t('filterHint')}</p>}
         <Schedule t={t} label={t('workHours')} value={v.hours} change={(hours) => edit({ hours })} />
       </Card>
     )
@@ -279,7 +323,10 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
                 </label>
               ) : (
                 <label className="settings-field">
-                  <span>{t('processCpu')}</span>
+                  <span className="hint-label">
+                    <span>{t('processCpu')}</span>
+                    <HintTip text={t('cpuHint', { set: p.cpuList })} align="start" />
+                  </span>
                   <input
                     maxLength={256}
                     placeholder={p.cpuList}
@@ -287,13 +334,12 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
                     value={v.cpuSet}
                     onChange={(e) => edit({ cpuSet: e.target.value })}
                   />
-                  <small className="settings-card-desc">{t('cpuHint', { set: p.cpuList })}</small>
                 </label>
               )}
             </div>
-            <div>
+            <div className="hint-label">
               <strong>{t('encoder')}</strong>
-              <p className="settings-card-desc">{t('codecHint')}</p>
+              <HintTip text={t('codecHint')} align="start" />
             </div>
             <div className="settings-grid-two">
               {(['x264', 'x265'] as const).map((k) => (
@@ -302,7 +348,7 @@ export function PolicyFields({ t, v, p, edit, section }: EditProps) {
                   label={k === 'x264' ? 'H.264 · libx264' : 'H.265 · libx265'}
                   disabled={!p.encoders.includes('lib' + k)}
                   value={p.encoders.includes('lib' + k) && v[k]}
-                  hint={t(p.encoders.includes('lib' + k) ? 'enabled' : 'noTool')}
+                  status={t(p.encoders.includes('lib' + k) ? 'enabled' : 'noTool')}
                   change={(on) => edit({ [k]: on })}
                 />
               ))}

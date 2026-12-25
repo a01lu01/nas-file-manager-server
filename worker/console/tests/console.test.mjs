@@ -754,6 +754,7 @@ test('three localized tabs keep related controls together with one shared save a
       assert.equal(html.match(/class="settings-tab active" aria-pressed="true"/g)?.length, 1)
       assert.equal(html.match(/form="policy-form"/g)?.length, 1)
       assert.ok(html.includes(t('policySave')) && html.includes(t('maintenance')))
+      assert.ok(html.includes('hint-tip') && html.includes('role="tooltip"'))
       assert.ok(!html.includes('style=') && !html.includes('undefined'))
       assert.ok(!html.includes(t('probeTitle')) && !html.includes(t('exportChecks')) && !html.includes(t('policyReset')))
       for (const tab of m.tabs) {
@@ -824,7 +825,7 @@ test('maintenance keeps five checks, diagnostic export and a separate reset conf
     assert.ok(failed.includes('role="alert"') && failed.includes(t('offline')))
   }
   const nodeCss = readFileSync(new URL('../src/node.css', import.meta.url), 'utf8')
-  assert.ok(nodeCss.includes('position: fixed') && nodeCss.includes('.settings-page:has(.settings-save-bar)'))
+  assert.ok(nodeCss.includes('position: fixed') && nodeCss.includes('.settings-page:has(.settings-save-bar)') && nodeCss.includes('.hint-tip-bubble'))
 })
 test('diagnostic export is an allowlist with no host or credential details',()=>{
  const policy=samplePolicy()

@@ -8,6 +8,7 @@ import { PairingCard } from './pairing'
 import { IntakePanel } from './intake'
 import { Profiles } from './profiles'
 import { PolicyEditor } from './policy'
+import { HintTip } from './policy-fields'
 import type { Section } from './policy-model'
 
 type SettingsProps = Controls & {
@@ -63,8 +64,10 @@ export function SettingsPage({
           <div className="settings-card-title">
             <Palette size={18} aria-hidden="true" />
             <div>
-              <h3>{t('appearanceTitle')}</h3>
-              <p className="settings-card-desc">{t('appearanceDesc')}</p>
+              <h3>
+                {t('appearanceTitle')}
+                <HintTip text={t('appearanceDesc')} align="start" />
+              </h3>
             </div>
           </div>
         </div>

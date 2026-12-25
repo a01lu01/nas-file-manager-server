@@ -1377,7 +1377,120 @@ button.tasks-toolbar-btn:focus-visible .dash-card-chevron {
 
 /* 悬浮保存条固定在视口底部，并区分前背景（正常 / 未保存或待生效 / 异常） */
 .settings-page:has(.settings-save-bar) {
-  padding-bottom: 88px;
+  padding-bottom: 74px;
+}
+.settings-save-info-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.settings-page .settings-card {
+  overflow: visible;
+}
+.hint-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.hint-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  color: var(--muted);
+  cursor: help;
+  vertical-align: middle;
+  flex: 0 0 auto;
+  pointer-events: auto;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.hint-tip:hover,
+.hint-tip:focus-visible {
+  color: var(--brand);
+  background: var(--brand-soft);
+  outline: none;
+}
+.hint-tip:focus-visible {
+  box-shadow: 0 0 0 2px #a3abed;
+}
+.hint-tip-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  transform: translateX(-50%) translateY(3px);
+  width: max-content;
+  max-width: min(260px, 72vw);
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #23293a;
+  color: #f4f6fc;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.5;
+  white-space: normal;
+  text-align: start;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.26);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 60;
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+}
+.hint-tip:hover .hint-tip-bubble,
+.hint-tip:focus-visible .hint-tip-bubble {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+.hint-tip.is-start .hint-tip-bubble {
+  left: 0;
+  transform: translateY(3px);
+}
+.hint-tip.is-start:hover .hint-tip-bubble,
+.hint-tip.is-start:focus-visible .hint-tip-bubble {
+  transform: translateY(0);
+}
+.hint-tip.is-end .hint-tip-bubble {
+  left: auto;
+  right: 0;
+  transform: translateY(3px);
+}
+.hint-tip.is-end:hover .hint-tip-bubble,
+.hint-tip.is-end:focus-visible .hint-tip-bubble {
+  transform: translateY(0);
+}
+.hint-tip.is-down .hint-tip-bubble {
+  bottom: auto;
+  top: calc(100% + 7px);
+  transform: translateX(-50%) translateY(-3px);
+}
+.hint-tip.is-down:hover .hint-tip-bubble,
+.hint-tip.is-down:focus-visible .hint-tip-bubble {
+  transform: translateX(-50%) translateY(0);
+}
+.hint-tip.is-start.is-down .hint-tip-bubble {
+  left: 0;
+  transform: translateY(-3px);
+}
+.hint-tip.is-start.is-down:hover .hint-tip-bubble,
+.hint-tip.is-start.is-down:focus-visible .hint-tip-bubble {
+  transform: translateY(0);
+}
+:root[data-theme='dark'] .hint-tip:hover,
+:root[data-theme='dark'] .hint-tip:focus-visible {
+  background: rgba(121, 132, 232, 0.2);
+  color: #c7cef9;
+}
+:root[data-theme='dark'] .hint-tip-bubble {
+  background: #27314f;
+  color: #eef2ff;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
 }
 .settings-page .settings-save-bar {
   position: fixed;
@@ -1398,7 +1511,7 @@ button.tasks-toolbar-btn:focus-visible .dash-card-chevron {
 }
 @media (max-width: 760px) {
   .settings-page:has(.settings-save-bar) {
-    padding-bottom: 128px;
+    padding-bottom: 112px;
   }
   .settings-page .settings-save-bar {
     left: 18px;

@@ -4,6 +4,8 @@
 
 ## 下一轮交接
 
+**下次后端更新**　[拆分公司资源调度](media-worker-next-round.md#拆分公司资源调度)。前端工作区已移除设置开关，后端尚未拆分。优先核对 `local_settings.go`、`console_settings.go`、`resource_scheduler.go` 与 `resource_nvenc.go`，同步处理旧设置兼容、GPU 自检和实际执行。
+
 ### Worker 0.2.9 构建 2 · 本地提交
 
 [本机设置](media-console.md#本机设置)合并为「常规」「性能」「存储与传输」。维护弹窗保留五项自检、诊断导出及恢复默认确认。沿用构建 1 的配置接口和生效顺序，未部署。后续界面验收重点检查本机快捷入口、跨分页编辑和维护弹窗的取消与确认。

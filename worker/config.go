@@ -14,6 +14,7 @@ type workDisk struct {
 	Directory string `json:"directory"`
 }
 type settings struct {
+	dualTrial          bool
 	WorkDisks          map[string]workDisk `json:"work_disks,omitempty"`
 	local              *localSettings
 	workWindow         *gpuWindow
@@ -60,6 +61,8 @@ func readSettings(path string) (settings, error) {
 	if c.NodeProtocol != "" && c.NodeProtocol != "legacy" && c.NodeProtocol != "observe" && c.NodeProtocol != "managed" || c.Slots < 0 || c.Slots > 2 || c.Slots == 2 && c.Shared == nil || c.MemoryReserve < 0 || c.MemoryReserve > 1024*gibibyte {
 		return c, fault("config_invalid")
 	}
+	// Internal measurement only. Do not persist or promote this to a default.
+	c.dualTrial = updateChannel == "internal" && os.Getenv("NFM_NVENC_DUAL_TRIAL") == "1" && c.Shared == nil && c.NodeProtocol == "managed"
 	if c.Shared != nil {
 		if err := c.Shared.configure(&c); err != nil {
 			return c, err

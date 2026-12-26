@@ -115,7 +115,7 @@ func newControl(w *workArea, encoders []string) (*nodeControl, error) {
 }
 
 func (w *workArea) capacity() int {
-	if w.shared != nil && w.c.Slots != 1 {
+	if w.dualNVENC() || w.shared != nil && w.c.Slots != 1 {
 		return 2
 	}
 	return 1

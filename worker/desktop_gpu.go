@@ -263,11 +263,16 @@ func (w *workArea) tryDesktopGPUWith(ctx context.Context, path, target string, s
 		return false, encodeExecution{}, why
 	}
 	device := cfg.Device
-	if backend == "nvenc" && device < 0 {
-		if cards := readAdapters(ctx); len(cards) > 0 {
-			device = selectGPU(cards)
-		} else {
+	if backend == "nvenc" && (device < 0 || cfg.MinVRAMMiB > 0 || w.dualNVENC()) {
+		cards := readAdapters(ctx)
+		if device < 0 {
 			device = 0
+			if len(cards) > 0 {
+				device = selectGPU(cards)
+			}
+		}
+		if (cfg.MinVRAMMiB > 0 || w.dualNVENC()) && !hasVRAM(cards, device, cfg.MinVRAMMiB) {
+			return false, encodeExecution{}, "gpu_memory_unavailable"
 		}
 	}
 	tools, release, err := w.cpuTools(ctx)
@@ -285,6 +290,10 @@ func (w *workArea) tryDesktopGPUWith(ctx context.Context, path, target string, s
 	args := tools.desktopGPUArgs(target, source, picture, p, backend, encoder, cfg, device, maxBytes)
 	encodeCtx, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)
 	defer cancel()
+	if s, _ := ctx.Value(primaryTrial{}).(*localSlots); s != nil && backend == "nvenc" {
+		s.primaryGPU.Store(true)
+		defer s.primaryGPU.Store(false)
+	}
 	if err := tools.runEncoder(encodeCtx, path, tools.FFmpeg, reportBackend, source.Format.Duration, args); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return false, execution, "gpu_time_budget"

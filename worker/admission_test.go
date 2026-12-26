@@ -216,7 +216,8 @@ func TestBudgetRespectsOtherSlot(t *testing.T) {
 	if err := dir.WriteFile("source.media", make([]byte, 32), 0600); err != nil {
 		t.Fatal(err)
 	}
-	w.shared = &sharedScheduler{reserved: map[string]int64{path.Join(task.Check.ID, task.AttemptID): 2 << 20}}
+	w.shared = &sharedScheduler{}
+	w.slots.reserved = map[string]int64{path.Join(task.Check.ID, task.AttemptID): 2 << 20}
 	budget, err := w.workBudget(32)
 	if err != nil || budget != 6<<20 {
 		t.Fatal(budget, err)

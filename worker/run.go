@@ -349,6 +349,15 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			}
 		}
 	}
+	if !found && checkpoint == "active-2.json" && w.shared == nil {
+		// Without an active, explicitly authorized first GPU job the extra
+		// consumer stays dormant. No second preview or assessment polls.
+		if !api.reportBackend || !w.dualNVENC() || !w.owner().slots.primaryGPU.Load() ||
+			!w.canAddEncode(readAdapters(ctx), availableRAM(), api.filter) {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
+		}
+		ctx = context.WithValue(ctx, additionalSlot{}, true)
+	}
 	if !found && w.node != nil {
 		s := w.node.state(time.Now())
 		if s.Mode == "paused" || s.State != "ready" && s.State != "legacy" {
@@ -395,7 +404,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if task.Check.ID == "" {
 			// Either slot may use an idle interval, but allow a single image
 			// consumer (including long-poll) per worker.
-			if budget > imageOutputReserve && (w.accepts("preview") || w.accepts("heif") && w.heifEnabled()) && w.owner().imageMu.TryLock() {
+			if !secondEncode(ctx) && budget > imageOutputReserve && (w.accepts("preview") || w.accepts("heif") && w.heifEnabled()) && w.owner().imageMu.TryLock() {
 				completed, err := w.runGalleryImage(ctx, api, used, budget-imageOutputReserve)
 				w.owner().imageMu.Unlock()
 				if err != nil {
@@ -468,7 +477,11 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, err
 		}
 	}
-	report, err := w.inspectCheck(w.assignBackend(ctx, api, active.Task), api, active, dir, expires)
+	ctx = w.assignBackend(ctx, api, active.Task)
+	if checkpoint == "active.json" && w.dualNVENC() && active.Task.encoding() && w.gpuAllowed(ctx, "nvenc") && active.Task.Dispatch.Profile.Settings.Encoder == "libx264" {
+		ctx = context.WithValue(ctx, primaryTrial{}, &w.owner().slots)
+	}
+	report, err := w.inspectCheck(ctx, api, active, dir, expires)
 	if err != nil {
 		if isUnrecoverableInputError(err) {
 			if codeOf(err) != "media_check_lease_lost" {

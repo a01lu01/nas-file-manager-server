@@ -144,11 +144,19 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 		b.Warnings = view.Warnings
 	}
 	b.FreeSlots = max(0, b.Slots-len(b.Running))
+	if w.dualNVENC() && !w.canAddEncode(b.Resources.Adapters, b.Resources.Available, w.hasFilter()) {
+		b.FreeSlots = max(0, 1-len(b.Running))
+	}
 	if free, err := w.free(); err == nil {
 		b.Available = &free
 		// Never scan task directories or wait on the reservation lock to report load.
 		if b.Used != nil {
 			left := max(0, min(b.Quota-*b.Used, free-b.Reserve)-taskOverhead)
+			if w.parallelSlots() {
+				// A conservative bound is sufficient for a heartbeat. The
+				// claim uses exact pending bytes under the reservation lock.
+				left = max(0, left-w.owner().slots.promised.Load())
+			}
 			b.Budget = &left
 		}
 	} else {

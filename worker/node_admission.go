@@ -205,13 +205,20 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	}
 	client := *api
 	client.kinds = ""
-	client.assessments = api.assessments && w.accepts("assessment")
+	client.assessments = !secondEncode(ctx) && api.assessments && w.accepts("assessment")
 	client.autoEncodes = api.autoEncodes && client.assessments && w.accepts("automatic_encoding")
-	verify := w.accepts("verification")
+	verify := !secondEncode(ctx) && w.accepts("verification")
 	encode := api.outputs && w.accepts("encoding")
 	var refs []profileReference
 	if encode || client.assessments {
 		refs = w.allowedProfiles()
+		if secondEncode(ctx) {
+			w.node.mu.RLock()
+			refs = slices.DeleteFunc(refs, func(ref profileReference) bool {
+				return !slices.ContainsFunc(w.node.profiles, func(p selectedProfile) bool { return p.profileReference == ref && p.Settings.Encoder == "libx264" })
+			})
+			w.node.mu.RUnlock()
+		}
 	}
 	var kinds []string
 	if verify {
@@ -232,6 +239,9 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	// profiles also opts in to manual encodes. Never overclaim either.
 	if len(kinds) == 0 || !api.filter && len(refs) > 0 && (!verify && w.node.canStart("verification") || !encode && w.node.canStart("encoding")) {
 		return lease{}, time.Time{}, 5 * time.Second, nil
+	}
+	if secondEncode(ctx) && !w.owner().slots.primaryGPU.Load() {
+		return lease{}, time.Time{}, 3 * time.Second, nil
 	}
 	if api.filter {
 		client.kinds = strings.Join(kinds, ",")

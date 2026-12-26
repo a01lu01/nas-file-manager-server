@@ -30,6 +30,7 @@ type workArea struct {
 	mount           os.FileInfo
 	c               settings
 	shared          *sharedScheduler
+	slots           localSlots
 	pairingMu       sync.Mutex
 	pairingSource   string
 	pairedServerURL string
@@ -105,7 +106,7 @@ func (w *workArea) used() (int64, error) {
 	var size int64
 	err := fs.WalkDir(w.root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		// A concurrent slot may finish and retire its temporary image directory.
-		if os.IsNotExist(err) && w.shared != nil && path != "." {
+		if os.IsNotExist(err) && w.parallelSlots() && path != "." {
 			return nil
 		}
 		if err != nil {
@@ -114,7 +115,7 @@ func (w *workArea) used() (int64, error) {
 		info, err := entry.Info()
 		// A console flush or preset save can rename its root-level staging
 		// file between ReadDir and Info even with a single processing slot.
-		if os.IsNotExist(err) && (w.shared != nil || (strings.HasPrefix(path, ".write-") && hexToken(path[len(".write-"):], 24))) {
+		if os.IsNotExist(err) && (w.parallelSlots() || (strings.HasPrefix(path, ".write-") && hexToken(path[len(".write-"):], 24))) {
 			return nil
 		}
 		if err != nil {

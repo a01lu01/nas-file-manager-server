@@ -12,15 +12,8 @@ import (
 
 func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, error) {
 	checkpoints := []string{"active.json"}
-	if w.capacity() == 2 || w.policy != nil && w.shared != nil {
+	if w.capacity() == 2 || w.policy != nil && (w.shared != nil || w.c.dualTrial) {
 		checkpoints = append(checkpoints, "active-2.json")
-	}
-	if len(checkpoints) == 1 {
-		if _, err := w.currentArea().root.Lstat("active-2.json"); err == nil {
-			return runResult{}, fault("slot_recovery_required")
-		} else if !os.IsNotExist(err) {
-			return runResult{}, err
-		}
 	}
 	var workers sync.WaitGroup
 	var reports sync.Mutex
@@ -29,7 +22,16 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 			client := *api
 			waiting := false
 			for ctx.Err() == nil {
-				result, err := w.observedSlot(ctx, &client, checkpoint)
+				selected := checkpoint
+				// After opting out, drain any second checkpoint serially.
+				if a := w.currentArea(); w.shared == nil && a.capacity() == 1 && w.node.managed() {
+					if checkpoint == "active-2.json" {
+						_ = pause(ctx, 3*time.Second)
+						continue
+					}
+					selected = a.serialCheckpoint()
+				}
+				result, err := w.observedSlot(ctx, &client, selected)
 				delay := time.Duration(result.RetryAfter) * time.Second
 				if err != nil {
 					if ctx.Err() != nil {
@@ -75,10 +77,10 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 const taskOverhead = 4 << 20
 
 // Account for the part of another slot's reservation not on disk yet.
-// Callers holding a shared scheduler must hold spaceMu.
+// Callers with multiple slots hold spaceMu.
 func (w *workArea) pendingSpace() (int64, error) {
 	var pending int64
-	for dir, promised := range w.shared.reserved {
+	for dir, promised := range w.owner().slots.reserved {
 		actual, err := w.taskBytes(dir)
 		if err != nil {
 			return 0, err
@@ -90,9 +92,9 @@ func (w *workArea) pendingSpace() (int64, error) {
 
 func (w *workArea) workBudget(used int64) (int64, error) {
 	var pending int64
-	if w.shared != nil {
-		w.shared.spaceMu.Lock()
-		defer w.shared.spaceMu.Unlock()
+	if w.parallelSlots() {
+		w.owner().slots.spaceMu.Lock()
+		defer w.owner().slots.spaceMu.Unlock()
 		var err error
 		pending, err = w.pendingSpace()
 		if err != nil {
@@ -108,18 +110,18 @@ func (w *workArea) workBudget(used int64) (int64, error) {
 }
 
 func (w *workArea) claim(ctx context.Context, api *apiClient, budget int64) (lease, time.Time, time.Duration, error) {
-	if w.shared == nil {
+	if !w.parallelSlots() {
 		return w.requestLease(ctx, api, budget)
 	}
-	w.shared.claimMu.Lock()
-	defer w.shared.claimMu.Unlock()
-	if wait := time.Until(w.shared.nextClaim); wait > 0 {
+	w.owner().slots.claimMu.Lock()
+	defer w.owner().slots.claimMu.Unlock()
+	if wait := time.Until(w.owner().slots.nextClaim); wait > 0 {
 		return lease{}, time.Time{}, max(wait, time.Second), nil
 	}
 	task, deadline, wait, err := w.requestLease(ctx, api, budget)
-	if err == nil && task.Check.ID == "" {
+	if err == nil && task.Check.ID == "" && !secondEncode(ctx) {
 		wait = max(wait, time.Second)
-		w.shared.nextClaim = time.Now().Add(wait)
+		w.owner().slots.nextClaim = time.Now().Add(wait)
 	}
 	return task, deadline, wait, err
 }
@@ -138,8 +140,8 @@ func (w *workArea) reserveTask(task lease, used int64) (func(), error) {
 }
 
 func (w *workArea) reserveSpace(name string, ceiling, used int64) (func(), error) {
-	s := w.shared
-	if s == nil {
+	s := &w.owner().slots
+	if !w.parallelSlots() {
 		actual, err := w.taskBytes(name)
 		if err != nil {
 			return nil, err
@@ -166,10 +168,18 @@ func (w *workArea) reserveSpace(name string, ceiling, used int64) (func(), error
 	if err := w.reserve(max(ceiling-actual, 1)+pending, used); err != nil {
 		return nil, err
 	}
+	if s.reserved == nil {
+		s.reserved = make(map[string]int64)
+	}
+	if _, busy := s.reserved[name]; busy {
+		return nil, fault("slot_busy")
+	}
 	s.reserved[name] = ceiling
+	s.promised.Add(ceiling)
 	return func() {
 		s.spaceMu.Lock()
 		delete(s.reserved, name)
+		s.promised.Add(-ceiling)
 		s.spaceMu.Unlock()
 	}, nil
 }

@@ -5,7 +5,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -16,11 +15,6 @@ type sharedScheduler struct {
 	transfer chan struct{}
 	cpuGroup *os.File
 	gpuGroup *os.File
-
-	claimMu   sync.Mutex
-	nextClaim time.Time
-	spaceMu   sync.Mutex
-	reserved  map[string]int64
 }
 
 func newSharedScheduler(c settings, key string) (*sharedScheduler, error) {
@@ -31,7 +25,7 @@ func newSharedScheduler(c settings, key string) (*sharedScheduler, error) {
 	return &sharedScheduler{
 		client: newResourceClient(c.Shared.CoordinatorURL, key),
 		cpu:    make(chan struct{}, 1), gpu: make(chan struct{}, 1), transfer: make(chan struct{}, 1),
-		cpuGroup: cpuGroup, gpuGroup: gpuGroup, reserved: make(map[string]int64),
+		cpuGroup: cpuGroup, gpuGroup: gpuGroup,
 	}, nil
 }
 
@@ -57,6 +51,9 @@ func takeSlot(ctx context.Context, slot chan struct{}) (func(), error) {
 }
 
 func (w *workArea) transferSlot(ctx context.Context) (func(), error) {
+	if w.dualNVENC() {
+		return takeSlot(ctx, w.owner().slots.transferGate())
+	}
 	if w.shared == nil {
 		return func() {}, nil
 	}
@@ -65,6 +62,13 @@ func (w *workArea) transferSlot(ctx context.Context) (func(), error) {
 
 func (w *workArea) cpuTools(ctx context.Context) (settings, func(), error) {
 	c := w.c
+	if w.dualNVENC() {
+		// Independent source / output verification, with a shared CPU limit.
+		c.Threads /= 2
+		local := *c.local
+		local.EncodeThreads /= 2
+		c.local = &local
+	}
 	if w.shared == nil {
 		return c, func() {}, nil
 	}

@@ -35,34 +35,34 @@ type desktopGPUSettings struct {
 }
 
 type localSettings struct {
-	Name          string     `json:"name"`
-	Jobs          []string   `json:"jobs"`
-	Hours         *gpuWindow `json:"hours"`
-	Slots         int        `json:"slots"`
-	CPUSet        string     `json:"cpuSet"`
-	NUMA          string     `json:"numa"`
-	Threads       int        `json:"threads"`
-	EncodeThreads int        `json:"encodeThreads"`
-	MaxLoad       int        `json:"maxLoad"`
-	Memory        int64      `json:"memory"`
-	Timeout       int        `json:"timeout"`
-	X264          bool       `json:"x264"`
-	X265          bool       `json:"x265"`
-	Coordinate    bool       `json:"coordinate"`
-	GPU           bool       `json:"gpu"`
-	Device        int        `json:"device"`
-	Preset        string     `json:"preset"`
-	CQ            float64    `json:"cq"`
-	GPUHold       int        `json:"gpuHold"`
-	GPUFree       int        `json:"gpuFree"`
-	GPUWait       int        `json:"gpuWait"`
-	GPUHours      *gpuWindow `json:"gpuHours"`
-	Disk          string     `json:"disk"`
-	Quota         int64      `json:"quota"`
-	Reserve       int64      `json:"reserve"`
-	CacheHours    int        `json:"cacheHours"`
-	AutoClean     bool       `json:"autoClean"`
-	Reuse         bool       `json:"reuse"`
+	Name          string              `json:"name"`
+	Jobs          []string            `json:"jobs"`
+	Hours         *gpuWindow          `json:"hours"`
+	Slots         int                 `json:"slots"`
+	CPUSet        string              `json:"cpuSet"`
+	NUMA          string              `json:"numa"`
+	Threads       int                 `json:"threads"`
+	EncodeThreads int                 `json:"encodeThreads"`
+	MaxLoad       int                 `json:"maxLoad"`
+	Memory        int64               `json:"memory"`
+	Timeout       int                 `json:"timeout"`
+	X264          bool                `json:"x264"`
+	X265          bool                `json:"x265"`
+	Coordinate    bool                `json:"coordinate"`
+	GPU           bool                `json:"gpu"`
+	Device        int                 `json:"device"`
+	Preset        string              `json:"preset"`
+	CQ            float64             `json:"cq"`
+	GPUHold       int                 `json:"gpuHold"`
+	GPUFree       int                 `json:"gpuFree"`
+	GPUWait       int                 `json:"gpuWait"`
+	GPUHours      *gpuWindow          `json:"gpuHours"`
+	Disk          string              `json:"disk"`
+	Quota         int64               `json:"quota"`
+	Reserve       int64               `json:"reserve"`
+	CacheHours    int                 `json:"cacheHours"`
+	AutoClean     bool                `json:"autoClean"`
+	Reuse         bool                `json:"reuse"`
 	Rate          int64               `json:"rate"`
 	Range         int                 `json:"range"`
 	GalleryWait   int                 `json:"galleryWait"`
@@ -99,7 +99,10 @@ func (w *workArea) directNVENC() bool {
 
 func (p localSettings) enables(kind string) bool { return slices.Contains(p.Jobs, kind) }
 func (w *workArea) accepts(kind string) bool {
-	return (w.c.local == nil || w.c.local.enables(kind)) && w.node.canStart(kind)
+	if !slices.Contains(taskKinds, kind) || w.c.local != nil && !w.c.local.enables(kind) || !w.node.canStart(kind) {
+		return false
+	}
+	return kind != "automatic_encoding" || w.accepts("assessment")
 }
 func (c settings) codecEnabled(name string) bool {
 	p := c.local

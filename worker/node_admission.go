@@ -209,7 +209,7 @@ func (w *workArea) admit(l lease, fresh bool) error {
 	if n == nil {
 		return nil
 	}
-	if fresh && !w.accepts(claimKind(l)) {
+	if (fresh || n.managed()) && !w.accepts(claimKind(l)) {
 		return fault("task_not_allowed")
 	}
 	if err := w.checkLocalBudget(); err != nil {
@@ -236,7 +236,7 @@ func (w *workArea) admit(l lease, fresh bool) error {
 				}
 			}
 		}
-	} else if fresh && n.managed() {
+	} else if n.managed() {
 		return fault("dispatch_required")
 	}
 	if l.encoding() || l.assessing() {
@@ -261,27 +261,44 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	if w.node.managed() && !api.reports {
 		return lease{}, time.Time{}, 0, fault("worker_capability_missing")
 	}
-	// Fresh capability discovery has already run for this slot. Limit only
-	// this claim; do not edit the capabilities needed by an in-flight lease.
 	client := *api
+	client.kinds = ""
 	client.assessments = api.assessments && w.accepts("assessment")
 	client.autoEncodes = api.autoEncodes && client.assessments && w.accepts("automatic_encoding")
-	if !w.accepts("verification") && !w.accepts("encoding") && !client.assessments {
-		return lease{}, time.Time{}, 5 * time.Second, nil
-	}
+	verify := w.accepts("verification")
+	encode := api.outputs && w.accepts("encoding")
 	var refs []profileReference
-	if w.accepts("encoding") || client.assessments {
+	if encode || client.assessments {
 		refs = w.allowedProfiles()
 	}
-	if p := w.c.local; p != nil && len(p.Jobs) < len(taskKinds) {
-		if !api.filter && w.needsVideoFilter(*p) {
-			return lease{}, time.Time{}, 5 * time.Second, nil
+	var kinds []string
+	if verify {
+		kinds = append(kinds, "verification")
+	}
+	if len(refs) > 0 {
+		if encode {
+			kinds = append(kinds, "encoding")
 		}
-		if api.filter {
-			client.kinds = strings.Join(p.Jobs, ",")
+		if client.assessments {
+			kinds = append(kinds, "assessment")
+		}
+		if client.autoEncodes {
+			kinds = append(kinds, "automatic_encoding")
 		}
 	}
-	return client.claim(ctx, budget, refs...)
+	// The legacy request implicitly opts in to verification, and sending
+	// profiles also opts in to manual encodes. Never overclaim either.
+	if len(kinds) == 0 || !api.filter && len(refs) > 0 && (!verify && w.node.canStart("verification") || !encode && w.node.canStart("encoding")) {
+		return lease{}, time.Time{}, 5 * time.Second, nil
+	}
+	if api.filter {
+		client.kinds = strings.Join(kinds, ",")
+	}
+	l, deadline, retry, err := client.claim(ctx, budget, refs...)
+	if err == nil && l.Check.ID != "" && !slices.Contains(kinds, claimKind(l)) {
+		return lease{}, time.Time{}, 0, w.decline(ctx, api, l, fault("task_not_allowed"))
+	}
+	return l, deadline, retry, err
 }
 
 type cpuOnlyKey struct{}

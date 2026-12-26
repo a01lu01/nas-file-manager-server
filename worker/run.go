@@ -340,6 +340,14 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if saved {
 			return w.finish(ctx, api, active, report, checkpoint)
 		}
+		// A restart may recover a checkpoint before the first heartbeat.
+		// Wait for a current grant instead of yielding on a transient gap.
+		if w.node.managed() {
+			state := w.node.state(time.Now())
+			if state.State != "ready" || state.Mode == "paused" {
+				return runResult{Status: "waiting", RetryAfter: 5}, nil
+			}
+		}
 	}
 	if !found && w.node != nil {
 		s := w.node.state(time.Now())

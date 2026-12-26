@@ -257,13 +257,22 @@ func TestPolicyClaimFiltersAndGrants(t *testing.T) {
 	}
 	var calls atomic.Int64
 	api := testAPI(t, func(resp http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-NFM-Task-Kinds") != "encoding,heif" {
+		expected := "encoding"
+		if strings.Contains(r.URL.Path, "gallery-images") {
+			expected = "heif"
+		}
+		if r.Header.Get("X-NFM-Task-Kinds") != expected {
 			t.Error("missing task header")
 		}
 		calls.Add(1)
 		resp.WriteHeader(http.StatusNoContent)
 	})
-	api.reports = true
+	api.reports, api.outputs = true, true
+	grant := allowedReply(w.node)
+	grant.Profiles = []selectedProfile{w.library.list()[0]}
+	if err := w.acceptReply(time.Now(), testInstance, grant); err != nil {
+		t.Fatal(err)
+	}
 	for _, enable := range []bool{false, true} {
 		api.filter = enable
 		if _, _, _, err := a.requestLease(t.Context(), api, 1<<25); err != nil {

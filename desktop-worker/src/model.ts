@@ -1,3 +1,4 @@
+import { matchesNumber } from '../../worker/console/src/task-number'
 import type { ActivityRow, Adapter, Theme, WorkerSystem } from "./types";
 
 export type Group = "all" | "active" | "checked" | "attention" | "completed";
@@ -185,14 +186,15 @@ export function filterHistory(
   q: string,
   status: string,
   days: number,
-  now: number
+  now: number,
+  t?: Parameters<typeof matchesNumber>[2],
 ): ActivityRow[] {
   const needle = q.trim().toLowerCase();
   return items.filter(
     (r) =>
       (!status || rowState(r) === status) &&
       (!days || (r.ended ?? r.updated ?? 0) >= now - days * 86400000) &&
-      (!needle || [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)))
+      (!needle || [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)) || matchesNumber(r, needle, t))
   );
 }
 

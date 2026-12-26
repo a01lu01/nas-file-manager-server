@@ -1,3 +1,4 @@
+import { matchesNumber } from './task-number'
 export type Page = 'dashboard' | 'history' | 'host' | 'settings'
 export interface Info {
   version: string
@@ -34,6 +35,7 @@ export interface Library {
   broken: boolean
 }
 export interface Task {
+  taskNumber?: string
   key: string
   id: string
   kind: string
@@ -320,6 +322,7 @@ export function filterHistory(
   node: string,
   days: number,
   now: number,
+  t?: Parameters<typeof matchesNumber>[2],
 ) {
   const needle = q.trim().toLowerCase()
   return items.filter(
@@ -327,7 +330,7 @@ export function filterHistory(
       (!status || r.state === status) &&
       (!node || r.node === node) &&
       (!days || (r.ended ?? 0) >= now - days * 86400000) &&
-      [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)),
+      [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)) || matchesNumber(r, needle, t),
   )
 }
 export function latest(items: Preset[], name: string) {

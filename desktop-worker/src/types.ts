@@ -159,6 +159,7 @@ export interface ExecutionInfo {
 }
 
 export interface ActivityRow {
+  taskNumber?: string;
   key: string;
   id: string;
   kind: string;

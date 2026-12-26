@@ -1,3 +1,4 @@
+import { mixedNumbers, taskLabel, validNumber } from '../../worker/console/src/task-number'
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Check,
@@ -77,6 +78,7 @@ export function Running({
   openSettings?: () => void;
 }) {
   const rows = status?.worker?.activity.running ?? [];
+  const mixed = mixedNumbers(rows);
   const running = Boolean(status?.running);
   const paused = running && status?.worker?.intake.mode === "paused";
   const ready = running && status?.worker?.intake.state === "ready" && !paused;
@@ -132,7 +134,7 @@ export function Running({
             <div className="task-body">
               <div className="task-heading">
                 <strong>
-                  {t(row.kind)} · {row.id.slice(0, 8)}
+                  {t(row.kind)} · {taskLabel(row, t, mixed)}
                 </strong>
                 <span className="status status-running">
                   {t(row.phase)}
@@ -204,7 +206,12 @@ function Details({
   return (
     <Modal title={t(row.kind)} t={t} onClose={close}>
       <dl className="tasks-detail-list">
-        <Detail label={t("id")}>
+        {validNumber(row) && (
+          <Detail label={t('id')}>
+            <Copy value={validNumber(row)!} t={t} />
+          </Detail>
+        )}
+        <Detail label={t('rawId')}>
           <Copy value={row.id} t={t} />
         </Detail>
         {row.node && <Detail label={t("node")}>{row.node}</Detail>}
@@ -330,7 +337,8 @@ export function HistoryTable({
 
   const base = all ? items.slice(0, recentLimit) : items;
   const subset = base.filter((r) => matchesGroup(r, group));
-  const rows = filterHistory(subset, filters.q, filters.state, Number(filters.days), now);
+  const rows = filterHistory(subset, filters.q, filters.state, Number(filters.days), now, t);
+  const mixed = mixedNumbers(base);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const at = Math.min(pages - 1, page);
   const states = Array.from(new Set([...base.map((r) => rowState(r)), filters.state].filter(Boolean)));
@@ -436,10 +444,10 @@ export function HistoryTable({
                           type="button"
                           className="desktop-task-id"
                           onClick={() => pick(row)}
-                          title={t(row.kind) + " · " + row.id}
-                          aria-label={t("detail") + " " + row.id}
+                          title={t(row.kind) + " · " + (validNumber(row) ?? row.id)}
+                          aria-label={t("detail") + " " + taskLabel(row, t, mixed)}
                         >
-                          {row.id.slice(0, 8)}
+                          {taskLabel(row, t, mixed)}
                         </button>
                       </div>
                     </td>

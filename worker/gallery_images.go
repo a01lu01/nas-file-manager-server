@@ -17,13 +17,14 @@ import (
 const galleryImagesAPI = "/api/v1/media-worker/gallery-images/"
 
 type galleryImageTask struct {
-	ID        string `json:"id"`
-	Attempt   string `json:"attempt_id"`
-	ExpiresMS int64  `json:"expires_ms"`
-	Bytes     int64  `json:"bytes"`
-	Extension string `json:"extension"`
-	Dimension int    `json:"dimension"`
-	Variant   string `json:"variant,omitempty"`
+	TaskNumber taskNumber `json:"task_number,omitempty"`
+	ID         string     `json:"id"`
+	Attempt    string     `json:"attempt_id"`
+	ExpiresMS  int64      `json:"expires_ms"`
+	Bytes      int64      `json:"bytes"`
+	Extension  string     `json:"extension"`
+	Dimension  int        `json:"dimension"`
+	Variant    string     `json:"variant,omitempty"`
 }
 
 const imageOutputReserve = 16 << 20
@@ -91,7 +92,7 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	if err := w.checkLocalBudget(); err != nil {
 		return false, err
 	}
-	traceFrom(ctx).start(task.ID, task.Attempt, kind, task.Bytes, profileReference{})
+	traceFrom(ctx).startNumbered(task.ID, task.Attempt, kind, task.Bytes, profileReference{}, task.TaskNumber)
 	directory, err := os.MkdirTemp(w.c.Directory, "gallery-image-")
 	if err != nil {
 		return false, err

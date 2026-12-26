@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -19,27 +20,50 @@ const historyFile = "console-history.json"
 const historyLimit = 256
 const previewLimit = 48
 
+// Optional display metadata. A missing or malformed number must not invalidate
+// an otherwise valid lease, checkpoint or history file.
+type taskNumber string
+
+var numberPattern = regexp.MustCompile("^([MI])([0-9]{4})([0-9]{3,19})-([0-9]{4})$")
+
+func (n *taskNumber) UnmarshalJSON(raw []byte) error {
+	*n = ""
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return nil
+	}
+	parts := numberPattern.FindStringSubmatch(s)
+	if parts == nil || strings.Trim(parts[3], "0") == "" {
+		return nil
+	}
+	if _, err := time.Parse("20060102", parts[4]+parts[2]); err == nil {
+		*n = taskNumber(s)
+	}
+	return nil
+}
+
 // This view is deliberately independent of the wire protocol. No lease
 // identifiers, credentials, names, URLs or file-system paths belong in it.
 type activity struct {
-	Reused    int64             `json:"reusedBytes,omitempty"`
-	Key       string            `json:"key"`
-	ID        string            `json:"id"`
-	Kind      string            `json:"kind"`
-	Node      string            `json:"node"`
-	Started   int64             `json:"started"`
-	Ended     int64             `json:"ended,omitempty"`
-	State     string            `json:"state"`
-	Reason    string            `json:"reason,omitempty"`
-	Phase     string            `json:"phase"`
-	Spent     map[string]int64  `json:"spent"`
-	Done      int64             `json:"done"`
-	Total     int64             `json:"total"`
-	Source    int64             `json:"source"`
-	Output    int64             `json:"output,omitempty"`
-	Profile   *profileReference `json:"profile,omitempty"`
-	Execution encodeExecution   `json:"execution"`
-	Readback  bool              `json:"readback"`
+	TaskNumber taskNumber        `json:"taskNumber,omitempty"`
+	Reused     int64             `json:"reusedBytes,omitempty"`
+	Key        string            `json:"key"`
+	ID         string            `json:"id"`
+	Kind       string            `json:"kind"`
+	Node       string            `json:"node"`
+	Started    int64             `json:"started"`
+	Ended      int64             `json:"ended,omitempty"`
+	State      string            `json:"state"`
+	Reason     string            `json:"reason,omitempty"`
+	Phase      string            `json:"phase"`
+	Spent      map[string]int64  `json:"spent"`
+	Done       int64             `json:"done"`
+	Total      int64             `json:"total"`
+	Source     int64             `json:"source"`
+	Output     int64             `json:"output,omitempty"`
+	Profile    *profileReference `json:"profile,omitempty"`
+	Execution  encodeExecution   `json:"execution"`
+	Readback   bool              `json:"readback"`
 }
 type activityBoard struct {
 	mu        sync.Mutex
@@ -131,6 +155,10 @@ func (b *activityBoard) flush() {
 	}
 }
 func (t *attemptTrace) start(id, attempt, kind string, source int64, p profileReference) {
+	t.startNumbered(id, attempt, kind, source, p, "")
+}
+
+func (t *attemptTrace) startNumbered(id, attempt, kind string, source int64, p profileReference, number taskNumber) {
 	if t == nil {
 		return
 	}
@@ -140,6 +168,15 @@ func (t *attemptTrace) start(id, attempt, kind string, source int64, p profileRe
 	t.since = time.Now()
 	key := sha256.Sum256([]byte(id + "/" + attempt))
 	t.row = activity{Key: hex.EncodeToString(key[:16]), ID: id, Kind: kind, Node: b.node, Started: t.since.UnixMilli(), State: "running", Phase: "prepare", Spent: map[string]int64{}, Source: source}
+	t.row.TaskNumber = number
+	if number == "" {
+		for _, row := range b.history {
+			if row.ID == id && row.TaskNumber != "" {
+				t.row.TaskNumber = row.TaskNumber
+				break
+			}
+		}
+	}
 	if p.Name != "" {
 		t.row.Profile = &p
 	}
@@ -151,7 +188,7 @@ func (t *attemptTrace) startLease(l lease) {
 	if kind == "" {
 		kind = "verification"
 	}
-	t.start(l.Check.ID, l.AttemptID, kind, l.Source.Bytes, l.Check.Profile)
+	t.startNumbered(l.Check.ID, l.AttemptID, kind, l.Source.Bytes, l.Check.Profile, l.Check.TaskNumber)
 }
 func (t *attemptTrace) charge(now time.Time) {
 	t.row.Spent[t.row.Phase] += max(0, now.Sub(t.since).Milliseconds())

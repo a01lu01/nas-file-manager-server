@@ -15,6 +15,7 @@ func testTrace(b *activityBoard, slot string) (context.Context, *attemptTrace) {
 }
 func TestActivityTracksProgressAndReplay(t *testing.T) {
 	l := sampleLease()
+	l.Check.TaskNumber = "M1224001-2026"
 	w, _ := testWork(t, l)
 	b := loadBoard(w.root, "nfm")
 	ctx, trace := testTrace(b, "active.json")
@@ -47,7 +48,14 @@ func TestActivityTracksProgressAndReplay(t *testing.T) {
 		t.Fatal(a)
 	}
 	_, next := testTrace(b, "active.json")
+	if b.history[0].TaskNumber != "M1224001-2026" {
+		t.Fatal("lost persisted task number")
+	}
+	l.Check.TaskNumber = ""
 	next.startLease(l)
+	if b.snapshot(5).Running[0].TaskNumber != "M1224001-2026" {
+		t.Fatal("lost replayed task number")
+	}
 	if len(b.snapshot(5).History) > 0 {
 		t.Fatal("duplicated current attempt")
 	}
@@ -122,5 +130,21 @@ func TestActivityIsolation(t *testing.T) {
 	progress(c, 300, 500)
 	if b.snapshot(5).Running[0].Done != 999 {
 		t.Fatal("late update")
+	}
+}
+
+func TestOptionalTaskNumber(t *testing.T) {
+	for raw, want := range map[string]taskNumber{
+		`"M1224001-2026"`: "M1224001-2026", `"I02291000-2024"`: "I02291000-2024",
+		`"I0229001-2026"`: "", `"M1224000-2026"`: "", `"../secret"`: "", `42`: "", `null`: "",
+	} {
+		var gallery galleryImageTask
+		var task lease
+		if err := json.Unmarshal([]byte(`{"task_number":`+raw+`}`), &gallery); err != nil || gallery.TaskNumber != want {
+			t.Fatal(raw, err)
+		}
+		if err := json.Unmarshal([]byte(`{"check":{"task_number":`+raw+`}}`), &task); err != nil || task.Check.TaskNumber != want {
+			t.Fatal(raw, err)
+		}
 	}
 }

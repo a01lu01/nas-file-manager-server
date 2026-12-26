@@ -1,3 +1,4 @@
+import { mixedNumbers, taskLabel, validNumber } from './task-number'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -114,6 +115,7 @@ export function Running({
   remote?: boolean
   openNode?: () => void
 }) {
+  const mixed = mixedNumbers(view.running)
   const paused = !remote && view.intake?.mode === 'paused'
   return (
     <section className="tasks-card" aria-label={t('current')}>
@@ -159,7 +161,7 @@ export function Running({
             <div className="task-body">
               <div className="task-heading">
                 <strong>
-                  {t(row.kind)} · {row.id.slice(0, 8)}
+                  {t(row.kind)} · {taskLabel(row, t, mixed)}
                 </strong>
                 <span className="status status-running">
                   {t(row.phase)}
@@ -230,7 +232,12 @@ function Details({
   return (
     <Modal title={t(row.kind)} t={t} onClose={close}>
       <dl className="tasks-detail-list">
-        <Detail label={t('id')}>
+        {validNumber(row) && (
+          <Detail label={t('id')}>
+            <Copy value={validNumber(row)!} t={t} />
+          </Detail>
+        )}
+        <Detail label={t('rawId')}>
           <Copy value={row.id} t={t} />
         </Detail>
         <Detail label={t('node')}>{row.node}</Detail>
@@ -345,7 +352,8 @@ export function History({
   }
   const base = all ? view.history.slice(0, recentLimit) : view.history
   const subset = base.filter((r) => matchesGroup(r, group))
-  const rows = filterHistory(subset, filters.q, filters.state, filters.node, Number(filters.days), view.now)
+  const rows = filterHistory(subset, filters.q, filters.state, filters.node, Number(filters.days), view.now, t)
+  const mixed = mixedNumbers(base)
   const pages = Math.max(1, Math.ceil(rows.length / size)),
     at = Math.min(pages - 1, page)
   const distinct = (key: 'node' | 'state') =>
@@ -456,9 +464,10 @@ export function History({
                             <button
                               className="tasks-mini-tag"
                               onClick={() => pick(row)}
-                              aria-label={t('detail') + ' ' + row.id}
+                              title={validNumber(row) ?? row.id}
+                              aria-label={t('detail') + ' ' + taskLabel(row, t, mixed)}
                             >
-                              {row.id.slice(0, 8)}
+                              {taskLabel(row, t, mixed)}
                             </button>
                             {row.profile?.name && (
                               <span className="task-chip">{row.profile.name}</span>

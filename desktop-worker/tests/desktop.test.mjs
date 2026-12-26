@@ -9,6 +9,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
       export * from './src/model'
+      export * from '../worker/console/src/task-number'
       export * from './src/i18n'
       export * from './src/policy-model'
       export { desktopDiagnostic } from './src/settings'
@@ -416,5 +417,19 @@ test("maintenance only shows individual checks until they run", () => {
     const done = render({ ...one, disk: ok, tools: ok, encoders: ok });
     assert.equal(count(done), 0);
     assert.ok(done.includes(t("runAllProbes")) && done.includes(t("probeFailed")) && done.includes("network error"));
+  }
+});
+
+test("Server task labels keep local dates, long ordinals and legacy IDs", () => {
+  const row = { id: "abc123456", taskNumber: "M1224001-2026" };
+  const t = m.translator("zh-CN");
+  assert.equal(m.taskLabel(row,t), "12月24日 任务1");
+  assert.equal(m.taskLabel(row,t,true), "12月24日 媒体任务1");
+  assert.equal(m.taskLabel({...row,taskNumber:"I01011000-2027"},m.translator("en"),true), "1/1 Index task 1000");
+  for (const invalid of [undefined, "M0229001-2026", "M1201000-2026", "bad"]) {
+    assert.equal(m.taskLabel({...row,taskNumber:invalid},t), "abc12345");
+  }
+  for (const q of ["1224001", "m1224001-2026", "12月24日任务1", "媒体任务1", "abc12345"]) {
+    assert.equal(m.filterHistory([row],q,"",0,0,t).length,1,q);
   }
 });

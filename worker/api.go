@@ -65,6 +65,7 @@ type lease struct {
 	Dispatch *assignment `json:"dispatch,omitempty"`
 	Check    struct {
 		ID              string            `json:"id"`
+		TaskNumber      taskNumber        `json:"task_number,omitempty"`
 		VideoID         string            `json:"video_id"`
 		ReplacementID   string            `json:"replacement_id"`
 		MappingRevision int64             `json:"mapping_revision"`

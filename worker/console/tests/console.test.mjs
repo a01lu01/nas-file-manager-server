@@ -874,3 +874,13 @@ test('0.3.0: readable node_id pairing, tier overrides, form validation and Linux
  assert.ok(html.includes(t('gpuModeDirect')) && html.includes(t('gpuDirectHint')))
  assert.ok(!html.includes('<fieldset disabled=""'))
 })
+
+test('history includes the same daily number as the Server and searches both labels', () => {
+  const media = { ...row, taskNumber: 'M1224001-2026' }
+  const index = { ...row, key: 'two', taskNumber: 'I1224002-2026', kind: 'preview' }
+  const html = m.layout('history', { ...view, history: [media, index] }, lib, 'zh-HK', 'light')
+  assert.ok(html.includes('12月24日 媒體工作1') && html.includes('12月24日 索引工作2'))
+  for (const q of ['12/24 Task 1', '12/24 Media task 1', 'M1224001-2026']) {
+    assert.deepEqual(m.filterHistory([media,index],q,'','',0,0,m.translator('en')),[media])
+  }
+})

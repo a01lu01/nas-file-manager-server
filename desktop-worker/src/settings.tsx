@@ -134,7 +134,7 @@ export function desktopDiagnostic(
     schema: 1,
     app: "desktop-worker",
     version: worker?.version ?? "0.3.0",
-    build: worker?.build ?? "",
+    build: worker?.build ?? "2",
     running: Boolean(status?.running),
     powerState: status?.power_state ?? "normal",
     intakeMode: worker?.intake.mode ?? null,

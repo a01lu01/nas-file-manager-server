@@ -30,6 +30,7 @@ type mediaConsole struct {
 	secret   [32]byte
 	mu       sync.Mutex
 	sessions map[[32]byte]time.Time
+	updates  sync.Mutex
 }
 
 func newConsole(w *workArea, home string, assets fs.FS) *mediaConsole {
@@ -160,6 +161,18 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	case "GET /api/settings", "POST /api/settings", "POST /api/settings/checks", "POST /api/settings/cache":
 		c.settingsAPI(w, r)
+	case "POST /api/updates/check":
+		if !c.updates.TryLock() {
+			deny(w, 409, "update_busy")
+			return
+		}
+		defer c.updates.Unlock()
+		info, err := runUpdate(r.Context(), nil)
+		if err != nil {
+			deny(w, 502, codeOf(err))
+			return
+		}
+		respond(w, 200, info)
 	case "GET /api/overview":
 		c.overview(w, r)
 	case "POST /api/pair":

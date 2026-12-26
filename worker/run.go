@@ -38,10 +38,11 @@ type checkReport struct {
 }
 
 type runResult struct {
-	Status     string `json:"status"`
-	CheckID    string `json:"check_id,omitempty"`
-	RetryAfter int    `json:"retry_after_seconds,omitempty"`
-	Outcome    string `json:"outcome,omitempty"`
+	TaskNumber taskNumber `json:"-"`
+	Status     string     `json:"status"`
+	CheckID    string     `json:"check_id,omitempty"`
+	RetryAfter int        `json:"retry_after_seconds,omitempty"`
+	Outcome    string     `json:"outcome,omitempty"`
 }
 
 func keepLease(ctx context.Context, renew func(context.Context) (time.Time, error), expires time.Time, interval time.Duration, lost context.CancelCauseFunc) {

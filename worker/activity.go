@@ -321,6 +321,7 @@ func (w *workArea) observedSlot(ctx context.Context, api *apiClient, checkpoint 
 	t := &attemptTrace{b: w.board, slot: checkpoint}
 	result, err := w.runSlot(context.WithValue(ctx, traceKey{}, t), api, checkpoint)
 	t.complete(result, err)
+	result.TaskNumber = t.row.TaskNumber
 	return result, err
 }
 func (b *activityBoard) observedNAS() {

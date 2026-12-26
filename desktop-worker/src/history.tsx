@@ -8,8 +8,7 @@ import {
   Image,
   ListTodo,
   Search,
-  Terminal,
-  Trash2,
+  ListFilter,
   Video,
   X,
 } from "lucide-react";
@@ -30,7 +29,8 @@ import {
 } from "./model";
 import { Copy, Empty, Modal } from "./shell";
 import type { T } from "./i18n";
-import type { ActivityRow, LogEntry, SidecarStatus } from "./types";
+import { RuntimeEvents } from "./runtime";
+import type { ActivityRow, LogEntry, SettingsTab, SidecarStatus } from "./types";
 
 const recentLimit = 3;
 
@@ -543,6 +543,7 @@ export function HistoryPage({
   t,
   lang,
   onClearLogs,
+  onOpenSettings,
 }: {
   status: SidecarStatus | null;
   logs: LogEntry[];
@@ -550,9 +551,11 @@ export function HistoryPage({
   t: T;
   lang: string;
   onClearLogs: () => void;
+  onOpenSettings?: (target: SettingsTab) => void;
 }) {
   const [group, choose] = useState<Group>("all");
   const [tab, setTab] = useState<"records" | "logs">("records");
+  const [eventTask, selectTask] = useState<ActivityRow>();
   const items = status?.worker?.activity.history ?? [];
   const cards: [Group, string, string][] = [
     ["all", "allRecords", ""],
@@ -583,7 +586,7 @@ export function HistoryPage({
             className={"tasks-tab" + (tab === "logs" ? " active" : "")}
             onClick={() => setTab("logs")}
           >
-            <Terminal size={15} aria-hidden="true" />
+            <ListFilter size={15} aria-hidden="true" />
             <span>{t("tabRuntimeLogs")}</span>
             <span className="tasks-tab-pill">{logs.length}</span>
           </button>
@@ -611,32 +614,11 @@ export function HistoryPage({
       {tab === "records" ? (
         <HistoryTable items={items} now={now} t={t} lang={lang} group={group} reset={() => choose("all")} />
       ) : (
-        <section className="settings-card" aria-label={t("logsTitle")}>
-          <div className="settings-card-header">
-            <div className="settings-card-title">
-              <Terminal size={18} aria-hidden="true" />
-              <h3>
-                {t("logsTitle")} <span className="settings-count-pill">{logs.length}</span>
-              </h3>
-            </div>
-            <button type="button" className="button" disabled={!logs.length} onClick={onClearLogs}>
-              <Trash2 size={14} aria-hidden="true" />
-              {t("clearLogs")}
-            </button>
-          </div>
-          <div className="settings-card-body">
-            <div className="desktop-log-box is-full">
-              {!logs.length
-                ? t("logsEmpty")
-                : logs
-                    .map(
-                      (entry) =>
-                        `[${new Date(entry.ts).toLocaleTimeString(lang, { hour12: false })}] [${entry.stream}] ${entry.line}`
-                    )
-                    .join("\n")}
-            </div>
-          </div>
-        </section>
+        <>
+          <RuntimeEvents logs={logs} items={items} t={t} lang={lang} clear={onClearLogs}
+            settings={onOpenSettings} select={selectTask} />
+          {eventTask && <Details row={eventTask} t={t} lang={lang} close={() => selectTask(undefined)} />}
+        </>
       )}
     </section>
   );

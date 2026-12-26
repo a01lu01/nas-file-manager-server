@@ -4,6 +4,7 @@ mod config;
 mod host_cpu;
 mod keychain;
 mod power;
+mod runtime_log;
 mod sidecar;
 mod tray;
 
@@ -36,7 +37,7 @@ pub fn run() {
                     .unwrap_or(false);
                 if configured && keychain::has_api_key() {
                     if let Err(err) = auto_mgr.start(&auto_handle).await {
-                        auto_mgr.push_log("host", format!("启动时自动拉起节点失败: {err}"));
+                        auto_mgr.push_log("host", "startup_error");
                         auto_mgr.set_last_error(Some(err));
                     }
                 }

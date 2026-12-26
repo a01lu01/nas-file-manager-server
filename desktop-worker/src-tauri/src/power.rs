@@ -30,10 +30,7 @@ pub fn spawn_power_monitor(app: AppHandle, manager: Arc<SidecarManager>) {
 
             if wall_elapsed > mono_elapsed.saturating_add(SLEEP_JUMP_THRESHOLD_SECS) {
                 let was_running = manager.is_running().await;
-                manager.push_log(
-                    "host",
-                    format!("检测到系统休眠唤醒（挂起约 {} 秒）", wall_elapsed.saturating_sub(mono_elapsed)),
-                );
+                manager.push_log("host", "wake");
 
                 if was_running {
                     manager.set_power_state("sleeping", None);
@@ -42,14 +39,11 @@ pub fn spawn_power_monitor(app: AppHandle, manager: Arc<SidecarManager>) {
                         "cooldown",
                         Some(Duration::from_secs(WAKE_COOLDOWN_SECS)),
                     );
-                    manager.push_log(
-                        "host",
-                        format!("唤醒后进入 {WAKE_COOLDOWN_SECS} 秒冷却保护期，结束后自动恢复接单"),
-                    );
+                    manager.push_log("host", "cooldown");
                     tokio::time::sleep(Duration::from_secs(WAKE_COOLDOWN_SECS)).await;
                     manager.set_power_state("normal", None);
-                    if let Err(e) = manager.start(&app).await {
-                        manager.push_log("host", format!("冷却期结束自动重启失败: {e}"));
+                    if manager.start(&app).await.is_err() {
+                        manager.push_log("host", "startup_error");
                     }
                 }
             }

@@ -260,18 +260,37 @@ button.sidebar-conn-card:hover,
   font-size: 13px;
   cursor: pointer;
 }
-.desktop-log-box {
-  background: #11131a;
-  color: #d8deee;
-  border-radius: 10px;
-  padding: 12px 14px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.5;
-  max-height: 240px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
+.runtime-events .settings-card-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.runtime-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 15px 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.runtime-row + .runtime-row {
+  border-top: 1px solid var(--line);
+}
+.runtime-body { min-width: 0; overflow-wrap: anywhere; }
+.runtime-body summary, .runtime-meta, .runtime-count {
+  font-size: 12px;
+  color: var(--muted);
+}
+.runtime-body summary { width: fit-content; cursor: pointer; margin-top: 4px; }
+.runtime-body summary:hover, .runtime-body summary:focus-visible { color: var(--brand); }
+.runtime-body .tasks-detail-id-row { flex-wrap: wrap; margin-top: 6px; }
+.runtime-body .tasks-detail-id-row code { white-space: normal; overflow-wrap: anywhere; }
+.runtime-meta { display: grid; justify-items: end; gap: 6px; max-width: 175px; text-align: end; }
+.runtime-attention { color: #914c07; background: #fff1dc; }
+:root[data-theme='dark'] .runtime-attention { color: #ffc887; background: #50361f; }
+@media (max-width: 840px) {
+  .runtime-row { grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
+  .runtime-meta { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; max-width: none; text-align: start; }
 }
 
 /* 暗黑模式覆盖 */
@@ -600,11 +619,6 @@ button.tasks-toolbar-btn:focus-visible .dash-card-chevron {
 }
 :root[data-theme='dark'] .desktop-kpi-pill.is-done strong {
   color: #4ade80;
-}
-
-.desktop-log-box.is-full {
-  max-height: calc(100dvh - 160px);
-  min-height: 260px;
 }
 
 /* 桌面表格防换行挤压：统一横向滚动并覆盖 web 端 <=760px 的竖排规则 */

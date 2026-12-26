@@ -127,7 +127,7 @@ impl SidecarManager {
             buf.push_back(LogEntry {
                 ts: chrono::Utc::now().timestamp_millis(),
                 stream: stream.to_string(),
-                line: text,
+                line: if stream == "host" { text } else { crate::runtime_log::project(&text) },
             });
         }
     }
@@ -183,11 +183,11 @@ impl SidecarManager {
             match active.child.try_wait() {
                 Ok(None) => return true,
                 Ok(Some(status)) => {
-                    self.push_log("host", format!("Worker 进程已退出 ({status})"));
+                    self.push_log("host", if status.success() { "stopped" } else { "exited" });
                     *guard = None;
                 }
-                Err(e) => {
-                    self.push_log("host", format!("检查 Worker 进程状态失败: {e}"));
+                Err(_) => {
+                    self.push_log("host", "state_error");
                     *guard = None;
                 }
             }
@@ -361,7 +361,7 @@ impl SidecarManager {
             cpu_task,
         });
         self.set_last_error(None);
-        self.push_log("host", format!("Worker Sidecar 已启动，IPC 地址: {ipc_addr}"));
+        self.push_log("host", "started");
         Ok(())
     }
 
@@ -389,12 +389,12 @@ impl SidecarManager {
         match tokio::time::timeout(Duration::from_secs(8), proc.child.wait()).await {
             Ok(_) => {}
             Err(_) => {
-                self.push_log("host", "Worker 优雅退出超时，强制终止子进程");
+                self.push_log("host", "forced_stop");
                 let _ = proc.child.kill().await;
                 let _ = proc.child.wait().await;
             }
         }
-        self.push_log("host", "Worker Sidecar 已停止");
+        self.push_log("host", "stopped");
         Ok(())
     }
 
@@ -430,7 +430,7 @@ impl SidecarManager {
             let body = resp.text().await.unwrap_or_default();
             return Err(format!("切换接单模式失败: {}", format_worker_error(&body)));
         }
-        self.push_log("host", format!("已切换接单模式为: {mode}"));
+        self.push_log("host", format!("intake_{mode}"));
         Ok(())
     }
 
@@ -461,14 +461,7 @@ impl SidecarManager {
             .and_then(|p| p.get("pending"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        self.push_log(
-            "host",
-            if pending {
-                "运行策略已保存，等待当前任务结束后生效"
-            } else {
-                "运行策略已即时生效"
-            },
-        );
+        self.push_log("host", if pending { "policy_pending" } else { "policy_applied" });
         Ok(Some(pending))
     }
 
@@ -531,7 +524,7 @@ impl SidecarManager {
                     Ok(None) => Some((active.ipc_addr.clone(), active.ipc_token.clone())),
                     Ok(Some(status)) => {
                         let msg = format!("Worker 进程意外退出 ({status})");
-                        self.push_log("host", msg.clone());
+                        self.push_log("host", "exited");
                         if !status.success() {
                             self.set_last_error(Some(msg));
                         }
@@ -621,7 +614,7 @@ impl SidecarManager {
 
         // 节点已在运行中时，工作区已由当前 Sidecar 持锁；不再重复拉起离线 doctor 进程以避免 workspace_busy。
         if self.is_running().await {
-            self.push_log("host", "节点运行中，已完成内置组件完整性校验");
+            self.push_log("host", "verified");
             return DoctorReport {
                 ok: true,
                 binaries,
@@ -665,7 +658,7 @@ impl SidecarManager {
                 let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 let parsed = serde_json::from_str::<serde_json::Value>(&stdout).ok();
                 if out.status.success() {
-                    self.push_log("host", "自检（doctor）通过");
+                    self.push_log("host", "doctor_ok");
                     DoctorReport {
                         ok: true,
                         binaries,
@@ -681,7 +674,7 @@ impl SidecarManager {
                         format!("doctor 返回非零状态码: {}", out.status)
                     };
                     let msg = format_worker_error(&raw);
-                    self.push_log("host", format!("自检失败: {msg}"));
+                    self.push_log("host", "doctor_error");
                     DoctorReport {
                         ok: false,
                         binaries,

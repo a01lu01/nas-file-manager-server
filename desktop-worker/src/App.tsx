@@ -115,7 +115,9 @@ export default function App() {
     try {
       const [s, l] = await Promise.all([getStatus(), getLogs()]);
       setStatus(s);
-      setLogs(l);
+      setLogs((previous) => previous.length === l.length && previous.every((row, i) =>
+        row.ts === l[i].ts && row.line === l[i].line && row.stream === l[i].stream
+      ) ? previous : l);
       setNow(s.worker?.activity.now || Date.now());
     } catch {
       // 忽略瞬时轮询错误
@@ -411,6 +413,7 @@ export default function App() {
           t={t}
           lang={locale}
           onClearLogs={() => void handleClearLogs()}
+          onOpenSettings={openSettings}
         />
       )}
 

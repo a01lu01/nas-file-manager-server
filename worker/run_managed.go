@@ -27,6 +27,7 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 	for _, checkpoint := range checkpoints {
 		workers.Go(func() {
 			client := *api
+			waiting := false
 			for ctx.Err() == nil {
 				result, err := w.observedSlot(ctx, &client, checkpoint)
 				delay := time.Duration(result.RetryAfter) * time.Second
@@ -35,9 +36,19 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 						return
 					}
 					reports.Lock()
-					_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"status": "task_waiting", "code": codeOf(err)})
+					event := map[string]string{"status": "task_waiting", "code": codeOf(err)}
+					if result.TaskNumber != "" {
+						event["task_number"] = string(result.TaskNumber)
+					}
+					_ = json.NewEncoder(os.Stderr).Encode(event)
+					waiting = true
 					reports.Unlock()
 					delay = 5 * time.Second
+				} else if waiting && (result.Status == "no_task" || result.Status == "report_recorded") {
+					reports.Lock()
+					_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"status": "poll_resumed"})
+					reports.Unlock()
+					waiting = false
 				}
 				if result.Status == "local_report_saved" {
 					delay = max(delay, 30*time.Second)

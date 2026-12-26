@@ -9,6 +9,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
       export * from './src/model'
+      export { runtimeEvents } from './src/runtime'
       export * from '../worker/console/src/task-number'
       export * from './src/i18n'
       export * from './src/policy-model'
@@ -163,7 +164,7 @@ test("3-locale words have matching placeholders and all referenced t() keys exis
     const params = (s) => s.match(/\{\w+\}/g)?.sort() ?? [];
     for (const v of labels) assert.deepEqual(params(v), params(labels[0]), key);
   }
-  for (const file of ["App", "shell", "dashboard", "history", "host", "settings"]) {
+  for (const file of ["App", "shell", "dashboard", "history", "host", "settings", "runtime"]) {
     const src = readFileSync("src/" + file + ".tsx", "utf8");
     for (const [, key] of src.matchAll(/\bt\("(\w+)"\s*[,)]/g)) assert.ok(m.words[key], `${file}: ${key}`);
   }
@@ -175,7 +176,7 @@ test("all static CSS classes exist across cascaded stylesheets and source has ze
   const files = Array.from(main.matchAll(/import\s+["']([^"']+\.css)["']/g), (x) => x[1]);
   assert.equal(files.length, 6);
   const css = files.map((f) => readFileSync("src/" + f, "utf8")).join("\n");
-  for (const file of ["App", "shell", "dashboard", "history", "host", "settings"]) {
+  for (const file of ["App", "shell", "dashboard", "history", "host", "settings", "runtime"]) {
     const src = readFileSync("src/" + file + ".tsx", "utf8");
     assert.doesNotMatch(src, /style=\{/, `${file}: inline style forbidden`);
     for (const [, names] of src.matchAll(/className="([^"]+)"/g)) {
@@ -432,4 +433,16 @@ test("Server task labels keep local dates, long ordinals and legacy IDs", () => 
   for (const q of ["1224001", "m1224001-2026", "12月24日任务1", "媒体任务1", "abc12345"]) {
     assert.equal(m.filterHistory([row],q,"",0,0,t).length,1,q);
   }
+});
+
+test("runtime events group repeats, preserve recovery and strip raw details", () => {
+  const wait = { stream:"stderr", ts:1, line:JSON.stringify({status:"task_waiting",code:"workspace_quota",task_number:"M1224001-2026",path:"private/token"}) };
+  const resumed = { stream:"stderr", ts:3, line:'{"status":"poll_resumed"}' };
+  const rows = m.runtimeEvents([wait,{...wait,ts:2},resumed,{...wait,ts:4},{...wait,line:"private/token",ts:5}]);
+  assert.deepEqual(rows.map(r => r.tone), ["info","attention","normal","attention"]);
+  assert.equal(rows[3].action, "storage");
+  assert.equal(rows[3].count, 2);
+  assert.equal(rows[3].number, "M1224001-2026");
+  assert.equal(rows[3].last, 2);
+  assert.ok(!JSON.stringify(rows).includes("private"));
 });

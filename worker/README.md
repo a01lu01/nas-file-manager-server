@@ -1,6 +1,6 @@
 # NFM 媒体核验 Worker
 
-Linux 专用媒体机与 macOS、Windows 桌面端共用这个 Go 模块。当前源码为 `0.2.9` 构建 2，节点在本地工作盘处理视频核验、压缩和 HEIC 主图转换，通过任务租约回传结果。[服务端核验接口](../docs/media-verification-api.md)
+Linux 专用媒体机与 macOS、Windows 桌面端共用这个 Go 模块。当前源码为 `0.3.0` 构建 2，节点在本地工作盘处理视频核验、压缩和 HEIC 主图转换，通过任务租约回传结果。[服务端核验接口](../docs/media-verification-api.md)
 
 在 `codex/media-worker` 上维护共用代码。Linux 服务和桌面安装包从同一提交的 `worker/` 构建。平台差异放在对应的 Go 平台文件中。[桌面工程](../desktop-worker/)负责窗口、配对和进程管理，安装包版本单独维护。[三平台验证](../.github/workflows/worker-desktop-build.yml)和[桌面打包](../.github/workflows/desktop-worker-package.yml)均使用所选提交。
 
@@ -9,6 +9,13 @@ Linux 常驻媒体机的[设置](../docs/media-console.md#本机设置)分为「
 Server 的画质预设可以省略 `threads`。编码线程上限设为 0 时沿用本机 `decode_threads`，云龙共享资源模式下无指定值时沿用最多 18 个编码线程的默认配置。设置独立上限后，无指定值的预设使用该上限，已指定值的取两者较小值。历史预设保留原修订，执行时将其中的线程数限制在本机上限内。
 
 视频源含纯 QuickTime `tmcd` 时间码数据轨时可以压缩。CPU 和 NVENC 都使用 `-dn -write_tmcd 0` 生成 MP4，避免封装器从元数据重新生成时间码轨。轨道布局、时间戳和帧数仍参与核验，AAC 音轨直接复制。其他数据轨、字幕及不支持的编解码格式仍按原规则处理。
+
+## 0.3.0 构建 2 的更新与验收
+
+- 构建 1 需手动升级。桌面端在「设置 → 维护」或托盘／菜单栏检查更新，确认后下载到系统下载目录。大小、SHA-256 均匹配才保留安装包。请等任务结束，退出桌面端再安装。Linux 在「设置 → 维护」检查，运维人员核验后择时部署，保留旧程序及原配置。
+- 手动触发 [打包工作流](../.github/workflows/desktop-worker-package.yml)，勾选 `include_linux` 可同步生成 Linux 运维包。`internal-preview` 需要独立 HTTPS 目录 `update_site` 和内网 IPv4 `update_lan`。地址由构建时确定，按域名校验证书，固定连接内网 IP。`release` 仅访问 `https://nfm.skyloong.cc/updates/media-worker/`，构建时两个内网参数均须留空。更新与节点配对相互独立。
+- 每次更新 [三语摘要](release-notes.json) 和程序版本后，构建脚本检查内核实际版本与渠道。将每份产物按 `darwin-arm64/`、`windows-amd64/`、`linux-amd64/` 分目录托管，先放版本文件，最后替换各自的 `latest.json`。安装包和清单须在同一 HTTPS 目录直接返回 200，禁用重定向。内测目录限定内网。产物生成不会自动开通托管。
+- 本轮手动验证快捷入口、自检状态、任务编号与搜索、桌面事件日志和检查更新。历史记录及旧 Server 未传编号时显示短 ID。硬件授权、任务准入及公司资源调度另批验证。
 
 ## Linux 构建与运行
 

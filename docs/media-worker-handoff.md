@@ -4,7 +4,11 @@
 
 ## 下一轮交接
 
-**媒体机 0.3.0 构建 2 · 收集反馈中。** 本轮包括[发行版官网更新与局域网内测](media-worker-next-round.md#6-媒体机检查与获取更新)、[同步 Server 任务编号](media-worker-next-round.md#同步-server-任务编号)、[统一自检结果显示](media-worker-next-round.md#自检单项按钮与结果显示)和[桌面端运行日志事件列表](media-worker-next-round.md#运行日志的日常查看方式)。发行版固定走官网，构建 2 内测包只用公司局域网地址，两者不自动切换。内测出包前核定清单地址，无需等待 Server 增加安装包分发接口。Server 端仍需补齐图片领单响应的 `task_number`。视频领单已有 `check.task_number`。等构建 1 测试反馈汇总后统一实施、出包和验收。
+**媒体机 0.3.0 构建 2 · 代码已完成，待安装验收。** 总览「任务与接单」和连接快捷入口直达常规。普通设置保留最近页签。自检的单项按钮在结果出现后收起。桌面日志可筛选、展开详情和复制脱敏记录。两端支持 Server 任务编号、短 ID 回退和手动检查更新。[实施与验收清单](media-worker-next-round.md) · [打包说明](../worker/README.md)
+
+- 视频领单已有 `check.task_number`，图片领单需 Server 补齐顶层 `task_number` 后才能显示完整编号。可对照同一个运行中任务及完成记录验证搜索和复制。
+- 构建 1 手动升级。内测固定访问群晖独立目录 `/nfm-worker-updates/`，发行版固定访问官网。构建 2 只生成安装包、清单和摘要，不部署节点或更新目录。未提供清单时可验证失败提示，正式下载验证待目录上线。
+- 本地两端前端一共 42 项测试通过，macOS 上 Go 竞态测试通过 96 项、跳过 4 项。后端调度、硬件授权和接单范围留待独立验证。
 
 **下次后端更新**　[拆分公司资源调度](media-worker-next-round.md#拆分公司资源调度)。前端工作区已移除设置开关，后端尚未拆分。优先核对 `local_settings.go`、`console_settings.go`、`resource_scheduler.go` 与 `resource_nvenc.go`，同步处理旧设置兼容、GPU 自检和实际执行。
 

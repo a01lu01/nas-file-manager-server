@@ -4,7 +4,7 @@
 
 ## 下一轮交接
 
-**媒体机 0.3.0 构建 2 · 收集反馈中。** 本轮包括[检查更新与局域网分发](media-worker-next-round.md#6-媒体机检查与获取更新)、[同步 Server 任务编号](media-worker-next-round.md#同步-server-任务编号)和[统一自检结果显示](media-worker-next-round.md#自检单项按钮与结果显示)。需与 Server 端确认版本清单和下载接口，并补齐图片领单响应的 `task_number`。视频领单已有 `check.task_number`。等构建 1 测试反馈汇总后统一实施、出包和验收。
+**媒体机 0.3.0 构建 2 · 收集反馈中。** 本轮包括[检查更新与局域网分发](media-worker-next-round.md#6-媒体机检查与获取更新)、[同步 Server 任务编号](media-worker-next-round.md#同步-server-任务编号)、[统一自检结果显示](media-worker-next-round.md#自检单项按钮与结果显示)和[桌面端运行日志事件列表](media-worker-next-round.md#运行日志的日常查看方式)。需与 Server 端确认版本清单和下载接口，并补齐图片领单响应的 `task_number`。视频领单已有 `check.task_number`。等构建 1 测试反馈汇总后统一实施、出包和验收。
 
 **下次后端更新**　[拆分公司资源调度](media-worker-next-round.md#拆分公司资源调度)。前端工作区已移除设置开关，后端尚未拆分。优先核对 `local_settings.go`、`console_settings.go`、`resource_scheduler.go` 与 `resource_nvenc.go`，同步处理旧设置兼容、GPU 自检和实际执行。
 

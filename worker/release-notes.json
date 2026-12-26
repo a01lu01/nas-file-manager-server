@@ -1,0 +1,10 @@
+{
+  "version": "0.3.0",
+  "build": 2,
+  "minimumVersion": "0.3.0",
+  "notes": {
+    "zh-CN": "同步 Server 任务编号，自检完成后仅显示结果，新增手动检查更新。桌面端可直达常规设置，并按事件查看和筛选运行日志。",
+    "zh-HK": "同步 Server 工作編號，自我檢查完成後只顯示結果，新增手動檢查更新。桌面版可直達一般設定，並按事件檢視及篩選執行記錄。",
+    "en": "See Server task numbers, clear self-check results and manual update checks. Desktop shortcuts open General settings directly, and runtime events can be filtered."
+  }
+}

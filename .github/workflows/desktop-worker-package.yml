@@ -4,9 +4,25 @@ on:
   workflow_dispatch:
     inputs:
       release_channel:
-        description: "内部测试构建标签（仅用于 Artifact 命名）"
-        required: false
-        default: "internal-preview"
+        description: "更新渠道"
+        type: choice
+        options: [internal-preview, release]
+        default: internal-preview
+      update_site:
+        description: "内测必填，HTTPS 更新目录，末尾带 /。正式包留空"
+        type: string
+      update_lan:
+        description: "内测必填，更新目录对应的内网 IPv4。正式包留空"
+        type: string
+      include_linux:
+        description: "同时生成 Linux amd64 运维包"
+        type: boolean
+        default: false
+
+env:
+  NFM_CHANNEL: ${{ inputs.release_channel }}
+  NFM_UPDATE_SITE: ${{ inputs.update_site }}
+  NFM_UPDATE_LAN: ${{ inputs.update_lan }}
 
 permissions:
   contents: read
@@ -22,15 +38,11 @@ jobs:
           - os: macos-latest
             platform: darwin-arm64
             target_triple: aarch64-apple-darwin
-            goos: darwin
-            goarch: arm64
             ext: ""
             bundle: dmg
           - os: windows-latest
             platform: windows-amd64
             target_triple: x86_64-pc-windows-msvc
-            goos: windows
-            goarch: amd64
             ext: ".exe"
             bundle: nsis
 
@@ -59,13 +71,9 @@ jobs:
           go test -race -v ./...
 
       - name: Build Go Worker Sidecar
-        shell: bash
-        run: |
-          mkdir -p desktop-worker/src-tauri/binaries
-          cd worker
-          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build \
-            -trimpath -ldflags="-s -w" \
-            -o "../desktop-worker/src-tauri/binaries/nfm-media-worker-${{ matrix.target_triple }}${{ matrix.ext }}" .
+        run: >-
+          node worker/package-release.mjs build ${{ matrix.platform }}
+          desktop-worker/src-tauri/binaries/nfm-media-worker-${{ matrix.target_triple }}${{ matrix.ext }}
 
       - name: Download static FFmpeg / FFprobe (macOS arm64)
         if: runner.os == 'macOS'
@@ -158,7 +166,7 @@ jobs:
       - name: Install frontend dependencies & generate Tauri icons
         working-directory: desktop-worker
         run: |
-          npm install
+          npm ci
           npx tauri icon src-tauri/icons/app-icon.png
 
       - name: Build Windows Desktop Installer
@@ -188,43 +196,51 @@ jobs:
           hdiutil create -srcfolder "$staging" -volname "NFM Media Worker" -fs HFS+ -format UDZO "$dmg"
           hdiutil verify "$dmg"
 
-      - name: Collect installer artifacts & write SHA-256 checksums
-        shell: bash
-        run: |
-          node - << 'EOF'
-          const fs = require("fs");
-          const path = require("path");
-          const crypto = require("crypto");
-
-          const bundleType = "${{ matrix.bundle }}";
-          const srcDir = path.join("desktop-worker", "src-tauri", "target", "release", "bundle", bundleType);
-          const outDir = path.join("dist-artifacts");
-          fs.mkdirSync(outDir, { recursive: true });
-
-          const entries = fs.readdirSync(srcDir).filter((f) => f.endsWith(".dmg") || f.endsWith(".exe"));
-          if (entries.length === 0) {
-            throw new Error(`No installer found in ${srcDir}`);
-          }
-
-          const lines = [];
-          for (const file of entries) {
-            const src = path.join(srcDir, file);
-            const dst = path.join(outDir, file);
-            fs.copyFileSync(src, dst);
-            const digest = crypto.createHash("sha256").update(fs.readFileSync(dst)).digest("hex");
-            lines.push(`${digest}  ${file}`);
-          }
-          fs.copyFileSync(
-            path.join("desktop-worker", "THIRD_PARTY_LICENSES.md"),
-            path.join(outDir, "THIRD_PARTY_LICENSES.md")
-          );
-          fs.writeFileSync(path.join(outDir, "SHA256SUMS.txt"), lines.join("\n") + "\n", "utf8");
-          console.log("Artifacts ready:\n" + lines.join("\n"));
-          EOF
+      - name: Verify package metadata and generate feed
+        run: >-
+          node worker/package-release.mjs collect ${{ matrix.platform }}
+          desktop-worker/src-tauri/binaries/nfm-media-worker-${{ matrix.target_triple }}${{ matrix.ext }}
+          desktop-worker/src-tauri/target/release/bundle/${{ matrix.bundle }}
 
       - name: Upload Desktop Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: nfm-media-worker-desktop-${{ matrix.platform }}-${{ inputs.release_channel || 'internal-preview' }}
           path: dist-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Package (linux-amd64)
+    if: inputs.include_linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: worker/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Go vet & unit tests
+        working-directory: worker
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Package Linux Worker with embedded console
+        run: |
+          node worker/package-release.mjs build linux-amd64 stage/nfm-media-worker
+          cp worker/README.md stage/
+          mkdir linux-archive
+          tar -C stage -czf linux-archive/worker.tar.gz nfm-media-worker README.md
+          node worker/package-release.mjs collect linux-amd64 stage/nfm-media-worker linux-archive
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfm-media-worker-linux-amd64-${{ inputs.release_channel }}
+          path: dist-artifacts/
+          if-no-files-found: error
           retention-days: 14

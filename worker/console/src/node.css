@@ -1803,6 +1803,19 @@ dialog:has(.policy-maintenance) {
   padding: 10px 12px;
   overflow-wrap: anywhere;
 }
+.update-summary {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.update-summary p {
+  margin: 0;
+  white-space: pre-line;
+}
+.update-summary code {
+  font-size: 12px;
+  color: var(--muted);
+}
 .policy-maintenance .button {
   flex-shrink: 0;
   white-space: normal;

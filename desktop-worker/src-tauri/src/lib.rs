@@ -7,6 +7,7 @@ mod power;
 mod runtime_log;
 mod sidecar;
 mod tray;
+mod updates;
 
 use sidecar::SidecarManager;
 use std::sync::Arc;
@@ -52,6 +53,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::worker_update,
+            tray::update_menu_locale,
             commands::get_config,
             commands::parse_pairing_code,
             commands::save_config,

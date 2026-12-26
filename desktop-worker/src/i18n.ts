@@ -1,9 +1,11 @@
+import { updateWords } from '../../worker/console/src/updates'
 import type { Locale } from "./types";
 
 export const locales: Locale[] = ["zh-CN", "zh-TW", "en"];
 export type T = (key: string, params?: Record<string, string | number>) => string;
 
 export const words: Record<string, [string, string, string]> = {
+  ...updateWords,
   dashboard: ["总览", "總覽", "Overview"],
   history: ["记录", "記錄", "History"],
   host: ["本机", "本機", "Host"],

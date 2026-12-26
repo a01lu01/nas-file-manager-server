@@ -2,7 +2,23 @@ use crate::sidecar::SidecarManager;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, Manager};
+use tauri::{App, Emitter, Manager};
+
+struct UpdateItem(MenuItem<tauri::Wry>);
+
+#[tauri::command]
+pub fn update_menu_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    let label = match locale.as_str() {
+        "en" => "Check for Updates…",
+        "zh-TW" => "檢查更新…",
+        _ => "检查更新…",
+    };
+    app.state::<UpdateItem>()
+        .inner()
+        .0
+        .set_text(label)
+        .map_err(|e| e.to_string())
+}
 
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "打开控制台", true, None::<&str>)?;
@@ -10,17 +26,25 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
     let resume_item = MenuItem::with_id(app, "resume", "恢复接单", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出并清理进程", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&show_item, &pause_item, &resume_item, &quit_item])?;
+    let updates = MenuItem::with_id(app, "update", "检查更新…", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_item, &pause_item, &resume_item, &updates, &quit_item],
+    )?;
+    app.manage(UpdateItem(updates));
 
     let mut builder = TrayIconBuilder::with_id("nfm-worker-tray")
         .menu(&menu)
         .tooltip("NFM Media Worker")
         .on_menu_event(|app_handle, event| match event.id.as_ref() {
-            "show" => {
+            "show" | "update" => {
                 if let Some(window) = app_handle.get_webview_window("main") {
                     let _ = window.unminimize();
                     let _ = window.show();
                     let _ = window.set_focus();
+                    if event.id.as_ref() == "update" {
+                        let _ = window.emit("nfm-check-updates", ());
+                    }
                 }
             }
             "pause" => {

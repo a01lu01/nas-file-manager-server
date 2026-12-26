@@ -359,6 +359,7 @@ export function MaintenanceDialog({
   onRunProbe,
   onRunAll,
   onReset,
+  onUpdate,
   onClose,
 }: {
   cfg: DesktopConfigView;
@@ -373,6 +374,7 @@ export function MaintenanceDialog({
   onRunProbe: (key: DesktopProbeKey) => void;
   onRunAll: () => void;
   onReset: () => void;
+  onUpdate?: () => void;
   onClose: () => void;
 }) {
   const checking = busy || Boolean(activeProbe);
@@ -445,6 +447,9 @@ export function MaintenanceDialog({
               })}
             </div>
             <div className="maintenance-footer-row">
+              <button type="button" className="button" onClick={onUpdate} disabled={checking || !onUpdate}>
+                <RotateCcw size={15} aria-hidden="true" />{t("updateCheck")}
+              </button>
               <button
                 type="button"
                 className="button"
@@ -618,6 +623,7 @@ export function SettingsPage({
   onResetDefaults,
   onSetIntake,
   onDoctor,
+  onUpdate,
   initialDialog,
 }: {
   cfg: DesktopConfigView;
@@ -645,6 +651,7 @@ export function SettingsPage({
   onResetDefaults: () => Promise<void> | void;
   onSetIntake: (mode: IntakeMode) => void;
   onDoctor: () => Promise<void> | void;
+  onUpdate?: () => void;
   initialDialog?: "maintenance" | null;
 }) {
   const [dialog, setDialog] = useState<"maintenance" | "pair" | "reset" | "clear" | null>(
@@ -1729,6 +1736,7 @@ export function SettingsPage({
           onDoctor={() => void onDoctor()}
           onRunProbe={(k) => void handleSingleProbe(k)}
           onRunAll={() => void handleRunAllChecks()}
+          onUpdate={onUpdate}
           onReset={() => setDialog("reset")}
           onClose={() => setDialog(null)}
         />

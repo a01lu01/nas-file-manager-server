@@ -1,9 +1,11 @@
+import { updateWords } from './updates'
 import { policyWords } from './policy-text'
 export const locales = ['zh-CN', 'zh-HK', 'en'] as const
 export type Language = (typeof locales)[number]
 export type { Translate as T } from '../../../web/src/i18n'
 import type { Translate as T } from '../../../web/src/i18n'
 export const words: Record<string, [string, string, string]> = {
+  ...updateWords,
   ...policyWords,
   localReuse: ['本机复用原片', '本機重用原片', 'Source reused locally'],
   localIntake: ['本机接单', '本機接單', 'Local intake'],

@@ -23,6 +23,7 @@ import { NoticeBar, Shell } from "./shell";
 import { Dashboard } from "./dashboard";
 import { HistoryPage } from "./history";
 import { HostPage } from "./host";
+import { useWorkerUpdate } from "./updates";
 import { SettingsPage } from "./settings";
 import type {
   DesktopConfigView,
@@ -69,6 +70,7 @@ export default function App() {
   const [settingsDialog, setSettingsDialog] = useState<"maintenance" | null>(null);
   const [policy, setPolicy] = useState<DesktopPolicyValues>(defaultDesktopPolicy);
   const t = translator(locale);
+  const updates = useWorkerUpdate(locale, t);
 
   const [cfg, setCfg] = useState<DesktopConfigView>({
     server_url: "",
@@ -465,9 +467,11 @@ export default function App() {
           onResetDefaults={handleResetDefaults}
           onSetIntake={(mode) => void handleSetIntake(mode)}
           onDoctor={handleDoctor}
+          onUpdate={updates.open}
           initialDialog={settingsDialog}
         />
       )}
+      {updates.dialog}
     </Shell>
   );
 }

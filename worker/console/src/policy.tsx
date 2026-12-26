@@ -1,3 +1,4 @@
+import { updateNotes, type Update } from './updates'
 import { useState, type ReactNode } from 'react'
 import { SlidersHorizontal, Cpu, HardDrive, Wrench, Download, ShieldCheck } from 'lucide-react'
 import { Modal } from '../../../web/src/components'
@@ -24,6 +25,7 @@ import {
 const icons = { connection: SlidersHorizontal, performance: Cpu, storage: HardDrive }
 const probes = ['server', 'disk', 'tools', 'encoders', 'gpu'] as const
 interface Props {
+  lang: string
   policy?: Policy
   section: Section
   selectSection: (section: Section) => void
@@ -49,6 +51,7 @@ function download(p: Policy, checks: Checks) {
 
 type Totals = { files: number; bytes: number }
 export function PolicyEditor({
+  lang,
   policy,
   section,
   selectSection,
@@ -72,6 +75,7 @@ export function PolicyEditor({
   >()
   const [stats, setStats] = useState<{ total: Totals; revision: number; cleared: boolean }>()
   const [report, setReport] = useState<Report>()
+  const [update, setUpdate] = useState<Update>()
   const [tierOverrides, setTierOverrides] = useState<Partial<Record<TierKey, TierValues>>>(() =>
     loadTierOverrides(),
   )
@@ -362,6 +366,12 @@ export function PolicyEditor({
       {dialog?.action === 'maintenance' && (
         <MaintenanceDialog
           {...{ p, t, busy, disabled, stale, check, checkAll, error }}
+          lang={lang}
+          update={update}
+          checkUpdate={() => void execute('update', async () => {
+            setUpdate(undefined)
+            setUpdate(await call<Update>('updates/check', token, 'POST'))
+          })}
           report={currentReport}
           onClose={() => setDialog(undefined)}
           onReset={() => setDialog({ action: 'reset', revision: p.revision })}
@@ -440,6 +450,9 @@ type Report = {
   details: Partial<Record<keyof Checks, string>>
 }
 interface MaintenanceProps {
+  update?: Update
+  lang?: string
+  checkUpdate?: () => void
   p: Policy
   t: T
   busy: string
@@ -454,6 +467,9 @@ interface MaintenanceProps {
 }
 
 export function MaintenanceDialog({
+  update,
+  lang = 'zh-CN',
+  checkUpdate,
   p,
   t,
   busy,
@@ -529,12 +545,33 @@ export function MaintenanceDialog({
             })}
           </div>
           <div className="settings-hero-input-row">
+            <button className="button" type="button" disabled={disabled || !checkUpdate} onClick={checkUpdate}>
+              {t(busy === 'update' ? 'loading' : 'updateCheck')}
+            </button>
             <button className="button" type="button" disabled={!!busy} onClick={() => download(p, results)}>
               <Download size={15} aria-hidden="true" />
               {t('exportChecks')}
             </button>
             <HintTip text={t('reportHint')} />
           </div>
+          {update && (
+            <div className="settings-stack update-summary" role="status">
+              <span className="muted">
+                {t(update.channel === 'internal' ? 'updateInternal' : 'updateOfficial')} ·{' '}
+                {t('updateCurrent', { version: update.current, build: update.currentBuild })}
+              </span>
+              {update.status === 'latest' ? <strong>{t('updateLatest')}</strong>
+                : update.status === 'incompatible' ? <strong>{t('updateMin', { version: update.minimumVersion })}</strong>
+                : (
+                  <>
+                    <strong>{t('updateAvailable', { version: update.version, build: update.build })} · {bytes(update.sizeBytes)}</strong>
+                    <p>{updateNotes(update, lang)}</p>
+                    <span>{t('updateLinux')}</span>
+                    <code>{update.file} · SHA-256 {update.sha256}</code>
+                  </>
+                )}
+            </div>
+          )}
         </Card>
         <Card tipDown title={t('policyReset')} hint={t('resetHint')}>
           <div>

@@ -110,6 +110,7 @@ export function SettingsPage({
   return (
     <div className="settings-page">
       <PolicyEditor
+        lang={lang}
         policy={view.policy}
         footer={footer}
         {...{ section, selectSection, t, token, online, loading, refresh, expire }}

@@ -17,6 +17,10 @@ const bundle = await build({
       import { renderToStaticMarkup } from 'react-dom/server'
       import { Shell } from './src/shell'
       import { Dashboard } from './src/dashboard'
+      import { UpdateDialog } from './src/updates'
+      export function renderUpdate(view, locale) {
+        return renderToStaticMarkup(<UpdateDialog view={view} run={()=>{}} close={()=>{}} locale={locale} t={translator(locale)} />)
+      }
       import { HistoryPage } from './src/history'
       import { HostPage } from './src/host'
       import { MaintenanceDialog, SettingsPage } from './src/settings'
@@ -164,7 +168,7 @@ test("3-locale words have matching placeholders and all referenced t() keys exis
     const params = (s) => s.match(/\{\w+\}/g)?.sort() ?? [];
     for (const v of labels) assert.deepEqual(params(v), params(labels[0]), key);
   }
-  for (const file of ["App", "shell", "dashboard", "history", "host", "settings", "runtime"]) {
+  for (const file of ["App", "shell", "dashboard", "history", "host", "settings", "runtime", "updates"]) {
     const src = readFileSync("src/" + file + ".tsx", "utf8");
     for (const [, key] of src.matchAll(/\bt\("(\w+)"\s*[,)]/g)) assert.ok(m.words[key], `${file}: ${key}`);
   }
@@ -176,7 +180,7 @@ test("all static CSS classes exist across cascaded stylesheets and source has ze
   const files = Array.from(main.matchAll(/import\s+["']([^"']+\.css)["']/g), (x) => x[1]);
   assert.equal(files.length, 6);
   const css = files.map((f) => readFileSync("src/" + f, "utf8")).join("\n");
-  for (const file of ["App", "shell", "dashboard", "history", "host", "settings", "runtime"]) {
+  for (const file of ["App", "shell", "dashboard", "history", "host", "settings", "runtime", "updates"]) {
     const src = readFileSync("src/" + file + ".tsx", "utf8");
     assert.doesNotMatch(src, /style=\{/, `${file}: inline style forbidden`);
     for (const [, names] of src.matchAll(/className="([^"]+)"/g)) {
@@ -445,4 +449,19 @@ test("runtime events group repeats, preserve recovery and strip raw details", ()
   assert.equal(rows[3].number, "M1224001-2026");
   assert.equal(rows[3].last, 2);
   assert.ok(!JSON.stringify(rows).includes("private"));
+});
+
+test("updates require explicit confirmation of a compatible release and show installation guidance", () => {
+  const item = { version: "0.3.0", build: 3, current: "0.3.0", currentBuild:"2", minimumVersion:"0.2.9",
+    sizeBytes: 1024, channel: "internal", ticket: "a".repeat(64), file: "example.dmg",
+    notes: { "zh-CN":"新版本", "zh-HK":"繁體說明", en:"Release notes" } };
+  for (const locale of ["zh-CN","zh-TW","en"]) {
+    const t = m.translator(locale);
+    const render = (status) => m.renderUpdate({result:{...item, status}},locale);
+    const available = render("available");
+    assert.ok(available.includes(t("updateDownload")) && available.includes(item.notes[locale==="zh-TW"?"zh-HK":locale]));
+    for (const state of ["latest","incompatible","downloaded"]) assert.ok(!render(state).includes(t("updateDownload")));
+    assert.ok(render("downloaded").includes("example.dmg"));
+    assert.ok(m.renderUpdate({error:"update_missing"},locale).includes(t("update_missing")));
+  }
 });

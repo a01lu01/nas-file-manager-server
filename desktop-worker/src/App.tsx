@@ -376,7 +376,7 @@ export default function App() {
       serverUrl={cfg.server_url}
       onOpenConnection={() => openSettings("connection")}
       nodeName={nodeName}
-      version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.3.0 (2)"}
+      version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.3.1 (3)"}
       status={status}
       running={running}
       runningCount={runningCount}

@@ -78,6 +78,8 @@ func TestUpdatesValidateManifest(t *testing.T) {
 	}{
 		{"higher", "available", func(m *releaseInfo) {}},
 		{"equal", "latest", func(m *releaseInfo) { m.Build-- }},
+		{"previous", "latest", func(m *releaseInfo) { m.Version = "0.3.0"; m.Build = 99 }},
+		{"previousBuild", "latest", func(m *releaseInfo) { m.Build -= 2 }},
 		{"minimum", "incompatible", func(m *releaseInfo) { m.Minimum = "7.0.0"; m.Version = "8.0.0" }},
 		{"malformed", "update_invalid", func(m *releaseInfo) { m.Version = "bad" }},
 		{"digest", "update_invalid", func(m *releaseInfo) { m.Digest = "abc" }},
@@ -92,7 +94,7 @@ func TestUpdatesValidateManifest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := releaseSample()
 			tc.mutate(&m)
-			if tc.name == "equal" || tc.name == "minimum" {
+			if tc.want == "latest" || tc.name == "minimum" {
 				m.File = fmt.Sprintf("NFM-Media-Worker-%s-b%d-darwin-arm64.dmg", m.Version, m.Build)
 			}
 			s := testFeed(t, func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(m) })

@@ -4,12 +4,17 @@
 
 ## 下一轮交接
 
-**媒体机构建 3 · 仅规划，待实施。** [本轮范围](media-worker-next-round.md#媒体机构建-3)包括版本同步、Windows 与 Linux NVIDIA 优化、[硬件授权](media-worker-next-round.md#所有平台的硬件加速授权)及[任务类型筛选](media-worker-next-round.md#任务类型筛选说明)。Server 0.3.0（1）已支持四类硬件派单。任务筛选仍需 Server 同步支持视频、图片两条领单路径，见[对接清单](media-worker-next-round.md#2-给-server-agent-的对接清单)。Linux 短片已复现时间轴异常，整片待验收。
+**媒体机 0.3.1 构建 3 · 三端内测，Linux 已部署。** [打包代码](https://github.com/a01lu01/nas-file-manager-server/commit/033da613f37fa821419866f279e0f739592a1eda)与[云端记录](https://github.com/a01lu01/nas-file-manager-server/actions/runs/51922001156)覆盖 Apple 芯片 Mac、Windows x64 和 Linux amd64。群晖内网更新目录保留旧安装包。本轮未改 Server 版本或云龙配置。
+
+- Linux 原地升级前已确认空闲。部署自检就绪，HTTPS 管理入口返回新版和已配对状态。配置、节点身份、接单策略和控制台设置文件未变，旧二进制与启动配置已保留。
+- [同源整片隔离复测](media-worker-next-round.md#构建-3-隔离复测)通过。直连默认单任务，Windows RTX 5070 Ti 和 macOS 实机待测。Linux 的正式派发、回传与用户试听待验收。
+- 现有 Server 可复用四类硬件许可。新版本仅在 Server 和本机均允许时加速。精确任务筛选涉及视频与图片两条领单路径，等待[Server 对接](media-worker-next-round.md#2-给-server-agent-的对接清单)。旧版无法安全限定的组合会暂停相应队列。
+- 本地前端 42 项通过。Go 竞态测试含子用例通过 169 项，4 项受平台或测试环境限制跳过。云端顶层 Go 测试在 Linux 通过 99 项、跳过 11 项，Windows 通过 97 项、跳过 9 项，macOS 通过 101 项、跳过 5 项。Linux 现场另补测编码进度、双音轨保留、竖图比例、任务交集、本机预留与取消。
 
 **媒体机 0.3.0 构建 2 · 代码已完成，待安装验收。** 总览「任务与接单」和连接快捷入口直达常规。普通设置保留最近页签。自检的单项按钮在结果出现后收起。桌面日志可筛选、展开详情和复制脱敏记录。两端支持 Server 任务编号、短 ID 回退和手动检查更新。[实施与验收清单](media-worker-next-round.md) · [打包说明](../worker/README.md)
 
 - 视频领单已有 `check.task_number`，图片领单需 Server 补齐顶层 `task_number` 后才能显示完整编号。可对照同一个运行中任务及完成记录验证搜索和复制。
-- 构建 1 手动升级。内测固定访问群晖独立目录 `/nfm-worker-updates/`，发行版固定访问官网。构建 2 只生成安装包、清单和摘要，不部署节点或更新目录。未提供清单时可验证失败提示，正式下载验证待目录上线。
+- 构建 1 手动升级。内测固定访问群晖独立目录 `/nfm-worker-updates/`，发行版固定访问官网。构建 2 已支持用户主动检查和确认下载。
 - 本地两端前端一共 42 项测试通过，macOS 上 Go 竞态测试通过 96 项、跳过 4 项。后端调度、硬件授权和接单范围留待独立验证。
 
 **独立项目**　[云龙视频资源调度](yunlong-video-scheduling-handoff.md)单独开发和部署。普通节点无需接入云龙。构建 3 仅修正[本机设置与并发依赖](media-worker-next-round.md#普通部署与本机并发)，保留已有公司部署兼容性。

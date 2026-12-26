@@ -151,6 +151,14 @@ export interface ProfileRef {
 }
 
 export interface ExecutionInfo {
+  decoder?: string;
+  filter?: string;
+  encoder?: string;
+  fps?: number;
+  retry?: string;
+  first_issue?: string;
+  first_ms?: number;
+  retry_ms?: number;
   encode_backend?: string;
   encode_backend_version?: string;
   encode_fallback?: string;

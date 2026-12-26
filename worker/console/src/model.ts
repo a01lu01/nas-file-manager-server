@@ -54,6 +54,14 @@ export interface Task {
   readback: boolean
   reusedBytes?: number
   execution: {
+    decoder?: string
+    filter?: string
+    encoder?: string
+    fps?: number
+    retry?: string
+    first_issue?: string
+    first_ms?: number
+    retry_ms?: number
     encode_backend?: string
     encode_backend_version?: string
     encode_fallback?: string
@@ -307,7 +315,7 @@ export function percent(row: Task) {
 export function phases(row: Task) {
   const route =
     row.kind === 'encoding'
-      ? ['source', 'encode', 'verify', 'upload', 'readback', 'report']
+      ? ['source', 'inspect', 'encode', 'verify', 'upload', 'readback', 'report']
       : row.kind === 'assessment'
         ? ['source', 'assess', 'report']
         : row.kind === 'verification'

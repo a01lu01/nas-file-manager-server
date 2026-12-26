@@ -300,7 +300,7 @@ test("4 desktop pages and 3 settings tabs render cleanly across states and theme
   assert.ok(maintHtml.includes("内置 FFmpeg") && maintHtml.includes("完整性校验通过") && maintHtml.includes("probe-row-actions"));
   assert.ok(!maintHtml.includes("执行自检"));
   assert.ok(maintHtml.includes("hint-tip") && maintHtml.includes("is-down"));
-  for (const k of ["Server 连通性", "工作盘读写", "FFmpeg / ffprobe", "编码器可用性"]) {
+  for (const k of ["Server 连通性", "工作盘读写", "FFmpeg / ffprobe", "编码器列表"]) {
     assert.ok(maintHtml.includes(k), k);
   }
   assert.ok(!maintHtml.includes("style="));

@@ -266,7 +266,7 @@ function Details({
         {exec.encode_backend && (
           <Detail label={t('backend')}>
             {[
-              exec.encode_backend,
+              exec.encoder || (exec.encode_backend === 'nvdec-nvenc' ? 'NVENC' : exec.encode_backend),
               exec.encode_backend_version,
               exec.encode_preset,
               exec.gpu_cq != null ? 'CQ ' + exec.gpu_cq : null,
@@ -276,6 +276,18 @@ function Details({
           </Detail>
         )}
         {exec.encode_fallback && <Detail label={t('fallback')}>{t(exec.encode_fallback)}</Detail>}
+        {exec?.decoder && exec.encoder && (
+          <Detail label={t('videoPath')}>
+            {[exec.decoder, exec.filter === 'none' ? t('noFilter') : exec.filter, exec.encoder].join(' / ')}
+          </Detail>
+        )}
+        {!!exec?.fps && <Detail label={t('encodeSpeed')}>{exec.fps} fps</Detail>}
+        {exec?.retry && exec.first_issue && (
+          <>
+            <Detail label={t('gpuFirst')}>{t(exec.first_issue)} · {shortDuration(exec.first_ms ?? 0)}</Detail>
+            <Detail label={t('gpuRetry')}>{t('retry_' + exec.retry)} · {shortDuration(exec.retry_ms ?? 0)}</Detail>
+          </>
+        )}
         <Detail label={t('elapsedBreakdown')}>
           {(() => {
             const segments = phaseBreakdown(row.spent)

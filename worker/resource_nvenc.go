@@ -12,11 +12,19 @@ import (
 )
 
 type encodeExecution struct {
-	Backend  string   `json:"encode_backend,omitempty"`
-	Version  string   `json:"encode_backend_version,omitempty"`
-	Fallback string   `json:"encode_fallback,omitempty"`
-	Preset   string   `json:"encode_preset,omitempty"`
-	GPUCQ    *float64 `json:"gpu_cq,omitempty"`
+	FPS        float64  `json:"fps,omitempty"`
+	Decoder    string   `json:"decoder,omitempty"`
+	Filter     string   `json:"filter,omitempty"`
+	Encoder    string   `json:"encoder,omitempty"`
+	Retry      string   `json:"retry,omitempty"`
+	FirstIssue string   `json:"first_issue,omitempty"`
+	FirstMS    int64    `json:"first_ms,omitempty"`
+	RetryMS    int64    `json:"retry_ms,omitempty"`
+	Backend    string   `json:"encode_backend,omitempty"`
+	Version    string   `json:"encode_backend_version,omitempty"`
+	Fallback   string   `json:"encode_fallback,omitempty"`
+	Preset     string   `json:"encode_preset,omitempty"`
+	GPUCQ      *float64 `json:"gpu_cq,omitempty"`
 }
 
 func nvencCompatible(source inspection, picture picturePlan, profile encodingProfile) bool {
@@ -58,10 +66,11 @@ func nvencArgs(path string, source inspection, picture picturePlan, profile enco
 			args = append(args, tag[0], tag[1])
 		}
 	}
-	if filter := picture.filter(); filter != "" {
+	args = picture.nvencOutput(args)
+	if filter := picture.nvencFilter(); filter != "" {
 		args = append(args, "-vf", filter)
 	}
-	if picture.maxFPS > 0 {
+	if picture.maxFPS > 0 && picture.nv.base == "" {
 		args = append(args, "-bsf:v", fmt.Sprintf("setts=pts=PTS:dts=DTS:duration='max(DURATION,ceil(1/(%d*TB)))'", picture.maxFPS))
 	}
 	if profile.KeyframeSeconds > 0 {
@@ -212,6 +221,8 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (c settings) videoTimeline(ctx context.Context, directory, path string) (string, []int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
 	args := []string{"-v", "error", "-select_streams", "v:0", "-show_packets",
 		"-show_entries", "stream=time_base:packet=pts", "-of", "json"}
 	args = append(args, movInput(path)...)
@@ -241,16 +252,26 @@ func (c settings) videoTimeline(ctx context.Context, directory, path string) (st
 	return report.Streams[0].Clock, times, nil
 }
 
-func (c settings) nvencTimelineMatches(ctx context.Context, directory, input, output string, picture picturePlan) bool {
-	sourceClock, source, err := c.videoTimeline(ctx, directory, input)
-	if err != nil {
-		return false
+func (c settings) validateTimeline(ctx context.Context, directory, input, output string, picture picturePlan) error {
+	sourceClock, source := picture.nv.clock, picture.nv.pts
+	if len(source) == 0 {
+		var err error
+		sourceClock, source, err = c.videoTimeline(ctx, directory, input)
+		if err != nil {
+			return fault("gpu_timeline_unavailable")
+		}
 	}
-	candidateClock, candidate, err := c.videoTimeline(ctx, directory, output)
-	if err != nil {
-		return false
+	clock, pts, err := c.videoTimeline(ctx, directory, output)
+	if err != nil || fraction(clock, "/") <= 0 || fraction(sourceClock, "/") <= 0 {
+		return fault("gpu_timeline_unavailable")
 	}
-	return timelineMatches(sourceClock, source, candidateClock, candidate, picture.maxFPS)
+	if clock != sourceClock {
+		return fault("gpu_timebase_differs")
+	}
+	if !timelineMatches(sourceClock, source, clock, pts, picture.maxFPS) {
+		return fault("gpu_timeline_differs")
+	}
+	return nil
 }
 
 func timelineMatches(sourceClock string, source []int64, candidateClock string, candidate []int64, maxFPS int) bool {

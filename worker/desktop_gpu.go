@@ -109,11 +109,19 @@ func (c settings) desktopGPUArgs(target string, source inspection, picture pictu
 	threads := strconv.Itoa(c.Threads)
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-n", "-xerror", "-err_detect", "explode",
 		"-hwaccel", "none", "-noautorotate", "-threads", threads, "-filter_threads", threads}
+	cuda := backend == "nvenc" && picture.nv.cuda
+	if cuda {
+		args = args[:slices.Index(args, "-hwaccel")]
+		args = append(args, "-hwaccel", "cuda", "-hwaccel_device", strconv.Itoa(max(device, 0)), "-hwaccel_output_format", "cuda", "-extra_hw_frames", "16", "-noautorotate", "-threads", "1", "-filter_threads", threads)
+	}
 	args = append(args, movInput(target)...)
 	for _, index := range source.TrackIndexes {
 		args = append(args, "-map", "0:"+strconv.Itoa(index))
 	}
 	pixelFormat := "yuv420p"
+	if cuda {
+		pixelFormat = "cuda"
+	}
 	colorRangeWritten := false
 	if video.PixelFormat == "yuvj420p" || video.ColorRange == "pc" {
 		pixelFormat = "yuvj420p"
@@ -195,10 +203,15 @@ func (c settings) desktopGPUArgs(target string, source inspection, picture pictu
 			args = append(args, tag[0], tag[1])
 		}
 	}
-	if filter := picture.filter(); filter != "" {
+	filter := picture.filter()
+	if backend == "nvenc" {
+		args = picture.nvencOutput(args)
+		filter = picture.nvencFilter()
+	}
+	if filter != "" {
 		args = append(args, "-vf", filter)
 	}
-	if picture.maxFPS > 0 {
+	if picture.maxFPS > 0 && (backend != "nvenc" || picture.nv.base == "") {
 		duration := fmt.Sprintf("setts=pts=PTS:dts=DTS:duration='max(DURATION,ceil(1/(%d*TB)))'", picture.maxFPS)
 		args = append(args, "-bsf:v", duration)
 	}
@@ -266,25 +279,24 @@ func (w *workArea) tryDesktopGPUWith(ctx context.Context, path, target string, s
 		return false, encodeExecution{}, "gpu_backend_not_allowed"
 	}
 	reportBackend := desktopReportBackendName(backend)
+	execution := encodeExecution{Backend: reportBackend, Version: canonicalToolVersion(tools.ToolVersion), Preset: cfg.Preset}
+	execution.Decoder, execution.Filter, execution.Encoder = picture.pipeline(reportBackend, encoder)
+	traceFrom(ctx).update(func(a *activity) { a.Execution = execution })
 	args := tools.desktopGPUArgs(target, source, picture, p, backend, encoder, cfg, device, maxBytes)
 	encodeCtx, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)
 	defer cancel()
 	if err := tools.runEncoder(encodeCtx, path, tools.FFmpeg, reportBackend, source.Format.Duration, args); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
-			return false, encodeExecution{}, ""
+			return false, execution, "gpu_time_budget"
 		}
-		return false, encodeExecution{}, "gpu_encode_failed"
+		return false, execution, "gpu_encode_failed"
 	}
 	cq := float64(cfg.Quality)
 	if cfg.CQ > 0 {
 		cq = cfg.CQ
 	}
-	return true, encodeExecution{
-		Backend: reportBackend,
-		Version: canonicalToolVersion(tools.ToolVersion),
-		Preset:  cfg.Preset,
-		GPUCQ:   &cq,
-	}, ""
+	execution.GPUCQ = &cq
+	return true, execution, ""
 }
 
 func hasVRAM(cards []adapterSample, device, minMiB int) bool {

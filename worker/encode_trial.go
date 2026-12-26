@@ -347,8 +347,9 @@ func (w *workArea) inspectTrialOutput(ctx context.Context, path, target string, 
 			return candidate, nil, fault("gpu_layout_differs")
 		case !picture.matchesFrameCount(source, candidate):
 			return candidate, nil, fault("gpu_frame_count_differs")
-		case !tools.nvencTimelineMatches(ctx, path, target, "candidate.part", picture):
-			return candidate, nil, fault("gpu_timeline_differs")
+		}
+		if err := tools.validateTimeline(ctx, path, target, "candidate.part", picture); err != nil {
+			return candidate, nil, err
 		}
 	}
 	duration, _ := strconv.ParseFloat(source.Format.Duration, 64)
@@ -379,38 +380,68 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 	if _, err := w.free(); err != nil {
 		return trialResult{}, err
 	}
-	encodeStart := time.Now()
+	w.planNVIDIA(ctx, path, target, source, &picture)
+	gpuCtx, cancelGPU := w.gpuBudget(ctx)
+	defer cancelGPU()
 	var gpu bool
-	var fallback string
-	var desktopMode bool
-	var desktopExec encodeExecution
-	allowFallback := true
-	if w.shared == nil && w.c.local != nil && w.c.local.DesktopGPU != nil && w.c.local.DesktopGPU.Enabled {
-		desktopMode = true
-		allowFallback = w.c.local.DesktopGPU.FallbackCPU
-		gpu, desktopExec, fallback = w.tryDesktopGPU(ctx, path, target, source, picture, p, before.Size())
-	} else if w.shared == nil && w.c.local != nil && w.c.local.DesktopGPU == nil && w.c.local.GPU && w.directNVENC() {
-		desktopMode = true
-		allowFallback = true
-		gpu, desktopExec, fallback = w.tryDirectNVENC(ctx, path, target, source, picture, p, before.Size())
-	} else {
-		gpu, fallback = w.tryNVENC(ctx, path, target, source, picture, p, before.Size())
-	}
-	encodeTime := time.Since(encodeStart)
+	var execution encodeExecution
+	var fallback, firstIssue string
+	var encodeTime, firstTime, retryTime time.Duration
 	var candidate inspection
 	var quality []qualityWindow
-	if gpu {
-		candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, true)
-		if err != nil {
-			if !allowFallback {
-				return trialResult{}, err
-			}
-			gpu, fallback = false, "gpu_validation_failed"
-			if code := codeOf(err); strings.HasPrefix(code, "gpu_") {
-				fallback = code
+	local := w.c.local
+	desktop := w.shared == nil && local != nil && local.DesktopGPU != nil
+	allowFallback := !desktop || !local.DesktopGPU.Enabled || local.DesktopGPU.FallbackCPU
+	for attempt := 0; attempt < 2; attempt++ {
+		if cause := context.Cause(ctx); cause != nil {
+			return trialResult{}, cause
+		}
+		attemptStart := time.Now()
+		execution = encodeExecution{}
+		switch {
+		case desktop:
+			gpu, execution, fallback = w.tryDesktopGPU(gpuCtx, path, target, source, picture, p, before.Size())
+		case w.shared == nil:
+			gpu, execution, fallback = w.tryDirectNVENC(gpuCtx, path, target, source, picture, p, before.Size())
+		default:
+			gpu, fallback = w.tryNVENC(gpuCtx, path, target, source, picture, p, before.Size())
+			if gpu {
+				execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}
+				execution.Decoder, execution.Filter, execution.Encoder = picture.pipeline(execution.Backend, "h264_nvenc")
+				execution.Decoder = "NVDEC"
 			}
 		}
+		encodeTime = time.Since(attemptStart)
+		if gpu {
+			candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, true)
+			if err != nil {
+				gpu, fallback = false, "gpu_validation_failed"
+				if code := codeOf(err); strings.HasPrefix(code, "gpu_") {
+					fallback = code
+				}
+			}
+		}
+		if cause := context.Cause(ctx); cause != nil {
+			return trialResult{}, cause
+		}
+		if attempt > 0 {
+			retryTime = time.Since(attemptStart)
+		}
+		if gpu {
+			break
+		}
+		if gpuCtx.Err() != nil && (fallback != "" || execution.Backend != "") {
+			fallback = "gpu_time_budget"
+		}
+		if execution.Backend != "nvdec-nvenc" || !w.gpuAllowed(gpuCtx, "nvenc") || !picture.compatibleRetry(fallback, w.shared == nil) {
+			break
+		}
+		if err := clearPartialCandidate(dir); err != nil {
+			return trialResult{}, err
+		}
+		firstIssue, firstTime = fallback, time.Since(attemptStart)
 	}
+	cancelGPU()
 	if !gpu {
 		if cause := context.Cause(ctx); cause != nil {
 			return trialResult{}, cause
@@ -423,7 +454,9 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 				return trialResult{}, fault(fallback)
 			}
 		}
-		traceFrom(ctx).update(func(a *activity) { a.Execution.Fallback = fallback })
+		execution = encodeExecution{Backend: "cpu", Version: canonicalToolVersion(w.c.ToolVersion), Fallback: fallback, Preset: p.Preset}
+		execution.Decoder, execution.Filter, execution.Encoder = picture.pipeline("cpu", p.Encoder)
+		traceFrom(ctx).update(func(a *activity) { a.Execution = execution })
 		encodeTime, err = w.cpuEncode(ctx, path, target, source, picture, p, before.Size())
 		if err != nil {
 			return trialResult{}, err
@@ -476,12 +509,12 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
 	if w.shared != nil || w.node.managed() {
-		out.Execution = encodeExecution{Backend: "cpu", Version: canonicalToolVersion(w.c.ToolVersion), Fallback: fallback, Preset: p.Preset}
-		if gpu && desktopMode {
-			out.Execution = desktopExec
-		} else if gpu {
-			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}
+		execution.Retry, execution.FirstIssue = picture.nv.retry, firstIssue
+		execution.FirstMS, execution.RetryMS = firstTime.Milliseconds(), retryTime.Milliseconds()
+		if encodeTime.Milliseconds() > 0 && candidate.DecodedFrames > 0 {
+			execution.FPS = math.Round(10*float64(candidate.DecodedFrames)/encodeTime.Seconds()) / 10
 		}
+		out.Execution = execution
 	}
 	return out, nil
 }

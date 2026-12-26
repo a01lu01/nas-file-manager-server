@@ -154,7 +154,7 @@ export function percent(row: ActivityRow): number | null {
 }
 
 export function phases(row: ActivityRow): string[] {
-  if (row.kind === "encoding") return ["source", "encode", "verify", "upload", "readback", "report"];
+  if (row.kind === "encoding") return ["source", "inspect", "encode", "verify", "upload", "readback", "report"];
   if (row.kind === "assessment") return ["source", "assess", "report"];
   if (row.kind === "verification") return ["source", "candidate", "verify", "report"];
   return ["source", "convert", "upload"];

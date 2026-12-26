@@ -9,6 +9,7 @@ import (
 )
 
 type picturePlan struct {
+	nv            nvencPlan
 	width, height int
 	resize        bool
 	maxFPS        int

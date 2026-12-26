@@ -352,8 +352,9 @@ export default function App() {
   const running = Boolean(status?.running);
   const nodeName = status?.worker?.activity.node || cfg.node_label || "desktop";
   const runningCount = status?.worker?.activity.running.length ?? 0;
-  const openSettings = (openMaintenance = false) => {
-    setSettingsDialog(openMaintenance ? "maintenance" : null);
+  const openSettings = (target: SettingsTab | "maintenance" | null) => {
+    if (target && target !== "maintenance") setSettingsTab(target);
+    setSettingsDialog(target === "maintenance" ? "maintenance" : null);
     setPage("settings");
     window.scrollTo(0, 0);
   };
@@ -369,7 +370,7 @@ export default function App() {
       t={t}
       lang={locale}
       serverUrl={cfg.server_url}
-      onOpenConnection={() => openSettings(false)}
+      onOpenConnection={() => openSettings("connection")}
       nodeName={nodeName}
       version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.3.0"}
       status={status}
@@ -398,7 +399,7 @@ export default function App() {
           onQuickPair={handleQuickPairAndStart}
           openHistory={() => setPage("history")}
           openHost={() => setPage("host")}
-          openSettings={() => openSettings(false)}
+          openSettings={() => openSettings("connection")}
         />
       )}
 
@@ -420,8 +421,8 @@ export default function App() {
           t={t}
           lang={locale}
           busy={busy}
-          onOpenSettings={() => openSettings(false)}
-          onOpenMaintenance={() => openSettings(true)}
+          onOpenSettings={() => openSettings(null)}
+          onOpenMaintenance={() => openSettings("maintenance")}
         />
       )}
 

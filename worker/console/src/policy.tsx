@@ -497,32 +497,36 @@ export function MaintenanceDialog({
           }
         >
           <div className="settings-toggle-list">
-            {probes.map((k) => (
-              <div className="settings-toggle-row" key={k}>
-                <div className="settings-toggle-text">
-                  <strong>{t('probe_' + k)}</strong>
-                  <span role="status">
-                    {busy === k
-                      ? t('loading')
-                      : results[k] !== undefined
-                        ? [t(results[k] ? 'probePassed' : 'probeFailed'), details[k]]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : k === 'gpu' && !p.values.gpu
-                          ? t('gpuOff')
-                          : t('notChecked')}
-                  </span>
+            {probes.map((k) => {
+              const running = busy === k
+              const result = results[k]
+              const off = k === 'gpu' && !p.values.gpu
+              return (
+                <div className="settings-toggle-row" key={k}>
+                  <div className="settings-toggle-text">
+                    <strong>{t('probe_' + k)}</strong>
+                    {!running && !off && details[k] && <span>{details[k]}</span>}
+                  </div>
+                  {off ? (
+                    <span className="muted">{t('gpuOff')}</span>
+                  ) : running || result !== undefined ? (
+                    <span role="status" className={'status ' + (running ? 'status-running' : result ? 'status-completed' : 'status-failed')}>
+                      {t(running ? 'loading' : result ? 'probePassed' : 'probeFailed')}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={disabled || p.pending}
+                      aria-label={t('runProbe') + ' ' + t('probe_' + k)}
+                      onClick={() => check(k)}
+                    >
+                      {t('runProbe')}
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={disabled || p.pending || (k === 'gpu' && !p.values.gpu)}
-                  onClick={() => check(k)}
-                >
-                  {t('runProbe')}
-                </button>
-              </div>
-            ))}
+              )
+            })}
           </div>
           <div className="settings-hero-input-row">
             <button className="button" type="button" disabled={!!busy} onClick={() => download(p, results)}>

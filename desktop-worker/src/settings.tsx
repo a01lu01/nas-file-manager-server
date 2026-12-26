@@ -417,37 +417,28 @@ export function MaintenanceDialog({
               {probeKeys.map((k) => {
                 const res = probes[k];
                 const isRunning = activeProbe === k;
-                const badgeTone = res
-                  ? res.ok
-                    ? "status-completed"
-                    : "status-failed"
-                  : "status-idle";
-                const badgeText = isRunning
-                  ? t("loading")
-                  : res
-                    ? t(res.ok ? "probePassed" : "probeFailed")
-                    : t("notChecked");
-                const desc = isRunning
-                  ? t("loading")
-                  : res?.detail
-                    ? res.detail
-                    : t(res ? (res.ok ? "probePassed" : "probeFailed") : "notChecked");
+                const badgeTone = isRunning ? "status-running" : res?.ok ? "status-completed" : "status-failed";
+                const badgeText = t(isRunning ? "loading" : res?.ok ? "probePassed" : "probeFailed");
                 return (
                   <div className="settings-toggle-row" key={k}>
                     <div className="settings-toggle-text">
                       <strong>{t("probe_" + k)}</strong>
-                      <span role="status">{desc}</span>
+                      {!isRunning && res?.detail && <span>{res.detail}</span>}
                     </div>
                     <div className="probe-row-actions">
-                      <span className={"status " + badgeTone}>{badgeText}</span>
-                      <button
-                        type="button"
-                        className="button"
-                        disabled={checking}
-                        onClick={() => onRunProbe(k)}
-                      >
-                        {t("runProbe")}
-                      </button>
+                      {isRunning || res ? (
+                        <span role="status" className={"status " + badgeTone}>{badgeText}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button"
+                          aria-label={t("runProbe") + " " + t("probe_" + k)}
+                          disabled={checking}
+                          onClick={() => onRunProbe(k)}
+                        >
+                          {t("runProbe")}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -677,6 +668,9 @@ export function SettingsPage({
 
   const worker = status?.worker ?? null;
   const running = Boolean(status?.running);
+  useEffect(() => {
+    setProbes({});
+  }, [running, status?.ipc_addr, worker?.policy?.revision]);
   const currentMode: IntakeMode = worker?.intake.mode ?? "auto";
   const serverDisplay = cfg.server_url.trim().replace(/\/+$/, "");
   const configured = Boolean(serverDisplay && cfg.has_api_key);

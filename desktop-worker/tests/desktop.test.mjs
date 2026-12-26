@@ -21,11 +21,11 @@ const bundle = await build({
       import { defaultDesktopPolicy } from './src/policy-model'
       import { translator } from './src/i18n'
 
-      export function renderMaintenance({ cfg, status, doctor = null, policy = defaultDesktopPolicy(), probes = {}, locale = 'zh-CN', busy = false }) {
+      export function renderMaintenance({ cfg, status, doctor = null, policy = defaultDesktopPolicy(), probes = {}, activeProbe = '', locale = 'zh-CN', busy = false }) {
         const t = translator(locale)
         const noop = () => {}
         return renderToStaticMarkup(
-          <MaintenanceDialog cfg={cfg} status={status} doctor={doctor} policy={policy} probes={probes} busy={busy} t={t} onDoctor={noop} onRunProbe={noop} onRunAll={noop} onReset={noop} onClose={noop} />
+          <MaintenanceDialog cfg={cfg} status={status} doctor={doctor} policy={policy} probes={probes} activeProbe={activeProbe} busy={busy} t={t} onDoctor={noop} onRunProbe={noop} onRunAll={noop} onReset={noop} onClose={noop} />
         )
       }
 
@@ -402,4 +402,19 @@ test("4 desktop pages and 3 settings tabs render cleanly across states and theme
   assert.ok(summaryDash.includes('<div class="dash-stat-box is-running"><span>进行中</span><strong>1</strong></div>'));
   assert.ok(summaryDash.includes('<div class="dash-stat-box is-attention"><span>异常 / 待核查</span><strong>8</strong></div>'));
   assert.ok(summaryDash.includes('<div class="dash-stat-box is-done"><span>已完成</span><strong>3</strong></div>'));
+});
+
+test("maintenance only shows individual checks until they run", () => {
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const t = m.translator(locale);
+    const one = { server: { ok: false, detail: "network error" } };
+    const render = (probes, activeProbe) => m.renderMaintenance({cfg, status: runningStatus, probes, activeProbe, locale});
+    const count = (html) => html.split(">" + t("runProbe") + "</button>").length - 1;
+    assert.equal(count(render({})), 4);
+    assert.equal(count(render(one, "disk")), 2);
+    const ok = { ok: true };
+    const done = render({ ...one, disk: ok, tools: ok, encoders: ok });
+    assert.equal(count(done), 0);
+    assert.ok(done.includes(t("runAllProbes")) && done.includes(t("probeFailed")) && done.includes("network error"));
+  }
 });

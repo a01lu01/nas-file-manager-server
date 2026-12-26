@@ -816,12 +816,15 @@ test('maintenance keeps five checks, diagnostic export and a separate reset conf
     assert.ok(!html.includes(t('resetConfirm')) && !html.includes(t('clearCache')) && !html.includes('style='))
     const pending = m.maintenance({ ...policy, pending: true }, lang, { stale: true })
     assert.ok(pending.includes(t('policyPending')))
-    assert.equal(pending.match(/<button type="button" class="button" disabled="">/g)?.length, 5)
+    assert.equal(pending.match(/<button type="button" class="button" disabled="" aria-label=/g)?.length, policy.values.gpu ? 5 : 4)
     assert.equal(pending.match(/<button type="button" class="primary" disabled="">/g)?.length, 1)
     assert.ok(pending.includes('aria-haspopup="dialog" disabled=""'))
     const report = { revision: policy.revision, results: { server: false, tools: true }, details: { tools: 'ffmpeg' } }
     const failed = m.maintenance(policy, lang, { report, error: 'offline' })
-    assert.ok(failed.includes(t('probeFailed')) && failed.includes(t('probePassed') + ' · ffmpeg'))
+    assert.ok(failed.includes(t('probeFailed')) && failed.includes(t('probePassed')) && failed.includes('ffmpeg'))
+    assert.equal(failed.split('>' + t('runProbe') + '</button>').length - 1, policy.values.gpu ? 3 : 2)
+    const all = m.maintenance(policy, lang, { report: { ...report, results: {server:true, tools:true, disk:true, encoders:false, gpu:true} } })
+    assert.ok(!all.includes('>' + t('runProbe') + '</button>') && all.includes(t('runAllProbes')))
     assert.ok(failed.includes('role="alert"') && failed.includes(t('offline')))
   }
   const nodeCss = readFileSync(new URL('../src/node.css', import.meta.url), 'utf8')

@@ -404,8 +404,8 @@ func TestPolicySharedSchedulerSlotsNUMAAndGPU(t *testing.T) {
 		t.Fatal("second slot should be disabled")
 	}
 	w.shared.gpu <- struct{}{}
-	if _, err := w.selfCheck(t.Context(), "gpu"); codeOf(err) != "gpu_busy" {
-		t.Fatal("must respect GPU reservation", err)
+	if result, err := w.selfCheck(t.Context(), "gpu"); err != nil || result.OK || !result.Skipped {
+		t.Fatal("no server permission for synthetic probe", err)
 	}
 	<-w.shared.gpu
 }

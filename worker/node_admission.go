@@ -1,11 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -64,62 +60,19 @@ func (w *workArea) allowedProfiles() []profileReference {
 	return out
 }
 
-func safeProbeEnv() []string {
-	keep := []string{
-		"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
-		"PROGRAMDATA", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
-		"HOME", "XDG_CACHE_HOME", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES",
+// Device discovery must not start a hardware session. FFmpeg's encoder
+// list is a build inventory, so intersect it with read-only device data.
+func hardwareCandidates(ctx context.Context) []string {
+	if runtime.GOOS == "darwin" {
+		return []string{"h264_videotoolbox", "hevc_videotoolbox"}
 	}
-	env := []string{"LC_ALL=C"}
-	for _, key := range keep {
-		if val, ok := os.LookupEnv(key); ok && val != "" {
-			env = append(env, key+"="+val)
-		}
-	}
-	return env
-}
-
-func trimProbeDiagnostic(raw string) string {
-	fields := strings.Fields(raw)
-	if len(fields) == 0 {
-		return ""
-	}
-	joined := strings.Join(fields, " ")
-	if len(joined) > 220 {
-		return joined[:220] + "..."
-	}
-	return joined
-}
-
-// 对硬件编码器执行 1 秒合成帧短试编码验证（256x256 满足 NVIDIA NVENC 最小宽度限制），
-// 避免驱动列出编码器名但实际不可用导致线上批量失败；失败时输出精简可读的诊断日志。
-func (c settings) probeHardwareEncoder(ctx context.Context, program, encoder string) bool {
-	call, cancel := context.WithTimeout(ctx, 8*time.Second)
+	var candidates []string
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	args := []string{
-		"-hide_banner", "-nostdin", "-v", "error",
-		"-f", "lavfi", "-i", "testsrc2=s=256x256:r=10:d=1",
-		"-frames:v", "10", "-pix_fmt", "yuv420p",
-		"-c:v", encoder, "-f", "null", "-",
+	if len(readAdapters(probe)) > 0 {
+		candidates = append(candidates, "h264_nvenc", "hevc_nvenc")
 	}
-	_, err := c.runTool(call, c.Directory, program, 64<<10, args...)
-	if err == nil {
-		return true
-	}
-	diagCtx, diagCancel := context.WithTimeout(ctx, 4*time.Second)
-	defer diagCancel()
-	cmd := exec.CommandContext(diagCtx, program, args...)
-	cmd.Dir = c.Directory
-	cmd.Env = safeProbeEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	_ = cmd.Run()
-	detail := trimProbeDiagnostic(stderr.String())
-	if detail == "" {
-		detail = codeOf(err)
-	}
-	fmt.Fprintf(os.Stderr, "hw_encoder_probe_failed encoder=%s detail=%s\n", encoder, detail)
-	return false
+	return append(candidates, displayEncoders()...)
 }
 
 func (w *workArea) attachControl(ctx context.Context) error {
@@ -134,19 +87,7 @@ func (w *workArea) attachControl(ctx context.Context) error {
 	if n.protocol != "legacy" {
 		n.decoders = w.c.videoCodecs(ctx, w.c.FFmpeg, "-decoders", "hevc", "h264", "vp9", "av1", "mpeg4", "mjpeg", "png", "webp")
 		if w.shared == nil {
-			var candidates []string
-			switch runtime.GOOS {
-			case "darwin":
-				candidates = []string{"h264_videotoolbox", "hevc_videotoolbox"}
-			case "windows":
-				candidates = []string{"h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf"}
-			default:
-				candidates = []string{"h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv"}
-			}
-			for _, enc := range w.c.videoCodecs(ctx, w.c.FFmpeg, "-encoders", candidates...) {
-				if !w.c.probeHardwareEncoder(ctx, w.c.FFmpeg, enc) {
-					continue
-				}
+			for _, enc := range w.c.videoCodecs(ctx, w.c.FFmpeg, "-encoders", hardwareCandidates(ctx)...) {
 				if !slices.Contains(n.tools, enc) {
 					n.tools = append(n.tools, enc)
 				}
@@ -209,7 +150,8 @@ func (w *workArea) admit(l lease, fresh bool) error {
 	if n == nil {
 		return nil
 	}
-	if (fresh || n.managed()) && !w.accepts(claimKind(l)) {
+	// Pausing intake does not abandon a previously issued lease.
+	if fresh && !w.accepts(claimKind(l)) || !fresh && n.managed() && !w.mayResume(claimKind(l)) {
 		return fault("task_not_allowed")
 	}
 	if err := w.checkLocalBudget(); err != nil {
@@ -301,17 +243,36 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	return l, deadline, retry, err
 }
 
-type cpuOnlyKey struct{}
 type allowedBackendsKey struct{}
 
-func assignBackend(ctx context.Context, l lease) context.Context {
-	if l.Dispatch != nil {
-		if !slices.Contains(l.Dispatch.Backends, "nvdec-nvenc") {
-			ctx = context.WithValue(ctx, cpuOnlyKey{}, true)
-		}
-		if len(l.Dispatch.Backends) > 0 {
-			ctx = context.WithValue(ctx, allowedBackendsKey{}, slices.Clone(l.Dispatch.Backends))
+// Bind a copy of this attempt's whitelist only after authenticated capability
+// discovery. Missing/empty or legacy dispatch must never mean "allow all".
+func (w *workArea) assignBackend(ctx context.Context, api *apiClient, l lease) context.Context {
+	var allow []string
+	if a := l.Dispatch; api.reportBackend && l.encoding() && w.node.managed() && a != nil && w.node.owns(a.NodeID) && slices.Contains(a.Backends, "cpu") {
+		allow = slices.Clone(a.Backends)
+		if !api.videotoolbox {
+			allow = slices.DeleteFunc(allow, func(b string) bool { return b == "videotoolbox" })
 		}
 	}
-	return ctx
+	return context.WithValue(ctx, allowedBackendsKey{}, allow)
+}
+
+func (w *workArea) gpuAllowed(ctx context.Context, backend string) bool {
+	allow, _ := ctx.Value(allowedBackendsKey{}).([]string)
+	n := w.node
+	if ctx.Err() != nil || !n.managed() || !slices.Contains(allow, desktopReportBackendName(backend)) {
+		return false
+	}
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.execution && (backend != "videotoolbox" || n.videotoolbox) && n.status == "ready" && time.Now().Before(n.validUntil)
+}
+
+func (w *workArea) mayResume(kind string) bool {
+	n := w.node
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	allowed := func(k string) bool { return slices.Contains(n.kinds, k) && (w.c.local == nil || w.c.local.enables(k)) }
+	return n.status == "ready" && time.Now().Before(n.validUntil) && allowed(kind) && (kind != "automatic_encoding" || allowed("assessment"))
 }

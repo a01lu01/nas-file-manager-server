@@ -155,6 +155,7 @@ func TestDesktopBootstrapPolicyAndSettingsIPC(t *testing.T) {
 	// 未宣告 videotoolbox 能力位时，心跳不应上报 videotoolbox，避免旧 Server 400。
 	w.node.mu.Lock()
 	w.node.hwBackends = []string{"videotoolbox", "nvenc"}
+	w.node.execution = true
 	w.node.videotoolbox = false
 	w.node.mu.Unlock()
 	if err := w.acceptReply(time.Now(), testInstance, allowedReply(w.node)); err != nil {

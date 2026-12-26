@@ -872,6 +872,8 @@ test('0.3.0: readable node_id pairing, tier overrides, form validation and Linux
  const directGpu = { ...policy, shared: false, coordinator: false, acceleration: true, values: { ...policy.values, gpu: true } }
  const html = m.layout('settings', { ...view, section: 'performance', policy: directGpu }, lib, 'zh-CN', 'light')
  assert.ok(html.includes(t('gpuModeDirect')) && html.includes(t('gpuDirectHint')))
+ assert.ok(!html.includes(t('holdLimit')) && !html.includes(t('busyWait')))
+ assert.ok(m.maintenance(directGpu,'zh-CN').includes(t('gpuGrantRequired')))
  assert.ok(!html.includes('<fieldset disabled=""'))
 })
 

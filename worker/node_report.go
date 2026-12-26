@@ -24,36 +24,36 @@ type nodeJob struct {
 
 type nodeReport struct {
 	nodeIdentity
-	Name          string             `json:"name"`
-	Version       string             `json:"version"`
-	Build         string             `json:"build"`
-	OS            string             `json:"os"`
-	Arch          string             `json:"arch"`
-	Protocol      string             `json:"protocol"`
-	Intake        string             `json:"intake"`
-	Resources     hostSample         `json:"system"`
-	Running       []nodeJob          `json:"running"`
-	Slots         int                `json:"slots"`
-	FreeSlots     int                `json:"free_slots"`
-	Available     *int64             `json:"disk_free_bytes"`
-	Used          *int64             `json:"work_used_bytes"`
-	Budget        *int64             `json:"work_available_bytes"`
-	Quota         int64              `json:"quota_bytes"`
-	Reserve       int64              `json:"reserve_bytes"`
-	Rate          int64              `json:"transfer_bytes_per_second"`
-	Threads       int                `json:"decode_threads"`
-	CPUSet        string             `json:"cpu_set"`
-	MemoryReserve int64              `json:"memory_reserve_bytes"`
-	Tool          string             `json:"ffmpeg"`
-	Encoders      []string           `json:"encoders"`
-	Decoders      []string           `json:"decoders"`
+	Name             string             `json:"name"`
+	Version          string             `json:"version"`
+	Build            string             `json:"build"`
+	OS               string             `json:"os"`
+	Arch             string             `json:"arch"`
+	Protocol         string             `json:"protocol"`
+	Intake           string             `json:"intake"`
+	Resources        hostSample         `json:"system"`
+	Running          []nodeJob          `json:"running"`
+	Slots            int                `json:"slots"`
+	FreeSlots        int                `json:"free_slots"`
+	Available        *int64             `json:"disk_free_bytes"`
+	Used             *int64             `json:"work_used_bytes"`
+	Budget           *int64             `json:"work_available_bytes"`
+	Quota            int64              `json:"quota_bytes"`
+	Reserve          int64              `json:"reserve_bytes"`
+	Rate             int64              `json:"transfer_bytes_per_second"`
+	Threads          int                `json:"decode_threads"`
+	CPUSet           string             `json:"cpu_set"`
+	MemoryReserve    int64              `json:"memory_reserve_bytes"`
+	Tool             string             `json:"ffmpeg"`
+	Encoders         []string           `json:"encoders"`
+	Decoders         []string           `json:"decoders"`
 	HEIF             bool               `json:"heif"`
 	NVENC            bool               `json:"nvenc"`
 	HardwareBackends []string           `json:"hardware_backends,omitempty"`
 	GPUWindow        int64              `json:"gpu_window_seconds"`
-	Profiles      []profileReference `json:"profiles"`
-	Rejected      []profileReference `json:"rejected,omitempty"`
-	Warnings      []string           `json:"warnings,omitempty"`
+	Profiles         []profileReference `json:"profiles"`
+	Rejected         []profileReference `json:"rejected,omitempty"`
+	Warnings         []string           `json:"warnings,omitempty"`
 }
 
 type nodeReply struct {
@@ -82,6 +82,7 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 	}
 	hwBackends := slices.Clone(n.hwBackends)
 	hasVideoToolboxCap := n.videotoolbox
+	canReport := n.execution && n.managed()
 	n.mu.RUnlock()
 	if p := w.c.local; p != nil {
 		b.HEIF = b.HEIF && p.enables("heif")
@@ -92,7 +93,7 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 	}
 	if w.shared == nil {
 		p := w.c.local
-		if p != nil && ((p.DesktopGPU != nil && !p.DesktopGPU.Enabled) || (p.DesktopGPU == nil && !p.GPU)) {
+		if !canReport || p == nil || ((p.DesktopGPU != nil && !p.DesktopGPU.Enabled) || (p.DesktopGPU == nil && !p.GPU)) {
 			b.HardwareBackends = nil
 			b.NVENC = false
 			b.GPUWindow = 0
@@ -124,6 +125,8 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 				}
 			}
 		}
+	} else if !canReport || w.c.local == nil || !w.c.local.GPU || !w.c.local.Coordinate {
+		b.NVENC = false
 	} else if b.NVENC && w.c.Shared != nil {
 		b.GPUWindow = int64(w.c.Shared.holdBudget(time.Now()).Seconds())
 	}
@@ -242,6 +245,7 @@ func (w *workArea) heartbeat(ctx context.Context, api *apiClient) error {
 	n.mu.Lock()
 	n.filter = api.filter
 	n.videotoolbox = api.videotoolbox
+	n.execution = api.reportBackend
 	n.mu.Unlock()
 	if !api.nodes {
 		if bound != "" || n.managed() {

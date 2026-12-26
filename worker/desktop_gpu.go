@@ -72,60 +72,34 @@ func (w *workArea) selectDesktopGPU(ctx context.Context, profile encodingProfile
 	w.node.mu.RLock()
 	hwBackends := slices.Clone(w.node.hwBackends)
 	hwEncoders := slices.Clone(w.node.hwEncoders)
-	vtCap := w.node.videotoolbox
 	w.node.mu.RUnlock()
 
-	allowed, hasDispatch := ctx.Value(allowedBackendsKey{}).([]string)
 	candidates := []string{"videotoolbox", "nvenc", "qsv", "amf"}
 	explicit := cfg.Backend != "" && cfg.Backend != "auto"
 	if explicit {
 		candidates = []string{cfg.Backend}
 	}
 
-	sawUnavailable := false
 	sawDisallowed := false
 	for _, b := range candidates {
 		enc := prefix + b
 		if !slices.Contains(hwBackends, b) || !slices.Contains(hwEncoders, enc) {
-			sawUnavailable = true
 			continue
 		}
-		if b == "videotoolbox" {
-			// Server 宣告 videotoolbox 能力位时严格遵守派发白名单；旧 Server 允许本机按用户开关启用（上报时省略 backend）。
-			if vtCap && hasDispatch && !slices.Contains(allowed, "videotoolbox") {
-				sawDisallowed = true
-				continue
-			}
-		} else if hasDispatch && !slices.Contains(allowed, desktopReportBackendName(b)) {
-			sawDisallowed = true
-			continue
-		} else if ctx.Value(cpuOnlyKey{}) == true && b == "nvenc" {
+		if !w.gpuAllowed(ctx, b) {
 			sawDisallowed = true
 			continue
 		}
 		if cfg.MinVRAMMiB > 0 && b != "videotoolbox" {
-			cards := readAdapters(ctx)
-			if len(cards) > 0 {
-				dev := cfg.Device
-				if dev < 0 {
-					dev = selectGPU(cards)
-				}
-				idx := slices.IndexFunc(cards, func(a adapterSample) bool { return a.Index == dev })
-				if idx >= 0 && cards[idx].Total != nil && cards[idx].Used != nil {
-					freeMiB := (*cards[idx].Total - *cards[idx].Used) >> 20
-					if freeMiB < int64(cfg.MinVRAMMiB) {
-						return "", "", "gpu_memory_unavailable"
-					}
-				}
+			// The current memory reader only measures NVIDIA adapters.
+			if b != "nvenc" || !hasVRAM(readAdapters(ctx), cfg.Device, cfg.MinVRAMMiB) {
+				return "", "", "gpu_memory_unavailable"
 			}
 		}
 		return b, enc, ""
 	}
-	if explicit && sawDisallowed {
+	if sawDisallowed {
 		return "", "", "gpu_backend_not_allowed"
-	}
-	if sawUnavailable || sawDisallowed {
-		return "", "", "gpu_tool_unavailable"
 	}
 	return "", "", "gpu_tool_unavailable"
 }
@@ -288,6 +262,9 @@ func (w *workArea) tryDesktopGPUWith(ctx context.Context, path, target string, s
 		return false, encodeExecution{}, "gpu_tool_unavailable"
 	}
 	defer release()
+	if !w.gpuAllowed(ctx, backend) {
+		return false, encodeExecution{}, "gpu_backend_not_allowed"
+	}
 	reportBackend := desktopReportBackendName(backend)
 	args := tools.desktopGPUArgs(target, source, picture, p, backend, encoder, cfg, device, maxBytes)
 	encodeCtx, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)
@@ -308,4 +285,13 @@ func (w *workArea) tryDesktopGPUWith(ctx context.Context, path, target string, s
 		Preset:  cfg.Preset,
 		GPUCQ:   &cq,
 	}, ""
+}
+
+func hasVRAM(cards []adapterSample, device, minMiB int) bool {
+	if device < 0 {
+		device = selectGPU(cards)
+	}
+	return slices.ContainsFunc(cards, func(c adapterSample) bool {
+		return c.Index == device && c.Total != nil && c.Used != nil && (*c.Total-*c.Used)>>20 >= int64(minMiB)
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestDesktopGPUHelpersAndArgs(t *testing.T) {
@@ -57,31 +58,49 @@ func TestSelectDesktopGPUCapabilityAndFallback(t *testing.T) {
 	crf := 27
 	p := encodingProfile{Encoder: "libx264", Preset: "fast", CRF: &crf}
 
-	// 旧 Server 未宣告 videotoolbox 能力位：即使 dispatch 仅列 cpu，仍允许本机用户开启的 VideoToolbox。
-	ctxCPUOnly := context.WithValue(context.WithValue(t.Context(), cpuOnlyKey{}, true), allowedBackendsKey{}, []string{"cpu"})
-	b, enc, why := w.selectDesktopGPU(ctxCPUOnly, p, desktopGPUSettings{Enabled: true, Backend: "auto", Quality: 26, Preset: "balanced"})
-	if b != "videotoolbox" || enc != "h264_videotoolbox" || why != "" {
-		t.Fatalf("expected local videotoolbox on legacy server, got b=%q enc=%q why=%q", b, enc, why)
+	w.node.execution = true
+	w.node.status = "ready"
+	w.node.validUntil = time.Now().Add(time.Minute)
+	w.node.identity.NodeID = testNode
+	l := sampleLease()
+	l.Check.Kind = "encoding"
+	api := &apiClient{reportBackend: true, videotoolbox: true}
+	for _, backends := range [][]string{nil, {}, {"cpu"}, {"cpu", "videotoolbox", "nvdec-nvenc", "qsv", "amf"}} {
+		l.Dispatch = &assignment{NodeID: testNode, Backends: backends}
+		for _, backend := range []string{"videotoolbox", "nvenc", "qsv", "amf"} {
+			w.node.hwEncoders = []string{"h264_" + backend}
+			w.node.hwBackends = []string{backend}
+			for _, support := range []bool{false, true} {
+				w.node.videotoolbox = support
+				api.reportBackend = support
+				for _, enabled := range []bool{false, true} {
+					cfg := desktopGPUSettings{Enabled: enabled, Backend: backend}
+					ctx := w.assignBackend(t.Context(), api, l)
+					b, enc, why := w.selectDesktopGPU(ctx, p, cfg)
+					want := support && enabled && slices.Contains(backends, desktopReportBackendName(backend))
+					if (b == backend && enc == "h264_"+backend) != want || !want && (b != "" || enc != "") {
+						t.Fatalf("cap=%t enabled=%t grant=%q backend=%s got %q/%q (%s)", support, enabled, backends, backend, b, enc, why)
+					}
+				}
+			}
+		}
 	}
-
-	// 新 Server 已宣告 videotoolbox 能力位但未放行该后端：严格遵守派发白名单。
-	w.node.videotoolbox = true
-	b, enc, why = w.selectDesktopGPU(ctxCPUOnly, p, desktopGPUSettings{Enabled: true, Backend: "videotoolbox", Quality: 26, Preset: "balanced"})
-	if b != "" || enc != "" || why != "gpu_backend_not_allowed" {
-		t.Fatalf("expected gpu_backend_not_allowed when server omits videotoolbox, got b=%q enc=%q why=%q", b, enc, why)
+	ctx := w.assignBackend(t.Context(), api, l)
+	w.node.videotoolbox = false
+	if w.gpuAllowed(ctx, "videotoolbox") {
+		t.Fatal("missing VT capability")
 	}
-
-	// 放行 videotoolbox 后允许执行。
-	ctxVT := context.WithValue(t.Context(), allowedBackendsKey{}, []string{"cpu", "videotoolbox"})
-	b, enc, why = w.selectDesktopGPU(ctxVT, p, desktopGPUSettings{Enabled: true, Backend: "videotoolbox", Quality: 26, Preset: "balanced"})
-	if b != "videotoolbox" || enc != "h264_videotoolbox" || why != "" {
-		t.Fatalf("expected videotoolbox allowed, got b=%q enc=%q why=%q", b, enc, why)
+	if w.gpuAllowed(w.assignBackend(ctx, api, lease{}), "nvenc") {
+		t.Fatal("inherited permission")
 	}
-
-	// 明确指定缺失后端返回 gpu_tool_unavailable。
-	b, enc, why = w.selectDesktopGPU(ctxVT, p, desktopGPUSettings{Enabled: true, Backend: "amf", Quality: 26, Preset: "balanced"})
-	if b != "" || enc != "" || why != "gpu_tool_unavailable" {
-		t.Fatalf("expected gpu_tool_unavailable for missing amf, got b=%q enc=%q why=%q", b, enc, why)
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if w.gpuAllowed(cancelCtx, "nvenc") {
+		t.Fatal("cancelled")
+	}
+	w.node.validUntil = time.Now()
+	if w.gpuAllowed(ctx, "nvenc") {
+		t.Fatal("expired")
 	}
 }
 
@@ -168,8 +187,4 @@ func TestLinuxGPUDualModeValidationAndPolicyView(t *testing.T) {
 		t.Fatalf("scheduled mode with coordinate should validate, got %v", err)
 	}
 
-	// 3) 探测失败日志裁剪验证
-	if got := trimProbeDiagnostic("  line1\n\tline2   line3  "); got != "line1 line2 line3" {
-		t.Fatalf("unexpected trimmed diagnostic: %q", got)
-	}
 }

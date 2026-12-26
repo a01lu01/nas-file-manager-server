@@ -194,7 +194,7 @@ export function PolicyEditor({
   }
   async function checkAll() {
     if (disabled || p.pending) return
-    const targets = probes.filter((k) => k !== 'gpu' || p.values.gpu)
+    const targets = probes.filter((k) => k !== 'gpu')
     const results: Checks = { ...currentReport?.results }
     const details: Partial<Record<keyof Checks, string>> = { ...currentReport?.details }
     let lastErr = ''
@@ -516,7 +516,7 @@ export function MaintenanceDialog({
             {probes.map((k) => {
               const running = busy === k
               const result = results[k]
-              const off = k === 'gpu' && !p.values.gpu
+              const off = k === 'gpu'
               return (
                 <div className="settings-toggle-row" key={k}>
                   <div className="settings-toggle-text">
@@ -524,7 +524,7 @@ export function MaintenanceDialog({
                     {!running && !off && details[k] && <span>{details[k]}</span>}
                   </div>
                   {off ? (
-                    <span className="muted">{t('gpuOff')}</span>
+                    <span className="muted">{t(p.values.gpu ? 'gpuGrantRequired' : 'gpuOff')}</span>
                   ) : running || result !== undefined ? (
                     <span role="status" className={'status ' + (running ? 'status-running' : result ? 'status-completed' : 'status-failed')}>
                       {t(running ? 'loading' : result ? 'probePassed' : 'probeFailed')}

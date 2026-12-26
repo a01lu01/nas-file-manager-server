@@ -77,13 +77,19 @@ func TestManagedNVENCAndBusyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := work.encodeTrial(t.Context(), media, profile)
+	work.node = &nodeControl{protocol: "managed", status: "ready", execution: true, validUntil: time.Now().Add(5 * time.Minute), identity: nodeIdentity{NodeID: testNode}}
+	work.c.local = &localSettings{GPU: true, Coordinate: true, NUMA: "auto"}
+	l := sampleLease()
+	l.Check.Kind = "encoding"
+	l.Dispatch = &assignment{NodeID: testNode, Backends: []string{"cpu", "nvdec-nvenc"}}
+	ctx := work.assignBackend(t.Context(), &apiClient{reportBackend: true}, l)
+	first, err := work.encodeTrial(ctx, media, profile)
 	if err != nil || first.Execution.Backend != "nvdec-nvenc" || first.Candidate.DecodedFrames <= 0 || releases.Load() != 1 {
 		t.Fatalf("GPU outcome=%+v frames=%d releases=%d error=%v",
 			first.Execution, first.Candidate.DecodedFrames, releases.Load(), err)
 	}
 	busy.Store(true)
-	second, err := work.encodeTrial(t.Context(), media, profile)
+	second, err := work.encodeTrial(ctx, media, profile)
 	if err != nil || second.Execution.Backend != "cpu" || second.Execution.Fallback != "gpu_busy" ||
 		second.Candidate.DecodedFrames != first.Candidate.DecodedFrames || releases.Load() != 1 {
 		t.Fatalf("CPU outcome=%+v frames=%d releases=%d error=%v",

@@ -344,7 +344,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		// Wait for a current grant instead of yielding on a transient gap.
 		if w.node.managed() {
 			state := w.node.state(time.Now())
-			if state.State != "ready" || state.Mode == "paused" {
+			if state.State != "ready" {
 				return runResult{Status: "waiting", RetryAfter: 5}, nil
 			}
 		}
@@ -468,7 +468,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, err
 		}
 	}
-	report, err := w.inspectCheck(assignBackend(ctx, active.Task), api, active, dir, expires)
+	report, err := w.inspectCheck(w.assignBackend(ctx, api, active.Task), api, active, dir, expires)
 	if err != nil {
 		if isUnrecoverableInputError(err) {
 			if codeOf(err) != "media_check_lease_lost" {

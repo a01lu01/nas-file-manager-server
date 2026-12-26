@@ -457,8 +457,8 @@ export function PolicyFields({
                   </select>
                 </label>
                 {number('gpuFree', 'minVRAM', 0, 8192, 'MiB')}
-                {number('gpuHold', 'holdLimit', 1, 900, 's', 1, 1, t('holdHint'))}
-                {number('gpuWait', 'busyWait', 0, 300, 's', 1, 1, t('busyHint'))}
+                {p.shared && number('gpuHold', 'holdLimit', 1, 900, 's', 1, 1, t('holdHint'))}
+                {p.shared && number('gpuWait', 'busyWait', 0, 300, 's', 1, 1, t('busyHint'))}
               </div>
               <Schedule
                 t={t}

@@ -218,7 +218,7 @@ func TestManagedRevisionPinAndEligibility(t *testing.T) {
 	if err := w.admit(task, true); err != nil {
 		t.Fatal(err)
 	}
-	if assignBackend(t.Context(), task).Value(cpuOnlyKey{}) != true {
+	if w.gpuAllowed(w.assignBackend(t.Context(), &apiClient{reportBackend: true}, task), "nvenc") {
 		t.Fatal("cpu-only not pinned")
 	}
 	active := activeCheck{Instance: testInstance, Task: task}

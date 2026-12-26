@@ -30,29 +30,30 @@ type intakeSetting struct {
 func validIntake(m string) bool { return m == "auto" || m == "manual" || m == "paused" }
 
 type nodeControl struct {
-	mu         sync.RWMutex
-	write      sync.Mutex
-	root       *os.Root
-	identity   nodeIdentity
-	intake     intakeSetting
-	protocol   string
-	status     string
-	reason     string
-	seen       time.Time
-	validUntil time.Time
-	interval   int
+	mu           sync.RWMutex
+	write        sync.Mutex
+	root         *os.Root
+	identity     nodeIdentity
+	intake       intakeSetting
+	protocol     string
+	status       string
+	reason       string
+	seen         time.Time
+	validUntil   time.Time
+	interval     int
 	tools        []string
 	decoders     []string
 	hwBackends   []string
 	hwEncoders   []string
 	nvenc        bool
 	videotoolbox bool
+	execution    bool
 	filter       bool
-	profiles   []selectedProfile
-	blocked    []profileReference
-	kinds      []string
-	running    map[context.Context]context.CancelCauseFunc
-	wake       chan struct{}
+	profiles     []selectedProfile
+	blocked      []profileReference
+	kinds        []string
+	running      map[context.Context]context.CancelCauseFunc
+	wake         chan struct{}
 }
 
 type nodeView struct {
@@ -196,7 +197,9 @@ func (n *nodeControl) resetBinding(instance, nodeID string) error {
 	}
 	n.mu.Lock()
 	n.identity = next
-	n.filter = false
+	n.filter, n.execution, n.videotoolbox = false, false, false
+	n.validUntil = time.Time{}
+	n.kinds = nil
 	if n.status == "disabled" {
 		n.status = "waiting"
 		n.reason = ""

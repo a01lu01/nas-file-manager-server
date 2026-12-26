@@ -91,8 +91,11 @@ func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source
 
 func (w *workArea) tryGPUOnce(ctx context.Context, directory, input string, source inspection, picture picturePlan, profile encodingProfile, maxBytes int64) (bool, string) {
 	s, r := w.shared, w.c.Shared
-	if ctx.Value(cpuOnlyKey{}) == true || s == nil || r.GPUFFmpeg == "" {
+	if s == nil || r == nil || r.GPUFFmpeg == "" || w.c.local == nil || !w.c.local.GPU {
 		return false, ""
+	}
+	if !w.gpuAllowed(ctx, "nvenc") {
+		return false, "gpu_backend_not_allowed"
 	}
 	if !nvencCompatible(source, picture, profile) {
 		return false, "gpu_input_unsupported"
@@ -157,6 +160,9 @@ func (w *workArea) tryGPUOnce(ctx context.Context, directory, input string, sour
 		return false, safeReason(err)
 	}
 	stopProbe()
+	if !w.gpuAllowed(gpuCtx, "nvenc") {
+		return false, "gpu_backend_not_allowed"
+	}
 	err = c.runEncoder(gpuCtx, directory, r.GPUFFmpeg, "nvdec-nvenc", source.Format.Duration, nvencArgs(input, source, picture, profile, r, maxBytes))
 	if err != nil {
 		if cause := context.Cause(gpuCtx); cause != nil {

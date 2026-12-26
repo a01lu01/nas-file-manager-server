@@ -520,7 +520,7 @@ export const words: Record<string, [string, string, string]> = {
   probe_server: ["Server 连通性", "Server 連線狀態", "Server connectivity"],
   probe_disk: ["工作盘读写", "工作磁碟讀寫", "Workspace read/write"],
   probe_tools: ["FFmpeg / ffprobe", "FFmpeg / ffprobe", "FFmpeg / ffprobe"],
-  probe_encoders: ["编码器可用性", "編碼器可用性", "Encoder availability"],
+  probe_encoders: ["编码器列表", "編碼器清單", "Encoder inventory"],
   probePassed: ["通过", "通過", "Passed"],
   probeFailed: ["失败", "失敗", "Failed"],
   notChecked: ["未检查", "未檢查", "Not checked"],

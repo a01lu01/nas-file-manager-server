@@ -4,6 +4,8 @@
 
 ## 下一轮交接
 
+**媒体机 0.3.0 构建 2 · 收集反馈中。** [检查更新与局域网分发](media-worker-next-round.md#6-媒体机检查与获取更新)已列入本轮，待与 Server 端确认版本清单和下载接口。等构建 1 测试反馈汇总后统一实施、出包和验收。
+
 **下次后端更新**　[拆分公司资源调度](media-worker-next-round.md#拆分公司资源调度)。前端工作区已移除设置开关，后端尚未拆分。优先核对 `local_settings.go`、`console_settings.go`、`resource_scheduler.go` 与 `resource_nvenc.go`，同步处理旧设置兼容、GPU 自检和实际执行。
 
 ### Worker 0.2.9 构建 2 · 本地提交

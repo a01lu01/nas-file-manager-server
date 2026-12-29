@@ -8,12 +8,35 @@ on:
         required: false
         default: "1.27.0"
         type: string
+      windows_handles_only:
+        description: "只跑 Windows 句柄回归，不构建或上传任何安装包"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  windows-handles:
+    if: inputs.windows_handles_only
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: worker/go.mod
+          cache: false
+      - name: Check Windows handle growth and process cleanup
+        run: go test -count=1 -timeout=4m -v -run 'TestWindowsHandle|TestRunToolProcessCancellation' .
+
   build-and-test:
+    if: ${{ !inputs.windows_handles_only }}
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     defaults:

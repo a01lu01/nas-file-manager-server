@@ -87,9 +87,8 @@ func swapProgram(u *preparedUpdate, rollback bool) error {
 		}
 		dst := filepath.Join(filepath.Dir(u.Exe), name)
 		if rollback {
-			original, err := os.Stat(next)
-			live, le := os.Stat(dst)
-			if err == nil && le == nil && os.SameFile(original, live) {
+			// The staged copy still exists when this item was never switched.
+			if _, err := os.Lstat(u.file(name)); err == nil {
 				continue
 			}
 		}

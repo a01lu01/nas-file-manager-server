@@ -1,9 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // No arbitrary paths from the archive. Keep the Start menu, uninstaller,
@@ -14,18 +14,33 @@ var windowsFiles = []string{
 }
 
 func backupWindows(u *preparedUpdate) error {
+	// A Windows profile can have a short (8.3) name in TEMP. Open the
+	// installation root once instead of comparing path spellings. Back up
+	// independent files since a volume may not support hard links.
+	root, err := os.OpenRoot(filepath.Dir(u.Exe))
+	if err != nil {
+		return fmt.Errorf("open install root: %w", err)
+	}
+	defer root.Close()
 	for _, name := range windowsFiles {
-		old := filepath.Join(filepath.Dir(u.Exe), name)
-		real, err := filepath.EvalSymlinks(old)
-		if err != nil || !strings.EqualFold(filepath.Clean(real), filepath.Clean(old)) {
-			return fault("update_storage")
+		if parent := filepath.Dir(name); parent != "." {
+			info, err := root.Lstat(parent)
+			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("unsafe parent for %s: %w", name, fault("update_storage"))
+			}
 		}
 		bak := u.file("previous/" + name)
 		if err = os.MkdirAll(filepath.Dir(bak), 0700); err != nil {
 			return err
 		}
-		if err = os.Link(old, bak); err != nil {
-			return fault("update_storage")
+		src, err := openRegular(root, name, os.O_RDONLY)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", name, err)
+		}
+		err = copyNew(bak, src)
+		src.Close()
+		if err != nil {
+			return fmt.Errorf("snapshot %s: %w", name, err)
 		}
 	}
 	return nil

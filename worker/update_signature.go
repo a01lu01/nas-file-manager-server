@@ -57,7 +57,7 @@ func installSpace(dir string, size int64) error {
 	}
 	defer f.Close()
 	n, err := fsFreeBytes(f, dir)
-	if err != nil || n < size*3+256<<20 {
+	if err != nil || n < size*5+256<<20 {
 		return fault("update_space")
 	}
 	return nil

@@ -244,7 +244,23 @@ export interface SidecarWorkerStatus {
   policy?: DesktopPolicyMeta;
 }
 
+export interface HandleTrend {
+  first: number;
+  latest: number;
+  peak: number;
+  samples: number;
+  elapsed_seconds: number;
+}
+
+export interface RuntimeSnapshot {
+  status: SidecarStatus;
+  log_revision: number | null;
+  logs: LogEntry[] | null;
+  handles?: { desktop: HandleTrend | null; worker: HandleTrend | null };
+}
+
 export interface SidecarStatus {
+  handles?: RuntimeSnapshot["handles"];
   running: boolean;
   ipc_addr: string | null;
   power_state: "normal" | "sleeping" | "cooldown";

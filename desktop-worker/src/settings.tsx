@@ -122,6 +122,13 @@ function formatBinarySubtitle(b: BinaryCheckItem, t: T): string {
 }
 
 // 严格白名单脱敏导出：不含 Server 地址、节点 ID/名称、本机路径与 API 密钥。
+function handleTrend(value: import("./types").HandleTrend | null) {
+  if (!value) return null;
+  const { first, latest, peak, samples, elapsed_seconds } = value;
+  const data = { first, latest, peak, samples, elapsed_seconds };
+  return Object.values(data).every((n) => Number.isSafeInteger(n) && n >= 0) ? data : null;
+}
+
 export function desktopDiagnostic(
   cfg: DesktopConfigView,
   status: SidecarStatus | null,
@@ -135,6 +142,12 @@ export function desktopDiagnostic(
     app: "desktop-worker",
     version: worker?.version ?? "0.3.1",
     build: worker?.build ?? "4",
+    ...(status?.handles ? {
+      handles: {
+        desktop: handleTrend(status.handles.desktop),
+        worker: handleTrend(status.handles.worker),
+      },
+    } : {}),
     running: Boolean(status?.running),
     powerState: status?.power_state ?? "normal",
     intakeMode: worker?.intake.mode ?? null,

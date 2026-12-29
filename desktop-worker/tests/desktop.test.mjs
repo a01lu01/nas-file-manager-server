@@ -9,6 +9,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
       export * from './src/model'
+      export * from './src/runtime-poll'
       export { runtimeEvents } from './src/runtime'
       export * from '../worker/console/src/task-number'
       export * from './src/i18n'
@@ -482,4 +483,83 @@ test("startup attempts retain only safe fields and translate the current failure
       assert.doesNotMatch(m.formatUiError(key, m.translator(locale)), /^(err_|start_|worker_)/);
     }
   }
+});
+
+test("diagnostics separate desktop and worker counters without process identifiers", () => {
+  const good = { first: 100, latest: 101, peak: 120, samples: 3, elapsed_seconds: 120 };
+  const handles = { desktop: { ...good, pid: 999, command: "/private" }, worker: { ...good, first: "secret" } };
+  const report = m.desktopDiagnostic(cfg, { ...runningStatus, handles }, null);
+  assert.deepEqual(report.handles, { desktop: good, worker: null });
+  assert.equal(m.desktopDiagnostic(cfg, null, null).handles, undefined);
+});
+
+function pollHarness() {
+  const calls = [], snapshots = [];
+  let timer;
+  const clock = {
+    setTimeout(cb, ms) {
+      assert.equal(ms, 2000);
+      assert.equal(timer, undefined);
+      timer = cb;
+      return 0;
+    },
+    clearTimeout() { timer = undefined; },
+  };
+  const poll = m.runtimePoll(
+    (known) => new Promise((resolve, reject) => calls.push({ known, resolve, reject })),
+    (value) => snapshots.push(value), clock
+  );
+  const tick = () => { const fn = timer; timer = undefined; return fn?.(); };
+  return { calls, snapshots, poll, tick };
+}
+
+test("manual refreshes coalesce and cannot restore older logs after clear", async () => {
+  const { calls, snapshots, poll, tick } = pollHarness();
+  poll.show(true);
+  const fresh = poll.refresh();
+  assert.equal(poll.refresh(), fresh);
+  assert.equal(calls.length, 1);
+  calls[0].resolve({ log_revision: 1, logs: ["stale"] });
+  await Promise.resolve();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].known, null);
+  calls[1].resolve({ log_revision: 2, logs: [] });
+  await fresh;
+  assert.deepEqual(snapshots, [{ log_revision: 2, logs: [] }]);
+  const failed = tick();
+  assert.equal(calls[2].known, 2);
+  calls[2].reject(new Error("transient"));
+  await failed;
+  const recovered = tick();
+  assert.equal(calls[3].known, 2);
+  calls[3].resolve({ log_revision: 2, logs: null });
+  await recovered;
+  poll.dispose();
+  assert.equal(tick(), undefined);
+});
+
+test("tray pauses UI only, resuming rereads once and disposal ignores late responses", async () => {
+  const { calls, snapshots, poll, tick } = pollHarness();
+  poll.show(true);
+  poll.show(false);
+  await poll.refresh();
+  calls[0].resolve({ log_revision: 1 });
+  await new Promise(setImmediate);
+  assert.deepEqual(snapshots, []);
+  assert.equal(tick(), undefined);
+  poll.show(true);
+  poll.show(true);
+  assert.equal(calls.length, 2);
+  calls[1].resolve({ log_revision: 2 });
+  await new Promise(setImmediate);
+  assert.equal(snapshots.length, 1);
+  poll.show(false);
+  assert.equal(tick(), undefined);
+  poll.show(true);
+  assert.equal(calls[2].known, 2);
+  poll.dispose();
+  calls[2].resolve({ log_revision: 3 });
+  await new Promise(setImmediate);
+  assert.equal(snapshots.length, 1);
+  assert.equal(tick(), undefined);
 });

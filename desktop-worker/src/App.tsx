@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef, useMemo } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { runtimePoll } from "./runtime-poll";
 import {
   chooseDirectory,
   clearLogs,
   getConfig,
-  getLogs,
-  getStatus,
+  getRuntime,
   parsePairingCode,
   runDoctor,
   saveConfig,
@@ -69,7 +71,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("connection");
   const [settingsDialog, setSettingsDialog] = useState<"maintenance" | null>(null);
   const [policy, setPolicy] = useState<DesktopPolicyValues>(defaultDesktopPolicy);
-  const t = translator(locale);
+  const t = useMemo(() => translator(locale), [locale]);
 
   const [cfg, setCfg] = useState<DesktopConfigView>({
     server_url: "",
@@ -119,32 +121,34 @@ export default function App() {
     setDirty(false);
   }, []);
 
-  const runtimeGeneration = useRef(0);
-  const refreshed = useRef(0);
-  const refreshRuntime = useCallback(async () => {
-    const generation = ++runtimeGeneration.current;
-    try {
-      const [s, l] = await Promise.all([getStatus(), getLogs()]);
-      if (generation < refreshed.current) return;
-      refreshed.current = generation;
-      setStatus(s);
-      setLogs((previous) => previous.length === l.length && previous.every((row, i) =>
-        row.ts === l[i].ts && row.line === l[i].line && row.stream === l[i].stream
-      ) ? previous : l);
-      setNow(s.worker?.activity.now || Date.now());
-    } catch {
-      // 忽略瞬时轮询错误
-    }
-  }, []);
+  const runtime = useRef<ReturnType<typeof runtimePoll> | null>(null);
+  const refreshRuntime = useCallback(() => runtime.current?.refresh(), []);
 
   useEffect(() => {
     void loadCfg();
-    void refreshRuntime();
-    const timer = window.setInterval(() => {
-      void refreshRuntime();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [loadCfg, refreshRuntime]);
+    const poll = runtimePoll(getRuntime, ({ status: next, logs: rows, handles }) => {
+      setStatus({ ...next, handles });
+      if (rows !== null) setLogs(rows);
+      setNow(next.worker?.activity.now || Date.now());
+    });
+    runtime.current = poll;
+    let inTray = false;
+    const sync = () => poll.show(!inTray && !document.hidden);
+    const subscription = isTauri()
+      ? listen<boolean>("nfm-window-visible", ({ payload }) => {
+          inTray = !payload;
+          sync();
+        }).catch(() => undefined)
+      : undefined;
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    return () => {
+      runtime.current = null;
+      poll.dispose();
+      document.removeEventListener("visibilitychange", sync);
+      void subscription?.then((off) => off?.());
+    };
+  }, [loadCfg]);
 
   const persistForm = async (override?: {
     cfg?: DesktopConfigView;
@@ -371,6 +375,7 @@ export default function App() {
   const handleClearLogs = async () => {
     await clearLogs();
     setLogs([]);
+    await refreshRuntime();
   };
 
   const configured = Boolean(cfg.server_url.trim() && cfg.has_api_key);

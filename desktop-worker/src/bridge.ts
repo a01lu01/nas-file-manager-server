@@ -9,6 +9,7 @@ import type {
   IntakeMode,
   LogEntry,
   ParsedPairingCode,
+  RuntimeSnapshot,
   SaveConfigInput,
   SaveConfigResult,
   SidecarStatus,
@@ -82,14 +83,11 @@ export function runDoctor(): Promise<DoctorReport> {
   return mock ? mock.runDoctor() : invoke<DoctorReport>("run_doctor");
 }
 
-export function getStatus(): Promise<SidecarStatus> {
+export async function getRuntime(known: number | null): Promise<RuntimeSnapshot> {
   const mock = getMock();
-  return mock ? mock.getStatus() : invoke<SidecarStatus>("get_status");
-}
-
-export function getLogs(): Promise<LogEntry[]> {
-  const mock = getMock();
-  return mock ? mock.getLogs() : invoke<LogEntry[]>("get_logs");
+  if (!mock) return invoke<RuntimeSnapshot>("runtime_snapshot", { known });
+  const [status, logs] = await Promise.all([mock.getStatus(), mock.getLogs()]);
+  return { status, logs, log_revision: null };
 }
 
 export function clearLogs(): Promise<void> {

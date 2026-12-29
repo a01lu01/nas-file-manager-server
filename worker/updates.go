@@ -40,7 +40,13 @@ type updateSource struct {
 	client   *http.Client
 }
 
+type installAsset struct {
+	File   string `json:"file"`
+	Size   int64  `json:"sizeBytes"`
+	Digest string `json:"sha256"`
+}
 type releaseInfo struct {
+	Install  *installAsset     `json:"install,omitempty"`
 	Channel  string            `json:"channel"`
 	Platform string            `json:"platform"`
 	Version  string            `json:"version"`
@@ -53,6 +59,7 @@ type releaseInfo struct {
 }
 type updateResult struct {
 	releaseInfo
+	Auto         bool   `json:"auto,omitempty"`
 	Current      string `json:"current"`
 	CurrentBuild string `json:"currentBuild"`
 	Status       string `json:"status"`
@@ -186,6 +193,9 @@ func (s *updateSource) check(ctx context.Context) (updateResult, error) {
 		result.Status = "available"
 		sum := sha256.Sum256(raw)
 		result.Ticket = hex.EncodeToString(sum[:])
+		if m.Install != nil && validAsset(m) {
+			result.Auto = s.checkSignature(ctx, raw)
+		}
 	}
 	return result, nil
 }
@@ -203,6 +213,9 @@ func (s *updateSource) download(ctx context.Context, ticket, dir string) (update
 	if m.Status != "available" || m.Ticket != ticket {
 		return m, fault("update_changed")
 	}
+	return s.fetch(ctx, m, dir, nil)
+}
+func (s *updateSource) fetch(ctx context.Context, m updateResult, dir string, progress func(int)) (updateResult, error) {
 	dst := filepath.Join(dir, m.File)
 	if _, err := os.Lstat(dst); err == nil {
 		return m, fault("update_exists")
@@ -223,7 +236,14 @@ func (s *updateSource) download(ctx context.Context, ticket, dir string) (update
 	}
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, m.Size+1))
+	out := io.MultiWriter(tmp, h)
+	if progress != nil {
+		out = io.MultiWriter(out, &progressWriter{size: m.Size, report: progress})
+	}
+	n, copyErr := io.Copy(out, io.LimitReader(resp.Body, m.Size+1))
+	if copyErr == nil {
+		copyErr = tmp.Sync()
+	}
 	closeErr := tmp.Close()
 	if copyErr != nil || closeErr != nil {
 		return m, fault("update_download_failed")

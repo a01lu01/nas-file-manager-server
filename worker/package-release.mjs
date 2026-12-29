@@ -71,6 +71,14 @@ if (action === "collect") {
   assert(sizeBytes > 0 && sizeBytes <= 2 ** 30);
   const sha256 = await digest(target);
   const release = { channel, platform, version, build, minimumVersion, notes, file, sizeBytes, sha256 };
+  release.install = {file,sizeBytes,sha256};
+  if(os === "windows") {
+    // Leave the per-user NSIS installer, its registry entries and uninstaller alone.
+    const zip = file.slice(0,-4)+".zip";
+    const archive = join(out,zip);
+    execFileSync("python", ["worker/package-windows-update.py",archive,binary]);
+    release.install = {file:zip,sizeBytes:statSync(archive).size,sha256:await digest(archive)};
+  }
   const raw = JSON.stringify(release, null, 2) + "\n";
   assert(Buffer.byteLength(raw) <= 32 * 1024);
   writeFileSync(join(out, "latest.json"), raw);

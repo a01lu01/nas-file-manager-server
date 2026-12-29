@@ -1,10 +1,10 @@
 {
   "version": "0.3.1",
-  "build": 3,
+  "build": 4,
   "minimumVersion": "0.3.0",
   "notes": {
-    "zh-CN": "修复部分 NVIDIA 视频因时间戳偏移而回退 CPU 的问题。兼容片源可用硬件解码和缩放，任务详情显示处理方式与分段耗时。接单与硬件加速同时遵守 Server 授权和本机设置。",
-    "zh-HK": "修正部分 NVIDIA 影片因時間戳偏移而改用 CPU 的問題。相容片源可使用硬件解碼及縮放，工作詳情顯示處理方式及分段耗時。接單及硬件加速同時遵守 Server 授權和本機設定。",
-    "en": "Fix NVIDIA timestamp drift that could trigger CPU fallback. Compatible videos can use hardware decoding and scaling. See processing stages and timings. Both Server and local settings must permit tasks and acceleration."
+    "zh-CN": "合并重复启动和错误提示。兼容的 NVIDIA 压缩任务可用硬件解码核验原片和成品，异常时由 CPU 复核。本次仍需手动安装。升级后可确认安装后续签名更新，程序会等任务完成再重启。",
+    "zh-HK": "合併重複啟動及錯誤提示。相容的 NVIDIA 壓縮工作可使用硬件解碼核對原片及成品，異常時由 CPU 覆核。今次仍需手動安裝。升級後可確認安裝後續已簽署的更新，程式會待工作完成後重新啟動。",
+    "en": "Coalesce startup requests and duplicate alerts. Eligible NVIDIA jobs can check input and output with hardware decoding and retry on CPU. Install this build manually. Future signed upgrades can wait for jobs to finish before restarting."
   }
 }

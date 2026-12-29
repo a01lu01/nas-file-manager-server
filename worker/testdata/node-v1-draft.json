@@ -5,7 +5,7 @@
     "node_id": "33333333333333333333333333333333",
     "name": "media-01",
     "version": "0.3.1",
-    "build": "3",
+    "build": "4",
     "os": "linux",
     "arch": "amd64",
     "protocol": "managed",

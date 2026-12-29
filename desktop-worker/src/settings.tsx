@@ -1,3 +1,4 @@
+import { buildRevision } from "../../worker/console/src/build-label";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -142,6 +143,7 @@ export function desktopDiagnostic(
     app: "desktop-worker",
     version: worker?.version ?? "0.3.1",
     build: worker?.build ?? "4",
+    revision: buildRevision(worker?.version ?? "0.3.1", worker?.build ?? "4"),
     ...(status?.handles ? {
       handles: {
         desktop: handleTrend(status.handles.desktop),

@@ -1,3 +1,4 @@
+import { buildRevision } from './build-label'
 import type { FormEvent, ReactNode } from 'react'
 import {
   ChevronRight,
@@ -70,6 +71,7 @@ interface Frame extends Pick<Common, 'info' | 't'> {
 }
 
 function Brand({ info, t }: Pick<Common, 'info' | 't'>) {
+  const revision = info && buildRevision(info.version, info.build)
   const formatted = formatServerVersion(info ? info.version + '+build.' + info.build : undefined, t)
   return (
     <div className="brand">
@@ -80,7 +82,7 @@ function Brand({ info, t }: Pick<Common, 'info' | 't'>) {
         </span>
         {formatted && (
           <small className="brand-version" title={formatted.title}>
-            {formatted.label}
+            {formatted.label}{revision && ' ' + revision}
           </small>
         )}
       </div>

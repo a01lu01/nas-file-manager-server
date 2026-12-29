@@ -491,6 +491,8 @@ test("diagnostics separate desktop and worker counters without process identifie
   const report = m.desktopDiagnostic(cfg, { ...runningStatus, handles }, null);
   assert.deepEqual(report.handles, { desktop: good, worker: null });
   assert.equal(m.desktopDiagnostic(cfg, null, null).handles, undefined);
+  assert.equal(m.desktopDiagnostic(cfg, null, null).revision, "R1");
+  assert.equal(m.desktopDiagnostic(cfg, { ...runningStatus, worker: { ...runningStatus.worker, build: "5" } }, null).revision, "");
 });
 
 function pollHarness() {

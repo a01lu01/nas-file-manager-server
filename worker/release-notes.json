@@ -3,8 +3,8 @@
   "build": 4,
   "minimumVersion": "0.3.0",
   "notes": {
-    "zh-CN": "合并重复启动和错误提示。兼容的 NVIDIA 压缩任务可用硬件解码核验原片和成品，异常时由 CPU 复核。本次仍需手动安装。升级后可确认安装后续签名更新，程序会等任务完成再重启。",
-    "zh-HK": "合併重複啟動及錯誤提示。相容的 NVIDIA 壓縮工作可使用硬件解碼核對原片及成品，異常時由 CPU 覆核。今次仍需手動安裝。升級後可確認安裝後續已簽署的更新，程式會待工作完成後重新啟動。",
-    "en": "Coalesce startup requests and duplicate alerts. Eligible NVIDIA jobs can check input and output with hardware decoding and retry on CPU. Install this build manually. Future signed upgrades can wait for jobs to finish before restarting."
+    "zh-CN": "构建 4 修订 1。减少 Windows 后台进程启动，改进子进程清理并增加句柄趋势诊断。收起到托盘后暂停界面刷新。合并重复启动和错误提示。兼容的 NVIDIA 压缩任务可用硬件解码核验原片和成品，异常时由 CPU 复核。本次仍需手动安装。升级后可确认安装后续签名更新，程序会等任务完成再重启。",
+    "zh-HK": "構建 4 修訂 1。減少 Windows 背景程序啟動，改善子程序清理並加入控制代碼趨勢診斷。收起至系統匣後暫停介面更新。合併重複啟動及錯誤提示。相容的 NVIDIA 壓縮工作可使用硬件解碼核對原片及成品，異常時由 CPU 覆核。今次仍需手動安裝。升級後可確認安裝後續已簽署的更新，程式會待工作完成後重新啟動。",
+    "en": "Build 4 R1. Reduce background process launches on Windows, improve child cleanup and report handle trends. Pause UI polling in the tray. Coalesce startup requests and duplicate alerts. Eligible NVIDIA jobs can check input and output with hardware decoding and retry on CPU. Install this build manually. Future signed upgrades can wait for jobs to finish before restarting."
   }
 }

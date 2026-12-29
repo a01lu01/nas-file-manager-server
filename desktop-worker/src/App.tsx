@@ -1,3 +1,4 @@
+import { buildRevision } from "../../worker/console/src/build-label";
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -378,6 +379,9 @@ export default function App() {
     await refreshRuntime();
   };
 
+  const version = status?.worker?.version ?? "0.3.1";
+  const build = status?.worker?.build ?? "4";
+  const revision = buildRevision(version, build);
   const configured = Boolean(cfg.server_url.trim() && cfg.has_api_key);
   const running = Boolean(status?.running);
   const nodeName = status?.worker?.activity.node || cfg.node_label || "desktop";
@@ -402,7 +406,7 @@ export default function App() {
       serverUrl={cfg.server_url}
       onOpenConnection={() => openSettings("connection")}
       nodeName={nodeName}
-      version={status?.worker ? `${status.worker.version} (${status.worker.build})` : "0.3.1 (4)"}
+      version={`${version} (${build}${revision ? " " + revision : ""})`}
       status={status}
       running={running}
       runningCount={runningCount}

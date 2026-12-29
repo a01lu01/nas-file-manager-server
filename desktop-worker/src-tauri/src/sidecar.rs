@@ -148,7 +148,19 @@ impl Attempt {
     }
 }
 
+#[derive(Serialize)]
+pub struct RuntimeSnapshot {
+    status: SidecarStatus,
+    log_revision: u64,
+    logs: Option<Vec<LogEntry>>,
+    #[cfg(windows)]
+    handles: Option<crate::handle_stats::HandleStats>,
+}
+
 pub struct SidecarManager {
+    #[cfg(windows)]
+    handles: StdMutex<crate::handle_stats::HandleStats>,
+    log_revision: AtomicU64,
     process: AsyncMutex<Option<ActiveProcess>>,
     // Only lifecycle changes hold this gate. Status polling remains independent.
     lifecycle: AsyncMutex<Option<Result<(), String>>>,
@@ -168,6 +180,9 @@ impl SidecarManager {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
+            #[cfg(windows)]
+            handles: StdMutex::default(),
+            log_revision: AtomicU64::new(0),
             process: AsyncMutex::new(None),
             lifecycle: AsyncMutex::new(None),
             finished: AtomicU64::new(0),
@@ -188,6 +203,7 @@ impl SidecarManager {
             if buf.len() >= MAX_LOG_ENTRIES {
                 buf.pop_front();
             }
+            self.log_revision.fetch_add(1, Ordering::Relaxed);
             buf.push_back(LogEntry {
                 ts: chrono::Utc::now().timestamp_millis(),
                 stream: stream.to_string(),
@@ -209,6 +225,7 @@ impl SidecarManager {
 
     pub fn clear_logs(&self) {
         if let Ok(mut b) = self.logs.lock() {
+            self.log_revision.fetch_add(1, Ordering::Relaxed);
             b.clear();
         }
     }
@@ -497,6 +514,11 @@ impl SidecarManager {
             ipc_token,
             cpu_task,
         });
+        #[cfg(windows)]
+        if let Ok(mut handles) = self.handles.lock() {
+            handles.new_worker();
+            handles.sample(guard.as_ref().map(|p| &p.child));
+        }
         attempt.reason = "ready";
         Ok(())
     }
@@ -698,6 +720,29 @@ impl SidecarManager {
             .map_err(|e| format!("解析自检结果失败: {e}"))
     }
 
+    #[cfg(windows)]
+    pub fn sample_handles(&self) {
+        // Don't hold up lifecycle transitions, IPC, or sleep/wake detection.
+        if let (Ok(child), Ok(mut stats)) = (self.process.try_lock(), self.handles.try_lock()) {
+            stats.sample(child.as_ref().map(|p| &p.child));
+        }
+    }
+
+    pub async fn runtime_snapshot(&self, known: Option<u64>) -> RuntimeSnapshot {
+        let status = self.query_status().await;
+        let buf = self.logs.lock().unwrap_or_else(|err| err.into_inner());
+        // Take the cursor and rows under the same lock, even when the ring wraps.
+        let log_revision = self.log_revision.load(Ordering::Relaxed);
+        let logs = (known != Some(log_revision)).then(|| buf.iter().cloned().collect());
+        RuntimeSnapshot {
+            status,
+            log_revision,
+            logs,
+            #[cfg(windows)]
+            handles: self.handles.lock().ok().map(|stats| stats.clone()),
+        }
+    }
+
     pub async fn query_status(&self) -> SidecarStatus {
         let target = self.active_ipc().await;
         let (power_state, cooldown_remaining_secs) = self.power_snapshot();
@@ -890,6 +935,26 @@ mod startup_tests {
         );
         assert!(ready_address(r#"{"event":"ipc_ready","addr":"example.com:443"}"#).is_err());
         assert_eq!(ready_address("other").unwrap(), None);
+    }
+    #[tokio::test]
+    async fn log_cursor_tracks_append_wrap_and_clear() {
+        let m = SidecarManager::new();
+        let first = m.runtime_snapshot(None).await;
+        assert!(first.logs.unwrap().is_empty());
+        m.push_log("host", "start");
+        let second = m.runtime_snapshot(Some(first.log_revision)).await;
+        assert_eq!(second.logs.unwrap().len(), 1);
+        let known = Some(second.log_revision);
+        assert!(m.runtime_snapshot(known).await.logs.is_none());
+        for _ in 0..MAX_LOG_ENTRIES {
+            m.push_log("host", "tick");
+        }
+        let full = m.runtime_snapshot(known).await;
+        assert_eq!(full.logs.unwrap().len(), MAX_LOG_ENTRIES);
+        m.clear_logs();
+        let empty = m.runtime_snapshot(Some(full.log_revision)).await;
+        assert!(empty.logs.unwrap().is_empty());
+        assert!(!empty.status.running);
     }
     #[tokio::test]
     async fn overlapping_requests_share_one_result_and_old_wake_cannot_restart() {

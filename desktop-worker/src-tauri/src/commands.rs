@@ -164,6 +164,14 @@ pub async fn run_doctor(
 }
 
 #[tauri::command]
+pub async fn runtime_snapshot(
+    manager: State<'_, Arc<SidecarManager>>,
+    known: Option<u64>,
+) -> Result<crate::sidecar::RuntimeSnapshot, String> {
+    Ok(manager.inner().runtime_snapshot(known).await)
+}
+
+#[tauri::command]
 pub async fn get_status(
     manager: State<'_, Arc<SidecarManager>>,
 ) -> Result<SidecarStatus, String> {

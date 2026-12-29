@@ -40,7 +40,9 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
             "show" | "update" => {
                 if let Some(window) = app_handle.get_webview_window("main") {
                     let _ = window.unminimize();
-                    let _ = window.show();
+                    if window.show().is_ok() {
+                        let _ = window.emit("nfm-window-visible", true);
+                    }
                     let _ = window.set_focus();
                     if event.id.as_ref() == "update" {
                         let _ = window.emit("nfm-check-updates", ());
@@ -79,7 +81,9 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 let app_handle = tray.app_handle();
                 if let Some(window) = app_handle.get_webview_window("main") {
                     let _ = window.unminimize();
-                    let _ = window.show();
+                    if window.show().is_ok() {
+                        let _ = window.emit("nfm-window-visible", true);
+                    }
                     let _ = window.set_focus();
                 }
             }

@@ -59,6 +59,7 @@ fn windows_shell_handles() {
             cpu_task: None,
         });
     });
+    manager.sample_handles();
     let mut ctx = tauri::generate_context!();
     ctx.config_mut().app.windows.clear();
     let app = tauri::Builder::default()
@@ -66,6 +67,7 @@ fn windows_shell_handles() {
         .manage(manager.clone())
         .manage(StdMutex::new(Vec::<u32>::new()))
         .invoke_handler(tauri::generate_handler![
+            commands::runtime_snapshot,
             commands::get_status,
             commands::get_logs,
             measure_handles

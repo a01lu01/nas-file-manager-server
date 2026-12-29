@@ -1,6 +1,8 @@
 mod binary_verify;
 mod commands;
 mod config;
+#[cfg(any(windows, test))]
+mod handle_stats;
 mod host_cpu;
 mod keychain;
 mod power;
@@ -11,6 +13,7 @@ mod updates;
 
 use sidecar::SidecarManager;
 use std::sync::Arc;
+use tauri::Emitter;
 use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -47,7 +50,9 @@ pub fn run() {
             // 关闭窗口时默认隐藏到菜单栏/托盘常驻，真正退出由托盘菜单「退出并清理进程」触发。
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                if window.hide().is_ok() {
+                    let _ = window.emit("nfm-window-visible", false);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -61,6 +66,7 @@ pub fn run() {
             commands::stop_worker,
             commands::set_intake_mode,
             commands::run_doctor,
+            commands::runtime_snapshot,
             commands::get_status,
             commands::get_logs,
             commands::clear_logs,

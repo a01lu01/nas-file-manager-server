@@ -14,8 +14,15 @@ pub fn spawn_power_monitor(app: AppHandle, manager: Arc<SidecarManager>) {
         let mut last_wall = SystemTime::now();
         let mut last_mono = Instant::now();
         let mut interval = tokio::time::interval(Duration::from_secs(1));
+        #[cfg(windows)]
+        let mut next_sample = Instant::now();
         loop {
             interval.tick().await;
+            #[cfg(windows)]
+            if Instant::now() >= next_sample {
+                manager.sample_handles();
+                next_sample = Instant::now() + Duration::from_secs(60);
+            }
             let now_wall = SystemTime::now();
             let now_mono = Instant::now();
 

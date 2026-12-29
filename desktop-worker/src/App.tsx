@@ -70,7 +70,6 @@ export default function App() {
   const [settingsDialog, setSettingsDialog] = useState<"maintenance" | null>(null);
   const [policy, setPolicy] = useState<DesktopPolicyValues>(defaultDesktopPolicy);
   const t = translator(locale);
-  const updates = useWorkerUpdate(locale, t);
 
   const [cfg, setCfg] = useState<DesktopConfigView>({
     server_url: "",
@@ -92,6 +91,13 @@ export default function App() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const updates = useWorkerUpdate(
+    locale,
+    t,
+    dirty || !!apiKeyInput.trim(),
+    status?.running ?? false,
+    !!status?.worker?.activity.running.length
+  );
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {

@@ -18,8 +18,8 @@ const bundle = await build({
       import { Shell } from './src/shell'
       import { Dashboard } from './src/dashboard'
       import { UpdateDialog } from './src/updates'
-      export function renderUpdate(view, locale) {
-        return renderToStaticMarkup(<UpdateDialog view={view} run={()=>{}} close={()=>{}} locale={locale} t={translator(locale)} />)
+      export function renderUpdate(view, locale, opts={}) {
+        return renderToStaticMarkup(<UpdateDialog {...opts} view={view} run={()=>{}} close={()=>{}} locale={locale} t={translator(locale)} />)
       }
       import { HistoryPage } from './src/history'
       import { HostPage } from './src/host'
@@ -461,6 +461,12 @@ test("updates require explicit confirmation of a compatible release and show ins
     const available = render("available");
     assert.ok(available.includes(t("updateDownload")) && available.includes(item.notes[locale==="zh-TW"?"zh-HK":locale]));
     for (const state of ["latest","incompatible","downloaded"]) assert.ok(!render(state).includes(t("updateDownload")));
+    const signed = {result:{...item,status:"available",auto:true}};
+    assert.ok(!available.includes(t("installNow")));
+    assert.ok(m.renderUpdate(signed,locale,{running:true}).includes(t("installNow")));
+    assert.ok(m.renderUpdate(signed,locale,{running:true,jobs:true}).includes(t("installLater")));
+    const waiting=m.renderUpdate(signed,locale,{running:true,state:{phase:"waiting",percent:100}});
+    assert.ok(waiting.includes(t("installCancel")) && !waiting.includes(t("updateDownload")));
     assert.ok(render("downloaded").includes("example.dmg"));
     assert.ok(m.renderUpdate({error:"update_missing"},locale).includes(t("update_missing")));
   }

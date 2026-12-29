@@ -1,5 +1,5 @@
-import { updateNotes, type Update } from './updates'
-import { useState, type ReactNode } from 'react'
+import { installing, installText, type Installation, updateNotes, type Update } from './updates'
+import { useEffect, useState, type ReactNode } from 'react'
 import { SlidersHorizontal, Cpu, HardDrive, Wrench, Download, ShieldCheck } from 'lucide-react'
 import { Modal } from '../../../web/src/components'
 import { call, bytes } from './model'
@@ -76,6 +76,27 @@ export function PolicyEditor({
   const [stats, setStats] = useState<{ total: Totals; revision: number; cleared: boolean }>()
   const [report, setReport] = useState<Report>()
   const [update, setUpdate] = useState<Update>()
+  const [installation, setInstallation] = useState<Installation>()
+  const maintenance = dialog?.action === 'maintenance'
+  useEffect(() => {
+    if (!maintenance || !token || !online) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
+      try {
+        const status = await call<Installation>('updates/install', token, 'POST', { action: 'status' })
+        if (alive) setInstallation(status)
+      } catch (err) {
+        if (alive && (err as Error).message === 'session_expired') expire()
+      }
+      if (alive) timer = setTimeout(poll, 1300)
+    }
+    void poll()
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [maintenance, token, online, expire])
   const [tierOverrides, setTierOverrides] = useState<Partial<Record<TierKey, TierValues>>>(() =>
     loadTierOverrides(),
   )
@@ -204,7 +225,9 @@ export function PolicyEditor({
       for (const probe of targets) {
         working(probe)
         try {
-          const r = await call<{ ok: boolean; details?: string[] }>('settings/checks', token, 'POST', { probe })
+          const r = await call<{ ok: boolean; details?: string[] }>('settings/checks', token, 'POST', {
+            probe,
+          })
           results[probe] = r.ok
           details[probe] = r.details?.join(' · ') || ''
           setReport({ revision: p.revision, results: { ...results }, details: { ...details } })
@@ -368,10 +391,24 @@ export function PolicyEditor({
           {...{ p, t, busy, disabled, stale, check, checkAll, error }}
           lang={lang}
           update={update}
-          checkUpdate={() => void execute('update', async () => {
-            setUpdate(undefined)
-            setUpdate(await call<Update>('updates/check', token, 'POST'))
-          })}
+          dirty={!!draft}
+          installation={installation}
+          install={(action) =>
+            void execute('install', async () => {
+              setInstallation(
+                await call<Installation>('updates/install', token, 'POST', {
+                  action,
+                  ticket: update?.ticket,
+                }),
+              )
+            })
+          }
+          checkUpdate={() =>
+            void execute('update', async () => {
+              setUpdate(undefined)
+              setUpdate(await call<Update>('updates/check', token, 'POST'))
+            })
+          }
           report={currentReport}
           onClose={() => setDialog(undefined)}
           onReset={() => setDialog({ action: 'reset', revision: p.revision })}
@@ -450,6 +487,9 @@ type Report = {
   details: Partial<Record<keyof Checks, string>>
 }
 interface MaintenanceProps {
+  installation?: Installation
+  install?: (action: string) => void
+  dirty?: boolean
   update?: Update
   lang?: string
   checkUpdate?: () => void
@@ -468,6 +508,9 @@ interface MaintenanceProps {
 
 export function MaintenanceDialog({
   update,
+  installation,
+  install,
+  dirty,
   lang = 'zh-CN',
   checkUpdate,
   p,
@@ -501,12 +544,7 @@ export function MaintenanceDialog({
           title={t('probeTitle')}
           hint={t('probeHint')}
           action={
-            <button
-              type="button"
-              className="primary"
-              disabled={disabled || p.pending}
-              onClick={checkAll}
-            >
+            <button type="button" className="primary" disabled={disabled || p.pending} onClick={checkAll}>
               <ShieldCheck size={15} aria-hidden="true" />
               {t(probes.some((k) => k === busy) ? 'loading' : 'runAllProbes')}
             </button>
@@ -526,7 +564,13 @@ export function MaintenanceDialog({
                   {off ? (
                     <span className="muted">{t(p.values.gpu ? 'gpuGrantRequired' : 'gpuOff')}</span>
                   ) : running || result !== undefined ? (
-                    <span role="status" className={'status ' + (running ? 'status-running' : result ? 'status-completed' : 'status-failed')}>
+                    <span
+                      role="status"
+                      className={
+                        'status ' +
+                        (running ? 'status-running' : result ? 'status-completed' : 'status-failed')
+                      }
+                    >
                       {t(running ? 'loading' : result ? 'probePassed' : 'probeFailed')}
                     </span>
                   ) : (
@@ -545,7 +589,12 @@ export function MaintenanceDialog({
             })}
           </div>
           <div className="settings-hero-input-row">
-            <button className="button" type="button" disabled={disabled || !checkUpdate} onClick={checkUpdate}>
+            <button
+              className="button"
+              type="button"
+              disabled={disabled || !checkUpdate || installing(installation)}
+              onClick={checkUpdate}
+            >
               {t(busy === 'update' ? 'loading' : 'updateCheck')}
             </button>
             <button className="button" type="button" disabled={!!busy} onClick={() => download(p, results)}>
@@ -554,22 +603,61 @@ export function MaintenanceDialog({
             </button>
             <HintTip text={t('reportHint')} />
           </div>
+          {installation && installation.phase !== 'idle' && (
+            <div className="settings-stack" role="status">
+              <strong>{t(installText(installation), { n: installation.percent })}</strong>
+              {installing(installation) && installation.phase !== 'switching' && (
+                <button
+                  type="button"
+                  className="button"
+                  disabled={disabled || installation.phase === 'cancelling'}
+                  onClick={() => install?.('cancel')}
+                >
+                  {t('installCancel')}
+                </button>
+              )}
+            </div>
+          )}
           {update && (
             <div className="settings-stack update-summary" role="status">
               <span className="muted">
                 {t(update.channel === 'internal' ? 'updateInternal' : 'updateOfficial')} ·{' '}
                 {t('updateCurrent', { version: update.current, build: update.currentBuild })}
               </span>
-              {update.status === 'latest' ? <strong>{t('updateLatest')}</strong>
-                : update.status === 'incompatible' ? <strong>{t('updateMin', { version: update.minimumVersion })}</strong>
-                : (
-                  <>
-                    <strong>{t('updateAvailable', { version: update.version, build: update.build })} · {bytes(update.sizeBytes)}</strong>
-                    <p>{updateNotes(update, lang)}</p>
-                    <span>{t('updateLinux')}</span>
-                    <code>{update.file} · SHA-256 {update.sha256}</code>
-                  </>
-                )}
+              {update.status === 'latest' ? (
+                <strong>{t('updateLatest')}</strong>
+              ) : update.status === 'incompatible' ? (
+                <strong>{t('updateMin', { version: update.minimumVersion })}</strong>
+              ) : (
+                <>
+                  <strong>
+                    {t('updateAvailable', { version: update.version, build: update.build })} ·{' '}
+                    {bytes(update.sizeBytes)}
+                  </strong>
+                  <p>{updateNotes(update, lang)}</p>
+                  {update.auto && install && !installing(installation) ? (
+                    <>
+                      {dirty && <span>{t('installDirty')}</span>}
+                      <button
+                        type="button"
+                        className="button primary"
+                        disabled={disabled || dirty}
+                        onClick={() => install('start')}
+                      >
+                        {t(installation?.busy ? 'installLater' : 'installNow')}
+                      </button>
+                      <button type="button" className="button" onClick={onClose}>
+                        {t('installDismiss')}
+                      </button>
+                    </>
+                  ) : (
+                    !installing(installation) && <span>{t('updateLinux')}</span>
+                  )}
+                  <code>
+                    {update.file} · SHA-256 {update.sha256}
+                  </code>
+                </>
+              )}
             </div>
           )}
         </Card>

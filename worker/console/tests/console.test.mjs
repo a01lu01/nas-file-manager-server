@@ -887,12 +887,14 @@ test('history includes the same daily number as the Server and searches both lab
   }
 })
 
-test('Linux maintenance presents the update without a desktop installer action', () => {
+test('Linux maintenance only offers installation with a verified manifest', () => {
   for (const lang of m.locales) {
     const t=m.translator(lang)
     const html=m.maintenance(samplePolicy(), lang, {lang,update:{status:'available',version:'0.3.0',build:3,current:'0.3.0',currentBuild:'2',
       channel:'internal',file:'linux.tar.gz',sizeBytes:512,sha256:'1'.repeat(64),notes:{[lang]:'test text'}}})
     assert.ok(html.includes(t('updateCheck')) && html.includes('test text') && html.includes('linux.tar.gz'))
     assert.ok(html.includes(t('updateLinux')) && !html.includes(t('updateDownload')))
+    const auto=m.maintenance(samplePolicy(),lang,{lang,install:()=>{},installation:{phase:'idle',busy:true},update:{status:'available',version:'0.3.1',build:5,current:'0.3.1',currentBuild:'4',auto:true,sizeBytes:64,notes:{en:'test'}}})
+    assert.ok(auto.includes(t('installLater')) && !auto.includes(t('updateLinux')))
   }
 })

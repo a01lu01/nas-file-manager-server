@@ -52,6 +52,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             updates::worker_update,
+            updates::install_update,
             tray::update_menu_locale,
             commands::get_config,
             commands::parse_pairing_code,

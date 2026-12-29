@@ -169,7 +169,7 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 	}
 	if p := w.owner().policy; p != nil {
 		p.mu.Lock()
-		if p.next != nil || p.maintenance || p.damaged {
+		if p.installHold || p.next != nil || p.maintenance || p.damaged {
 			b.FreeSlots = 0
 		}
 		if p.damaged {

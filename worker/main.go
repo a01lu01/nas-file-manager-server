@@ -40,6 +40,9 @@ func readWorkerKey(path string) (string, error) {
 }
 
 func command(ctx context.Context, args []string) (any, error) {
+	if len(args) == 1 && args[0] == "update-apply" {
+		return nil, applyUpdate()
+	}
 	if len(args) > 0 && args[0] == "update-check" {
 		return runUpdate(ctx, args[1:])
 	}
@@ -168,6 +171,9 @@ func command(ctx context.Context, args []string) (any, error) {
 		defer stopRecorder()
 		stopConsole := work.serveConsole(ctx, nil, consoleAssets())
 		defer stopConsole()
+		if err := work.checkInstalled(ctx, ipcToken != ""); err != nil {
+			return nil, err
+		}
 		select {
 		case <-ctx.Done():
 			return runResult{Status: "stopped"}, nil
@@ -204,6 +210,9 @@ func command(ctx context.Context, args []string) (any, error) {
 		}
 		stopConsole := work.serveConsole(ctx, api, consoleAssets())
 		defer stopConsole()
+		if err := work.checkInstalled(ctx, ipcToken != ""); err != nil {
+			return nil, err
+		}
 		return work.runManaged(ctx, api)
 	}
 	return work.observedSlot(ctx, api, "active.json")

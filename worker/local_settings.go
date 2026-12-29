@@ -280,6 +280,8 @@ type policyStore struct {
 	active      int
 	damaged     bool
 	maintenance bool
+	installHold bool
+	install     installControl
 }
 
 func (w *workArea) owner() *workArea {
@@ -452,7 +454,7 @@ func (w *workArea) savePolicy(revision uint64, v localSettings, reset bool) erro
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.maintenance {
+	if p.maintenance || p.installHold {
 		return fault("policy_busy")
 	}
 	if next.root != p.live.root && next.hasCheckpoint() {
@@ -496,7 +498,7 @@ func (w *workArea) saveDesktopPolicy(v localSettings) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.maintenance {
+	if p.maintenance || p.installHold {
 		return fault("policy_busy")
 	}
 	if next.root != p.live.root && next.hasCheckpoint() {
@@ -529,7 +531,7 @@ func (w *workArea) beginSlot(checkpoint string) (*workArea, func()) {
 	if p.damaged || p.maintenance {
 		return nil, nil
 	}
-	if p.next != nil || checkpoint == "active-2.json" && a.capacity() < 2 {
+	if p.installHold || p.next != nil || checkpoint == "active-2.json" && a.capacity() < 2 {
 		if _, err := a.root.Lstat(checkpoint); errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
@@ -550,7 +552,7 @@ func (w *workArea) draining() bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.live != w || p.next != nil || p.maintenance || p.damaged
+	return p.installHold || p.live != w || p.next != nil || p.maintenance || p.damaged
 }
 
 func (w *workArea) enabledCodecs(list []string) []string {

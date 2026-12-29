@@ -161,6 +161,8 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	case "GET /api/settings", "POST /api/settings", "POST /api/settings/checks", "POST /api/settings/cache":
 		c.settingsAPI(w, r)
+	case "POST /api/updates/install":
+		c.work.installAPI(w, r, false)
 	case "POST /api/updates/check":
 		if !c.updates.TryLock() {
 			deny(w, 409, "update_busy")

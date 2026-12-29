@@ -242,6 +242,7 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 			hwBackends = slices.Clone(w.node.hwBackends)
 			w.node.mu.RUnlock()
 		}
+		shellConfirmed.Store(true)
 		respond(rw, http.StatusOK, desktopStatusView{
 			Version:          version,
 			Build:            buildNumber,
@@ -403,6 +404,7 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		respond(rw, http.StatusOK, map[string]string{"status": "ok"})
 	}))
 
+	mux.HandleFunc("/api/desktop/update", auth(func(rw http.ResponseWriter, r *http.Request) { w.installAPI(rw, r, true) }))
 	mux.HandleFunc("/api/desktop/shutdown", auth(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")

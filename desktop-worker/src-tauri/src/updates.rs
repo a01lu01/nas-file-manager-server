@@ -61,3 +61,27 @@ pub async fn worker_update(app: AppHandle, ticket: Option<String>) -> Result<Val
     }
     serde_json::from_slice(&output.stdout).map_err(|_| "update_invalid".into())
 }
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    manager: tauri::State<'_, std::sync::Arc<crate::SidecarManager>>,
+    action: String,
+    ticket: Option<String>,
+) -> Result<Value, String> {
+    let _guard = UPDATE_LOCK.try_lock().map_err(|_| "update_busy")?;
+    let value = ticket.unwrap_or_default();
+    if !matches!(action.as_str(), "start" | "cancel" | "status" | "commit")
+        || (matches!(action.as_str(), "start" | "commit")
+            && (value.len() != 64 || !value.bytes().all(|c| c.is_ascii_hexdigit())))
+    {
+        return Err("update_invalid".into());
+    }
+    let result = manager.update_action(&action, &value).await?;
+    if result["phase"] == "switching" {
+        // Only the worker can signal that its independent installer has
+        // started and both slot ledgers are empty. Exit also stops Sidecar.
+        app.exit(0);
+    }
+    Ok(result)
+}

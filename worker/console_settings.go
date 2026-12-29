@@ -200,7 +200,7 @@ func (w *workArea) inspectCache(ctx context.Context, revision uint64, remove boo
 		p.mu.Unlock()
 		return total, fault("policy_changed")
 	}
-	if p.maintenance || p.active > 0 || p.next != nil || p.damaged || p.live.hasCheckpoint() {
+	if p.installHold || p.maintenance || p.active > 0 || p.next != nil || p.damaged || p.live.hasCheckpoint() {
 		p.mu.Unlock()
 		return total, fault("policy_busy")
 	}

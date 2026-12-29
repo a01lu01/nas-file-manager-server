@@ -556,6 +556,27 @@ impl SidecarManager {
         None
     }
 
+    pub async fn update_action(
+        &self,
+        action: &str,
+        ticket: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (addr, token) = self.active_ipc().await.ok_or("update_stopped")?;
+        let res = self
+            .client
+            .post(format!("http://{addr}/api/desktop/update"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({"action":action,"ticket":ticket}))
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|_| "update_helper")?;
+        if !res.status().is_success() {
+            return Err("update_busy".into());
+        }
+        res.json().await.map_err(|_| "update_invalid".to_string())
+    }
+
     pub async fn set_intake_mode(&self, mode: &str) -> Result<(), String> {
         if !matches!(mode, "auto" | "paused" | "manual") {
             return Err(format!("不支持的接单模式: {mode}"));

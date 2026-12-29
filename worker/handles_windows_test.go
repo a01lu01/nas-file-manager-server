@@ -140,3 +140,21 @@ func TestWindowsHandleLifecycle(t *testing.T) {
 		})
 	})
 }
+
+// This go test binary only runs the loopback fixture owned by the Windows
+// host test. It never loads a real node or contacts a Server.
+func TestHandleStatusPeer(t *testing.T) {
+	if os.Getenv("NFM_HANDLE_TEST_BIN") == "" {
+		t.Skip("standalone IPC fixture")
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	w := policyFixture(t)
+	w.samples.probe = func(context.Context) []adapterSample { return nil }
+	_, stop, err := w.serveDesktopIPC(ctx, strings.Repeat("t", 48), cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}

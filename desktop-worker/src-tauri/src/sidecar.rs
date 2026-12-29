@@ -16,6 +16,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex as AsyncMutex;
 
+#[cfg(all(test, target_os = "windows"))]
+#[path = "handle_test.rs"]
+mod handle_test;
+
 const MAX_LOG_ENTRIES: usize = 300;
 
 #[derive(Debug, Clone, Serialize)]

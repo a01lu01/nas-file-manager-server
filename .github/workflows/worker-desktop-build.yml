@@ -20,7 +20,7 @@ jobs:
   windows-handles:
     if: inputs.windows_handles_only
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 18
     defaults:
       run:
         working-directory: worker
@@ -34,6 +34,20 @@ jobs:
           cache: false
       - name: Check Windows handle growth and process cleanup
         run: go test -count=1 -timeout=4m -v -run 'TestWindowsHandle|TestRunToolProcessCancellation' .
+
+      - name: Build isolated status endpoint
+        run: go test -c -o "$env:RUNNER_TEMP\nfm-serve.test.exe" .
+      - name: Check host handle growth with in-process IPC calls
+        working-directory: desktop-worker
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          TAURI_CONFIG: '{"bundle":{"externalBin":[]},"build":{"devUrl":null,"frontendDist":"../tests/windows-ipc"}}'
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install tauri icon src-tauri/icons/app-icon.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:NFM_HANDLE_TEST_BIN = "$env:RUNNER_TEMP\nfm-serve.test.exe"
+          cargo test --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol windows_shell_handles -- --ignored --nocapture
 
   build-and-test:
     if: ${{ !inputs.windows_handles_only }}

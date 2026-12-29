@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -119,6 +120,55 @@ func TestWindowsHandleLifecycle(t *testing.T) {
 			}
 		})
 	})
+	t.Run("descendant-holds-output", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		var b strings.Builder
+		start := time.Now()
+		err := (settings{}).runToolProcess(ctx, dir, bin, &b, "descendant")
+		if err != nil || strings.TrimSpace(b.String()) != "spawned" || time.Since(start) > 3*time.Second {
+			t.Fatalf("output stuck after main child exited: %v", err)
+		}
+	})
+	t.Run("unrelated-pipe", func(t *testing.T) {
+		var r, w syscall.Handle
+		var sa syscall.SecurityAttributes
+		sa.Length = uint32(unsafe.Sizeof(sa))
+		sa.InheritHandle = 1
+		if err := syscall.CreatePipe(&r, &w, &sa, 0); err != nil {
+			t.Fatal(err)
+		}
+		reader := os.NewFile(uintptr(r), "unrelated")
+		defer reader.Close()
+		writer := os.NewFile(uintptr(w), "unrelated")
+		defer writer.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		signal := filepath.Join(dir, "ready.txt")
+		go func() { done <- (settings{}).runToolProcess(ctx, dir, bin, io.Discard, "hold", signal) }()
+		defer func() { cancel(); <-done }()
+		until := time.Now().Add(3 * time.Second)
+		for {
+			if _, err := os.Stat(signal); err == nil {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("child never started")
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		writer.Close()
+		eof := make(chan error, 1)
+		go func() { _, err := io.Copy(io.Discard, reader); eof <- err }()
+		select {
+		case err := <-eof:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("unrelated pipe inherited")
+		}
+	})
 	t.Run("media-tools", func(t *testing.T) {
 		checkHandleGrowth(t, 160, func(i int) {
 			mode := []string{"ok", "fail", "cancel", "missing"}[i%4]
@@ -157,4 +207,10 @@ func TestHandleStatusPeer(t *testing.T) {
 	}
 	defer stop()
 	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestWindowsHandleResumeDWORD(t *testing.T) {
+	if !resumeFailed(0xffffffff) || resumeFailed(1) || resumeFailed(0) {
+		t.Fatal("ResumeThread returns a DWORD, including on win64")
+	}
 }

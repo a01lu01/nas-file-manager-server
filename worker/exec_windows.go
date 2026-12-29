@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode/utf16"
@@ -15,6 +16,9 @@ import (
 
 var (
 	kernel32DLL                  = syscall.NewLazyDLL("kernel32.dll")
+	procInitAttrs                = kernel32DLL.NewProc("InitializeProcThreadAttributeList")
+	procUpdateAttr               = kernel32DLL.NewProc("UpdateProcThreadAttribute")
+	procDeleteAttrs              = kernel32DLL.NewProc("DeleteProcThreadAttributeList")
 	procCreateJobObjectW         = kernel32DLL.NewProc("CreateJobObjectW")
 	procSetInformationJobObject  = kernel32DLL.NewProc("SetInformationJobObject")
 	procAssignProcessToJobObject = kernel32DLL.NewProc("AssignProcessToJobObject")
@@ -146,9 +150,87 @@ func openInheritableNul() (syscall.Handle, error) {
 	)
 }
 
-// Windows 使用 Win32 Job Object 托管子进程树：
-// 严格遵循 CREATE_SUSPENDED -> AssignProcessToJobObject -> ResumeThread，
-// 防止 FFmpeg 或其派生进程在纳入 Job 前逃逸；取消或关闭句柄时整棵进程树立即终止。
+// Only NUL and this invocation's output writer may cross into the child.
+// Inheriting every open pipe makes EOF depend on unrelated tools.
+func startTool(directory, program string, args []string, pi *syscall.ProcessInformation) (*os.File, error) {
+	const (
+		handleList          = 0x00020002
+		extendedStartupInfo = 0x00080000
+	)
+	var size uintptr
+	_, _, err := procInitAttrs.Call(0, 1, 0, uintptr(unsafe.Pointer(&size)))
+	if size == 0 || size > 1<<20 {
+		return nil, err
+	}
+	attrs := make([]uintptr, (size+unsafe.Sizeof(uintptr(0))-1)/unsafe.Sizeof(uintptr(0)))
+	if ok, _, e := procInitAttrs.Call(uintptr(unsafe.Pointer(&attrs[0])), 1, 0, uintptr(unsafe.Pointer(&size))); ok == 0 {
+		return nil, e
+	}
+	var inherited [2]syscall.Handle
+	defer func() {
+		procDeleteAttrs.Call(uintptr(unsafe.Pointer(&attrs[0])))
+		runtime.KeepAlive(&inherited)
+	}()
+
+	app, err := syscall.UTF16PtrFromString(program)
+	if err != nil {
+		return nil, err
+	}
+	line, err := syscall.UTF16PtrFromString(buildWindowsCommandLine(program, args))
+	if err != nil {
+		return nil, err
+	}
+	var dir *uint16
+	if directory != "" {
+		dir, err = syscall.UTF16PtrFromString(directory)
+		if err != nil {
+			return nil, err
+		}
+	}
+	nul, err := openInheritableNul()
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.CloseHandle(nul)
+	var r, w syscall.Handle
+	var sa syscall.SecurityAttributes
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	sa.InheritHandle = 1
+	if err := syscall.CreatePipe(&r, &w, &sa, 0); err != nil {
+		return nil, err
+	}
+	defer syscall.CloseHandle(w)
+	if err := syscall.SetHandleInformation(r, syscall.HANDLE_FLAG_INHERIT, 0); err != nil {
+		_ = syscall.CloseHandle(r)
+		return nil, err
+	}
+	inherited = [2]syscall.Handle{nul, w}
+	if ok, _, e := procUpdateAttr.Call(uintptr(unsafe.Pointer(&attrs[0])), 0, handleList, uintptr(unsafe.Pointer(&inherited[0])), unsafe.Sizeof(inherited), 0, 0); ok == 0 {
+		_ = syscall.CloseHandle(r)
+		return nil, e
+	}
+	var si struct {
+		syscall.StartupInfo
+		attributes *uintptr
+	}
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = syscall.STARTF_USESTDHANDLES
+	si.StdInput, si.StdOutput, si.StdErr = nul, w, nul
+	si.attributes = &attrs[0]
+	flags := uint32(winCreateSuspended | winBelowNormalPriorityClass | winCreateNoWindow | winCreateUnicodeEnvironment | extendedStartupInfo)
+	env := buildWindowsEnvBlock(directory)
+	err = syscall.CreateProcess(app, line, nil, nil, true, flags, &env[0], dir, &si.StartupInfo, pi)
+	if err != nil {
+		_ = syscall.CloseHandle(r)
+		return nil, err
+	}
+	return os.NewFile(uintptr(r), "tool-stdout"), nil
+}
+
+func resumeFailed(result uintptr) bool { return uint32(result) == ^uint32(0) }
+
+// Start suspended, attach the job before resuming, then close the job
+// before waiting for pipe EOF. A helper can outlive its immediate parent.
 func (c settings) runToolProcess(ctx context.Context, directory, program string, stdout io.Writer, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -157,125 +239,65 @@ func (c settings) runToolProcess(ctx context.Context, directory, program string,
 	if err != nil {
 		return err
 	}
-	defer syscall.CloseHandle(job)
-
-	var sa syscall.SecurityAttributes
-	sa.Length = uint32(unsafe.Sizeof(sa))
-	sa.InheritHandle = 1
-
-	var outRead, outWrite syscall.Handle
-	if err := syscall.CreatePipe(&outRead, &outWrite, &sa, 0); err != nil {
-		return err
-	}
-	// 父进程读端不可被子进程继承，避免子进程持有多余句柄导致 EOF 挂起。
-	if err := syscall.SetHandleInformation(outRead, syscall.HANDLE_FLAG_INHERIT, 0); err != nil {
-		_ = syscall.CloseHandle(outRead)
-		_ = syscall.CloseHandle(outWrite)
-		return err
-	}
-	nulHandle, err := openInheritableNul()
-	if err != nil {
-		_ = syscall.CloseHandle(outRead)
-		_ = syscall.CloseHandle(outWrite)
-		return err
-	}
-
-	appPtr, err := syscall.UTF16PtrFromString(program)
-	if err != nil {
-		_ = syscall.CloseHandle(nulHandle)
-		_ = syscall.CloseHandle(outRead)
-		_ = syscall.CloseHandle(outWrite)
-		return err
-	}
-	cmdLinePtr, err := syscall.UTF16PtrFromString(buildWindowsCommandLine(program, args))
-	if err != nil {
-		_ = syscall.CloseHandle(nulHandle)
-		_ = syscall.CloseHandle(outRead)
-		_ = syscall.CloseHandle(outWrite)
-		return err
-	}
-	var dirPtr *uint16
-	if directory != "" {
-		dirPtr, err = syscall.UTF16PtrFromString(directory)
-		if err != nil {
-			_ = syscall.CloseHandle(nulHandle)
-			_ = syscall.CloseHandle(outRead)
-			_ = syscall.CloseHandle(outWrite)
-			return err
+	defer func() {
+		if job != 0 {
+			_ = syscall.CloseHandle(job)
 		}
-	}
-	envBlock := buildWindowsEnvBlock(directory)
-
-	var si syscall.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	si.Flags = syscall.STARTF_USESTDHANDLES
-	si.StdInput = nulHandle
-	si.StdOutput = outWrite
-	si.StdErr = nulHandle
-
+	}()
 	var pi syscall.ProcessInformation
-	flags := uint32(winCreateSuspended | winBelowNormalPriorityClass | winCreateNoWindow | winCreateUnicodeEnvironment)
-	err = syscall.CreateProcess(appPtr, cmdLinePtr, nil, nil, true, flags, &envBlock[0], dirPtr, &si, &pi)
-	// 创建完成后立即释放父进程侧的写端与 NUL 句柄。
-	_ = syscall.CloseHandle(outWrite)
-	_ = syscall.CloseHandle(nulHandle)
+	reader, err := startTool(directory, program, args, &pi)
 	if err != nil {
-		_ = syscall.CloseHandle(outRead)
 		return err
 	}
+	defer reader.Close()
 	defer syscall.CloseHandle(pi.Process)
-
-	// 在主线程恢复执行前绑定至 Job Object，彻底消除子进程逃逸窗口。
 	ok, _, assignErr := procAssignProcessToJobObject.Call(uintptr(job), uintptr(pi.Process))
 	if ok == 0 {
 		_ = syscall.TerminateProcess(pi.Process, 1)
 		_ = syscall.CloseHandle(pi.Thread)
-		_ = syscall.CloseHandle(outRead)
 		return assignErr
 	}
 	res, _, resumeErr := procResumeThread.Call(uintptr(pi.Thread))
 	_ = syscall.CloseHandle(pi.Thread)
-	if res == ^uintptr(0) {
-		_, _, _ = procTerminateJobObject.Call(uintptr(job), 1)
-		_ = syscall.CloseHandle(outRead)
+	if resumeFailed(res) {
 		return resumeErr
 	}
 
-	readerFile := os.NewFile(uintptr(outRead), "tool-stdout")
 	copyDone := make(chan error, 1)
 	go func() {
-		_, copyErr := io.Copy(stdout, readerFile)
-		_ = readerFile.Close()
-		copyDone <- copyErr
+		_, err := io.Copy(stdout, reader)
+		copyDone <- err
 	}()
-
-	waitDone := make(chan struct{})
+	stop := make(chan struct{})
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
 		select {
 		case <-ctx.Done():
 			_, _, _ = procTerminateJobObject.Call(uintptr(job), 1)
-		case <-waitDone:
+		case <-stop:
 		}
 	}()
-
-	_, waitErr := syscall.WaitForSingleObject(pi.Process, syscall.INFINITE)
-	close(waitDone)
+	status, waitErr := syscall.WaitForSingleObject(pi.Process, syscall.INFINITE)
+	close(stop)
 	<-watchDone
+	_ = syscall.CloseHandle(job)
+	job = 0
 	copyErr := <-copyDone
-
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if waitErr != nil {
 		return waitErr
 	}
-	var exitCode uint32
-	if err := syscall.GetExitCodeProcess(pi.Process, &exitCode); err != nil {
+	if status != syscall.WAIT_OBJECT_0 {
+		return errors.New("tool_wait_failed")
+	}
+	var code uint32
+	if err := syscall.GetExitCodeProcess(pi.Process, &code); err != nil {
 		return err
 	}
-	if exitCode != 0 {
+	if code != 0 {
 		return errors.New("tool_exit_nonzero")
 	}
 	return copyErr

@@ -4,10 +4,16 @@
 
 ## 下一轮交接
 
+**2026-12-29 · 媒体机 0.3.1 构建 4，内测包待安装。** [打包提交 851ee18](https://github.com/a01lu01/nas-file-manager-server/commit/851ee18011b281eaeb480d56febc7a31aeeaeca2) · [Windows 与 Linux 打包工作流](https://github.com/a01lu01/nas-file-manager-server/actions/runs/52468488856)
+
+- 合并重复启动与提示，记录启动阶段。Windows 的任务 5 中断原因仍待日志。NVIDIA 单任务接入原片和成品硬件核验。Linux 复测整段 CPU 时间下降，处理耗时略增，详见[实测表](media-worker-next-round.md#构建-4-的实施与验证)。
+- 构建 3 升至 4 需要手动安装。构建 4 已接入内测签名更新，下一轮验证构建 4 → 5 的确认、等待、切换与恢复。Linux 正式节点及群晖更新源仍维持原版本。Mac 执行器两次排队超时，已复用同源云端外壳，以最终提交在本机编译内核并重新打包。三端内测归档见本地 `output/releases/0.3.1/build4/`。
+- [验收顺序](media-worker-next-round.md#构建-4-与构建-5-的安排)先测 Windows、Mac 和 Linux 单任务，再安排构建 5。Server 分支已推进至 0.3.1（2），分类型领单、图片编号及额外租约继续独立对接。
+
 **媒体机 0.3.1 构建 3 · 三端内测，Linux 已部署。** [打包代码](https://github.com/a01lu01/nas-file-manager-server/commit/033da613f37fa821419866f279e0f739592a1eda)与[云端记录](https://github.com/a01lu01/nas-file-manager-server/actions/runs/51922001156)覆盖 Apple 芯片 Mac、Windows x64 和 Linux amd64。群晖内网更新目录保留旧安装包。本轮未改 Server 版本或云龙配置。
 
 - Linux 原地升级前已确认空闲。部署自检就绪，HTTPS 管理入口返回新版和已配对状态。配置、节点身份、接单策略和控制台设置文件未变，旧二进制与启动配置已保留。
-- [同源整片隔离复测](media-worker-next-round.md#构建-3-隔离复测)通过。直连默认单任务，Windows RTX 5070 Ti 和 macOS 实机待测。Linux 的正式派发、回传与用户试听待验收。
+- [同源整片隔离复测](media-worker-next-round.md#构建-3-隔离复测)通过。直连默认单任务，Windows 已有首轮实测，RTX 5070 Ti 同源对照与 macOS 实机待测。Linux 的正式派发、回传与用户试听待验收。
 - 现有 Server 可复用四类硬件许可。新版本仅在 Server 和本机均允许时加速。精确任务筛选涉及视频与图片两条领单路径，等待[Server 对接](media-worker-next-round.md#2-给-server-agent-的对接清单)。旧版无法安全限定的组合会暂停相应队列。
 - 本地前端 42 项通过。Go 竞态测试含子用例通过 169 项，4 项受平台或测试环境限制跳过。云端顶层 Go 测试在 Linux 通过 99 项、跳过 11 项，Windows 通过 97 项、跳过 9 项，macOS 通过 101 项、跳过 5 项。Linux 现场另补测编码进度、双音轨保留、竖图比例、任务交集、本机预留与取消。
 

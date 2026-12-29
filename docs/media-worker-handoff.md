@@ -4,7 +4,13 @@
 
 ## 下一轮交接
 
-**2026-12-29 · 媒体机 0.3.1 构建 4，内测包待安装。** [打包提交 851ee18](https://github.com/a01lu01/nas-file-manager-server/commit/851ee18011b281eaeb480d56febc7a31aeeaeca2) · [Windows 与 Linux 打包工作流](https://github.com/a01lu01/nas-file-manager-server/actions/runs/52468488856)
+**2026-12-29 · 0.3.1 构建 4 修订 1（R1）已归档，原构建 4 停发。** [源码 0c42229](https://github.com/a01lu01/nas-file-manager-server/commit/0c42229b861c8dcf2aaba78f603c59d6cb1de6a4) · [句柄测试与验收步骤](media-worker-next-round.md#构建-4-r1-常驻句柄与回归)
+
+- 使用 `output/releases/0.3.1/build4-r1/安装包/` 下的三端手动安装包。数字版本仍为 0.3.1（4），启动后确认左上角 R1。内测清单已签名。未部署，未改内网更新源。
+- Windows 收紧子进程句柄继承和回收，常规监测复用 NVML。桌面收进托盘后暂停界面轮询。优先复测同事反馈的约 12 万句柄，分开记录桌面和处理内核的长期趋势。云端短测未复现现场规模，真实显卡与长时间运行待验收。
+- Windows 和 Linux 来自云构建。Mac 云任务排队后取消，本机重编桌面与内核，验证临时副本切换和回退。双任务与跨构建自动安装验收继续留给构建 5。
+
+**2026-12-29 · 原构建 4 仅保留归档。** [打包提交 851ee18](https://github.com/a01lu01/nas-file-manager-server/commit/851ee18011b281eaeb480d56febc7a31aeeaeca2) · [Windows 与 Linux 打包工作流](https://github.com/a01lu01/nas-file-manager-server/actions/runs/52468488856)
 
 - 合并重复启动与提示，记录启动阶段。Windows 的任务 5 中断原因仍待日志。NVIDIA 单任务接入原片和成品硬件核验。Linux 复测整段 CPU 时间下降，处理耗时略增，详见[实测表](media-worker-next-round.md#构建-4-的实施与验证)。
 - 构建 3 升至 4 需要手动安装。构建 4 已接入内测签名更新，下一轮验证构建 4 → 5 的确认、等待、切换与恢复。Linux 正式节点及群晖更新源仍维持原版本。Mac 执行器两次排队超时，已复用同源云端外壳，以最终提交在本机编译内核并重新打包。三端内测归档见本地 `output/releases/0.3.1/build4/`。

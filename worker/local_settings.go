@@ -447,8 +447,12 @@ func (w *workArea) savePolicy(revision uint64, v localSettings, reset bool) erro
 		}
 	}
 	if !reset && v.GPU && v.Device >= 0 && (!live.c.local.GPU || live.c.local.Device != v.Device) {
-		stats := w.samples.sample(context.Background())
-		if !slices.ContainsFunc(stats.Adapters, func(a adapterSample) bool { return a.Index == v.Device }) {
+		cards := w.samples.sample(context.Background()).Adapters
+		if runtime.GOOS == "windows" && len(cards) == 0 {
+			// An explicit device selection may use the legacy CLI once.
+			cards = readAdapters(context.Background())
+		}
+		if !slices.ContainsFunc(cards, func(a adapterSample) bool { return a.Index == v.Device }) {
 			return fault("policy_device")
 		}
 	}

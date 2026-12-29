@@ -9,10 +9,12 @@ import (
 	"unsafe"
 )
 
+var enumDisplayDevices = syscall.NewLazyDLL("user32.dll").NewProc("EnumDisplayDevicesW")
+
 // EnumDisplayDevicesW reads the PCI vendor without opening a video session.
 // NVIDIA also supports headless adapters through nvidia-smi.
 func displayEncoders() []string {
-	enum := syscall.NewLazyDLL("user32.dll").NewProc("EnumDisplayDevicesW")
+	enum := enumDisplayDevices
 	if enum.Find() != nil {
 		return nil
 	}

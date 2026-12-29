@@ -97,7 +97,7 @@ func (s *sampler) sample(ctx context.Context) hostSample {
 	s.stats = hostSample{Limits: localLimits(), SampledAt: now.UnixMilli(), RAM: ram, Available: avail, CPU: s.cpuLoad()}
 	probe := s.probe
 	if probe == nil {
-		probe = readAdapters
+		probe = monitorAdapters
 	}
 	bounded, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	defer cancel()

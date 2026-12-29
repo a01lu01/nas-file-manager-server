@@ -24,8 +24,37 @@ func findWindowsNvidiaSMI() string {
 	return ""
 }
 
-// Stage 1 在 Windows 上按需探测 nvidia-smi.exe（如存在）；Stage 2 将由 Rust 宿主统一提供 DXGI + PDH 多卡采样。
+// Only admission and explicit device discovery may launch a one-shot CLI
+// fallback. Periodic sampling calls monitorAdapters directly.
 func readAdapters(ctx context.Context) []adapterSample {
+	rows := monitorAdapters(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	complete := len(rows) > 0
+	for _, row := range rows {
+		if row.Total == nil || row.Used == nil {
+			complete = false
+		}
+	}
+	if complete {
+		return rows
+	}
+	if fallback := readAdaptersCLI(ctx); len(fallback) > 0 {
+		return fallback
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return rows
+}
+
+func readAdaptersCLI(ctx context.Context) []adapterSample {
+	if ctx.Err() != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	bin := findWindowsNvidiaSMI()
 	if bin == "" {
 		return nil

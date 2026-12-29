@@ -223,6 +223,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 	out, err := command(ctx, os.Args[1:])
+	shutdownMonitor()
 	if err != nil {
 		json.NewEncoder(os.Stderr).Encode(map[string]string{"status": "stopped", "code": codeOf(err)})
 		os.Exit(1)

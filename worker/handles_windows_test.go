@@ -104,7 +104,7 @@ func TestWindowsHandleLifecycle(t *testing.T) {
 		checkHandleGrowth(t, 128, func(i int) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			results := readAdapters(ctx)
+			results := readAdaptersCLI(ctx)
 			if len(results) != 1 || results[0].Name != "NVIDIA Fixture" {
 				t.Fatal(results)
 			}
@@ -115,7 +115,7 @@ func TestWindowsHandleLifecycle(t *testing.T) {
 		checkHandleGrowth(t, 64, func(i int) {
 			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Millisecond)
 			defer cancel()
-			if results := readAdapters(ctx); len(results) != 0 || ctx.Err() == nil {
+			if results := readAdaptersCLI(ctx); len(results) != 0 || ctx.Err() == nil {
 				t.Fatal("expected a timed-out probe")
 			}
 		})

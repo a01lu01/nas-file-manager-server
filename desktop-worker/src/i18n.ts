@@ -6,6 +6,17 @@ export type T = (key: string, params?: Record<string, string | number>) => strin
 
 export const words: Record<string, [string, string, string]> = {
   ...updateWords,
+  err_start_config: ["启动失败，请检查配对信息和本机配置。", "啟動失敗，請檢查配對資訊和本機設定。", "Check pairing and local settings before starting."],
+  err_start_tools: ["请在维护中检查处理内核和 FFmpeg。", "請在維護中檢查處理核心和 FFmpeg。", "Run maintenance checks for the worker and FFmpeg."],
+  err_start_spawn: ["无法启动处理内核，请检查安装文件和执行权限。", "無法啟動處理核心，請檢查安裝檔及執行權限。", "Check the worker installation and execution permissions."],
+  err_start_pipe: ["启动通信中断，请重新启动节点。", "啟動通訊中斷，請重新啟動節點。", "Startup communication failed. Restart the node."],
+  err_start_read: ["未能读取启动响应，请重试并查看运行日志。", "未能讀取啟動回應，請重試及查看執行記錄。", "Cannot read the startup response. Retry and check the log."],
+  err_start_timeout: ["处理内核启动超时，请检查工作盘后重试。", "處理核心啟動逾時，請檢查工作磁碟後重試。", "Startup timed out. Check the workspace and retry."],
+  err_start_exit: ["处理内核在启动时退出，请查看运行日志后重试。", "處理核心在啟動時退出，請查看執行記錄後重試。", "Worker exited at startup. Check the log and retry."],
+  err_start_locked: ["工作盘已被其他实例占用，请检查已运行的节点。", "工作磁碟已被其他執行個體佔用，請檢查已啟動的節點。", "Workspace in use. Check for another running worker."],
+  err_start_storage: ["无法使用工作盘，请检查可用空间和权限。", "無法使用工作磁碟，請檢查可用空間及權限。", "Check workspace permissions and free space."],
+  err_start_policy: ["本机策略无效，请检查设置后重试。", "本機策略無效，請檢查設定後重試。", "Check local policies and retry."],
+  err_worker_exited: ["处理内核运行中退出，请查看运行日志后重启节点。", "處理核心執行期間退出，請查看執行記錄後重啟節點。", "Worker stopped unexpectedly. Check the log and restart the node."],
   dashboard: ["总览", "總覽", "Overview"],
   history: ["记录", "記錄", "History"],
   host: ["本机", "本機", "Host"],

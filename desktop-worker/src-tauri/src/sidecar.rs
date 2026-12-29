@@ -6,7 +6,10 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::process::Stdio;
-use std::sync::Mutex as StdMutex;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex as StdMutex,
+};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -91,8 +94,62 @@ impl Default for PowerState {
     }
 }
 
+fn ready_address(line: &str) -> Result<Option<String>, &'static str> {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+        if v["event"] == "ipc_ready" {
+            let addr = v["addr"]
+                .as_str()
+                .and_then(|v| v.parse::<std::net::SocketAddrV4>().ok())
+                .filter(|a| a.ip().is_loopback() && a.port() != 0)
+                .ok_or("start_read")?;
+            return Ok(Some(addr.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+struct Attempt {
+    id: u64,
+    origin: &'static str,
+    reason: &'static str,
+    pid: Option<u32>,
+    exit: Option<i32>,
+    begin: Instant,
+}
+
+impl Attempt {
+    fn new(id: u64, origin: &'static str) -> Self {
+        Self {
+            id,
+            origin,
+            reason: "start_config",
+            pid: None,
+            exit: None,
+            begin: Instant::now(),
+        }
+    }
+
+    fn record(&self, event: &str) -> String {
+        format!(
+            "{event} attempt={} from={} pid={} reason={} exit={} ms={}",
+            self.id,
+            self.origin,
+            self.pid.unwrap_or(0),
+            self.reason,
+            self.exit
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "none".into()),
+            self.begin.elapsed().as_millis()
+        )
+    }
+}
+
 pub struct SidecarManager {
     process: AsyncMutex<Option<ActiveProcess>>,
+    // Only lifecycle changes hold this gate. Status polling remains independent.
+    lifecycle: AsyncMutex<Option<Result<(), String>>>,
+    finished: AtomicU64,
+    stops: AtomicU64,
     logs: StdMutex<VecDeque<LogEntry>>,
     power: StdMutex<PowerState>,
     last_error: StdMutex<Option<String>>,
@@ -108,6 +165,9 @@ impl SidecarManager {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             process: AsyncMutex::new(None),
+            lifecycle: AsyncMutex::new(None),
+            finished: AtomicU64::new(0),
+            stops: AtomicU64::new(0),
             logs: StdMutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             power: StdMutex::new(PowerState::default()),
             last_error: StdMutex::new(None),
@@ -127,7 +187,11 @@ impl SidecarManager {
             buf.push_back(LogEntry {
                 ts: chrono::Utc::now().timestamp_millis(),
                 stream: stream.to_string(),
-                line: if stream == "host" { text } else { crate::runtime_log::project(&text) },
+                line: if stream == "host" {
+                    text
+                } else {
+                    crate::runtime_log::project(&text)
+                },
             });
         }
     }
@@ -178,39 +242,77 @@ impl SidecarManager {
     }
 
     pub async fn is_running(&self) -> bool {
-        let mut guard = self.process.lock().await;
-        if let Some(active) = guard.as_mut() {
-            match active.child.try_wait() {
-                Ok(None) => return true,
-                Ok(Some(status)) => {
-                    self.push_log("host", if status.success() { "stopped" } else { "exited" });
-                    *guard = None;
-                }
-                Err(_) => {
-                    self.push_log("host", "state_error");
-                    *guard = None;
-                }
-            }
-        }
-        false
+        self.active_ipc().await.is_some()
     }
 
-    pub async fn start(self: &std::sync::Arc<Self>, app: &AppHandle) -> Result<(), String> {
+    pub fn stop_epoch(&self) -> u64 {
+        self.stops.load(Ordering::SeqCst)
+    }
+
+    pub async fn start(
+        self: &std::sync::Arc<Self>,
+        app: &AppHandle,
+        origin: &'static str,
+        epoch: u64,
+    ) -> Result<(), String> {
+        self.start_once(origin, epoch, async |attempt| {
+            self.launch(app, attempt).await
+        })
+        .await
+    }
+
+    async fn start_once(
+        &self,
+        origin: &'static str,
+        epoch: u64,
+        launch: impl AsyncFnOnce(&mut Attempt) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let seen = self.finished.load(Ordering::SeqCst);
+        let mut last = self.lifecycle.lock().await;
+        if self.stop_epoch() != epoch {
+            return Ok(());
+        }
+        // A caller arriving during startup observes that attempt, even on failure.
+        if self.finished.load(Ordering::SeqCst) != seen {
+            if let Some(result) = last.as_ref() {
+                return result.clone();
+            }
+        }
         if self.is_running().await {
             return Ok(());
         }
+        let mut attempt = Attempt::new(seen + 1, origin);
+        let result = launch(&mut attempt)
+            .await
+            .map_err(|_| attempt.reason.to_string());
+        self.set_last_error(result.as_ref().err().cloned());
+        self.push_log(
+            "host",
+            attempt.record(if result.is_ok() {
+                "started"
+            } else {
+                "startup_error"
+            }),
+        );
+        *last = Some(result.clone());
+        self.finished.fetch_add(1, Ordering::SeqCst);
+        result
+    }
 
+    async fn launch(
+        self: &std::sync::Arc<Self>,
+        app: &AppHandle,
+        attempt: &mut Attempt,
+    ) -> Result<(), String> {
         let cfg = config::load_config(app)?;
         let server_url = config::validate_server_url(&cfg.server_url)?;
         let api_key = keychain::load_api_key()?
             .ok_or_else(|| "尚未保存节点 API Key，请先配置并保存".to_string())?;
 
+        attempt.reason = "start_tools";
         let bins = binary_verify::resolve_binaries(&cfg.custom_ffmpeg, &cfg.custom_ffprobe);
-        let (all_ok, checks) = binary_verify::verify_all_binaries(
-            app,
-            &bins,
-            !cfg.custom_ffmpeg.trim().is_empty(),
-        );
+        let (all_ok, checks) =
+            binary_verify::verify_all_binaries(app, &bins, !cfg.custom_ffmpeg.trim().is_empty());
         if !all_ok {
             let failed: Vec<String> = checks
                 .into_iter()
@@ -218,7 +320,6 @@ impl SidecarManager {
                 .map(|c| format!("{} (exists={}, sha_ok={})", c.name, c.exists, c.checksum_ok))
                 .collect();
             let msg = format!("内置二进制自检未通过: {}", failed.join(", "));
-            self.set_last_error(Some(msg.clone()));
             return Err(msg);
         }
 
@@ -250,10 +351,13 @@ impl SidecarManager {
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
 
+        attempt.reason = "start_spawn";
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 nfm-media-worker Sidecar 失败: {e}"))?;
 
+        attempt.pid = child.id();
+        attempt.reason = "start_pipe";
         let mut stdin = child
             .stdin
             .take()
@@ -274,8 +378,8 @@ impl SidecarManager {
             "ipc_token": ipc_token,
             "policy": config::to_ipc_policy_payload(&cfg),
         });
-        let mut line = serde_json::to_string(&bootstrap)
-            .map_err(|e| format!("序列化启动凭据失败: {e}"))?;
+        let mut line =
+            serde_json::to_string(&bootstrap).map_err(|e| format!("序列化启动凭据失败: {e}"))?;
         line.push('\n');
         stdin
             .write_all(line.as_bytes())
@@ -287,37 +391,66 @@ impl SidecarManager {
             .map_err(|e| format!("刷新 Sidecar stdin 失败: {e}"))?;
 
         let stderr_mgr = std::sync::Arc::clone(self);
-        tokio::spawn(async move {
+        let mut stderr_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr).lines();
+            let mut code = None;
             while let Ok(Some(l)) = reader.next_line().await {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) {
+                    if v["status"] == "stopped" {
+                        code = match v["code"].as_str() {
+                            Some("workspace_busy") => Some("start_locked"),
+                            Some(
+                                "workspace_permissions"
+                                | "workspace_unavailable"
+                                | "workspace_quota",
+                            ) => Some("start_storage"),
+                            Some("policy_invalid" | "policy_damaged") => Some("start_policy"),
+                            _ => None,
+                        };
+                    }
+                }
                 stderr_mgr.push_log("stderr", l);
             }
+            code
         });
 
         let mut stdout_reader = BufReader::new(stdout).lines();
-        let ready_addr = tokio::time::timeout(Duration::from_secs(15), async {
-            while let Ok(Some(l)) = stdout_reader.next_line().await {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&l) {
-                    if val.get("event").and_then(|v| v.as_str()) == Some("ipc_ready") {
-                        if let Some(addr) = val.get("addr").and_then(|v| v.as_str()) {
-                            return Ok::<String, String>(addr.to_string());
-                        }
-                    }
+        let result = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let line = stdout_reader
+                    .next_line()
+                    .await
+                    .map_err(|_| "start_read")?
+                    .ok_or("start_exit")?;
+                if let Some(addr) = ready_address(&line)? {
+                    break Ok::<_, &'static str>(addr);
                 }
-                self.push_log("stdout", l);
+                self.push_log("stdout", line);
             }
-            Err("Sidecar 在返回 ipc_ready 前已退出，请查看运行日志".to_string())
         })
         .await
-        .map_err(|_| "等待 Sidecar IPC 就绪超时（15 秒）".to_string())?;
-
-        let ipc_addr = match ready_addr {
+        .unwrap_or(Err("start_timeout"));
+        let ipc_addr = match result {
             Ok(addr) => addr,
-            Err(e) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                self.set_last_error(Some(e.clone()));
-                return Err(e);
+            Err(reason) => {
+                let status =
+                    match tokio::time::timeout(Duration::from_millis(300), child.wait()).await {
+                        Ok(s) => s,
+                        Err(_) => {
+                            let _ = child.start_kill();
+                            child.wait().await
+                        }
+                    };
+                attempt.exit = status.ok().and_then(|s| s.code());
+                let reason_code =
+                    tokio::time::timeout(Duration::from_millis(300), &mut stderr_task)
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten();
+                stderr_task.abort();
+                attempt.reason = reason_code.unwrap_or(reason);
+                return Err(attempt.reason.into());
             }
         };
 
@@ -360,12 +493,14 @@ impl SidecarManager {
             ipc_token,
             cpu_task,
         });
-        self.set_last_error(None);
-        self.push_log("host", "started");
+        attempt.reason = "ready";
         Ok(())
     }
 
     pub async fn stop(&self) -> Result<(), String> {
+        let mut last = self.lifecycle.lock().await;
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        *last = None;
         let active = {
             let mut guard = self.process.lock().await;
             guard.take()
@@ -401,10 +536,22 @@ impl SidecarManager {
     async fn active_ipc(&self) -> Option<(String, String)> {
         let mut guard = self.process.lock().await;
         if let Some(active) = guard.as_mut() {
-            if let Ok(None) = active.child.try_wait() {
-                return Some((active.ipc_addr.clone(), active.ipc_token.clone()));
+            match active.child.try_wait() {
+                Ok(None) => return Some((active.ipc_addr.clone(), active.ipc_token.clone())),
+                Ok(Some(status)) => {
+                    self.set_last_error(Some("worker_exited".into()));
+                    self.push_log(
+                        "host",
+                        format!("exited exit={}", status.code().unwrap_or(-1)),
+                    );
+                    *guard = None;
+                }
+                Err(_) => {
+                    // An OS query error is not evidence that the process exited.
+                    self.push_log("host", "state_error");
+                    return Some((active.ipc_addr.clone(), active.ipc_token.clone()));
+                }
             }
-            *guard = None;
         }
         None
     }
@@ -434,7 +581,10 @@ impl SidecarManager {
         Ok(())
     }
 
-    pub async fn apply_settings(&self, cfg: &config::DesktopConfig) -> Result<Option<bool>, String> {
+    pub async fn apply_settings(
+        &self,
+        cfg: &config::DesktopConfig,
+    ) -> Result<Option<bool>, String> {
         let Some((addr, token)) = self.active_ipc().await else {
             return Ok(None);
         };
@@ -461,7 +611,14 @@ impl SidecarManager {
             .and_then(|p| p.get("pending"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        self.push_log("host", if pending { "policy_pending" } else { "policy_applied" });
+        self.push_log(
+            "host",
+            if pending {
+                "policy_pending"
+            } else {
+                "policy_applied"
+            },
+        );
         Ok(Some(pending))
     }
 
@@ -517,31 +674,7 @@ impl SidecarManager {
     }
 
     pub async fn query_status(&self) -> SidecarStatus {
-        let target = {
-            let mut guard = self.process.lock().await;
-            if let Some(active) = guard.as_mut() {
-                match active.child.try_wait() {
-                    Ok(None) => Some((active.ipc_addr.clone(), active.ipc_token.clone())),
-                    Ok(Some(status)) => {
-                        let msg = format!("Worker 进程意外退出 ({status})");
-                        self.push_log("host", "exited");
-                        if !status.success() {
-                            self.set_last_error(Some(msg));
-                        }
-                        *guard = None;
-                        None
-                    }
-                    Err(e) => {
-                        self.set_last_error(Some(format!("读取 Worker 进程状态失败: {e}")));
-                        *guard = None;
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        };
-
+        let target = self.active_ipc().await;
         let (power_state, cooldown_remaining_secs) = self.power_snapshot();
         let last_error = self.last_error.lock().ok().and_then(|g| g.clone());
 
@@ -586,11 +719,8 @@ impl SidecarManager {
         };
 
         let bins = binary_verify::resolve_binaries(&cfg.custom_ffmpeg, &cfg.custom_ffprobe);
-        let (all_ok, binaries) = binary_verify::verify_all_binaries(
-            app,
-            &bins,
-            !cfg.custom_ffmpeg.trim().is_empty(),
-        );
+        let (all_ok, binaries) =
+            binary_verify::verify_all_binaries(app, &bins, !cfg.custom_ffmpeg.trim().is_empty());
         if !all_ok {
             return DoctorReport {
                 ok: false,
@@ -722,4 +852,51 @@ fn format_worker_error(raw: &str) -> String {
         }
     }
     trimmed.to_string()
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    #[test]
+    fn handshake_only_accepts_local_worker() {
+        assert_eq!(
+            ready_address(r#"{"event":"ipc_ready","addr":"127.0.0.1:3000"}"#).unwrap(),
+            Some("127.0.0.1:3000".into())
+        );
+        assert!(ready_address(r#"{"event":"ipc_ready","addr":"example.com:443"}"#).is_err());
+        assert_eq!(ready_address("other").unwrap(), None);
+    }
+    #[tokio::test]
+    async fn overlapping_requests_share_one_result_and_old_wake_cannot_restart() {
+        let m = SidecarManager::new();
+        let first = m.start_once("auto", 0, async |attempt| {
+            attempt.reason = "start_timeout";
+            tokio::task::yield_now().await;
+            Err("redacted".into())
+        });
+        let second = m.start_once("manual", 0, async |_| panic!("duplicate launch"));
+        let (a, b) = tokio::join!(biased; first, second);
+        assert_eq!(a, Err("start_timeout".into()));
+        assert_eq!(a, b);
+        assert_eq!(m.get_logs().len(), 1);
+        assert!(!m.get_logs()[0].line.contains("redacted"));
+        m.stop().await.unwrap();
+        m.start_once("wake", 0, async |_| panic!("old wake"))
+            .await
+            .unwrap();
+        m.start_once("manual", m.stop_epoch(), async |_| Ok(()))
+            .await
+            .unwrap();
+        assert!(m.last_error.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn stopping_cancels_old_wake_and_clears_shared_failure() {
+        let m = SidecarManager::new();
+        let old = m.stop_epoch();
+        *m.lifecycle.lock().await = Some(Err("start_exit".into()));
+        m.stop().await.unwrap();
+        assert!(m.lifecycle.lock().await.is_none());
+        assert_ne!(old, m.stop_epoch());
+    }
 }

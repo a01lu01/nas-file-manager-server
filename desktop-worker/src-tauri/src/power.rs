@@ -39,12 +39,11 @@ pub fn spawn_power_monitor(app: AppHandle, manager: Arc<SidecarManager>) {
                         "cooldown",
                         Some(Duration::from_secs(WAKE_COOLDOWN_SECS)),
                     );
+                    let epoch = manager.stop_epoch();
                     manager.push_log("host", "cooldown");
                     tokio::time::sleep(Duration::from_secs(WAKE_COOLDOWN_SECS)).await;
                     manager.set_power_state("normal", None);
-                    if manager.start(&app).await.is_err() {
-                        manager.push_log("host", "startup_error");
-                    }
+                    let _ = manager.start(&app, "wake", epoch).await;
                 }
             }
         }

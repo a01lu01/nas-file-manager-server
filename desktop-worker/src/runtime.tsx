@@ -43,8 +43,12 @@ function eventFor(entry: LogEntry) {
   let message: Message = ["info", "logOther"];
   let detail = entry.stream + " · ";
   if (entry.stream === "host") {
-    message = host.get(entry.line) ?? message;
-    detail += host.has(entry.line) ? entry.line : "other";
+    const [event, ...fields] = entry.line.split(" ");
+    message = host.get(event) ?? message;
+    const safe = fields.filter(value =>
+      /^(?:attempt|pid|ms)=\d{1,12}$|^exit=(?:none|-?\d{1,12})$|^from=(?:manual|auto|wake)$|^reason=(?:ready|start_(?:tools|storage|config|policy|pipe|locked|timeout|read|exit|spawn))$/.test(value)
+    );
+    detail += host.has(event) ? [event, ...safe].join(" ") : "other";
   } else {
     // Legacy or unrecognised lines must never leak paths, addresses or command output.
     let data;

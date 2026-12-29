@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import {
   chooseDirectory,
   clearLogs,
@@ -113,9 +113,14 @@ export default function App() {
     setDirty(false);
   }, []);
 
+  const runtimeGeneration = useRef(0);
+  const refreshed = useRef(0);
   const refreshRuntime = useCallback(async () => {
+    const generation = ++runtimeGeneration.current;
     try {
       const [s, l] = await Promise.all([getStatus(), getLogs()]);
+      if (generation < refreshed.current) return;
+      refreshed.current = generation;
       setStatus(s);
       setLogs((previous) => previous.length === l.length && previous.every((row, i) =>
         row.ts === l[i].ts && row.line === l[i].line && row.stream === l[i].stream
@@ -207,7 +212,12 @@ export default function App() {
         node_label: parsed.label || cfg.node_label,
       };
       await persistForm({ cfg: nextCfg, apiKey: parsed.key });
-      await startWorker();
+      // Startup errors are owned by the node. Do not copy them to the action toast.
+      try {
+        await startWorker();
+      } catch (err) {
+        if (!String(err).startsWith("start_")) throw err;
+      }
       await refreshRuntime();
     } catch (err) {
       setNotice({ kind: "err", text: formatUiError(err, t) });
@@ -292,7 +302,12 @@ export default function App() {
       if (dirty || apiKeyInput.trim() !== "" || !cfg.has_api_key) {
         await persistForm();
       }
-      await startWorker();
+      // Startup errors are owned by the node. Do not copy them to the action toast.
+      try {
+        await startWorker();
+      } catch (err) {
+        if (!String(err).startsWith("start_")) throw err;
+      }
       await refreshRuntime();
     } catch (err) {
       setNotice({ kind: "err", text: formatUiError(err, t) });
@@ -382,7 +397,7 @@ export default function App() {
       runningCount={runningCount}
       configured={configured}
       intakeMode={status?.worker?.intake.mode}
-      lastError={status?.last_error}
+      lastError={status?.running ? null : status?.last_error}
       busy={busy}
       onStart={() => void handleStart()}
       onStop={() => void handleStop()}
@@ -390,7 +405,7 @@ export default function App() {
       {notice && (
         <NoticeBar kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />
       )}
-      {status?.last_error && <NoticeBar kind="err" text={formatUiError(status.last_error, t)} />}
+      {!status?.running && status?.last_error && <NoticeBar kind="err" text={formatUiError(status.last_error, t)} />}
 
       {page === "dashboard" && (
         <Dashboard

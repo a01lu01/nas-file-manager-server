@@ -227,6 +227,8 @@ export function isValidNodeId(value: string): boolean {
 }
 
 const knownErrorCodes = new Set([
+  "start_config", "start_tools", "start_spawn", "start_pipe", "start_read", "start_timeout",
+  "start_exit", "start_locked", "start_storage", "start_policy", "worker_exited",
   "workspace_busy",
   "policy_busy",
   "policy_invalid",

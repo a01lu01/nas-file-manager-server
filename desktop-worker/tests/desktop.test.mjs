@@ -465,3 +465,15 @@ test("updates require explicit confirmation of a compatible release and show ins
     assert.ok(m.renderUpdate({error:"update_missing"},locale).includes(t("update_missing")));
   }
 });
+
+test("startup attempts retain only safe fields and translate the current failure", () => {
+  const [row] = m.runtimeEvents([{ts: 1, stream:"host", line:"startup_error attempt=7 pid=217 from=auto reason=start_timeout exit=1 ms=15001 secret=abc"}]);
+  assert.equal(row.label, "logStartError");
+  assert.match(row.detail, /attempt=7 .*reason=start_timeout/);
+  assert.doesNotMatch(row.detail, /abc/);
+  for (const locale of m.locales) {
+    for (const key of ["start_locked","start_config","start_policy","start_tools","start_read","start_exit","start_timeout","start_pipe","start_spawn","start_storage","worker_exited"]) {
+      assert.doesNotMatch(m.formatUiError(key, m.translator(locale)), /^(err_|start_|worker_)/);
+    }
+  }
+});

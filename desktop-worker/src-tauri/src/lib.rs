@@ -32,15 +32,13 @@ pub fn run() {
             // 启动时自动检测已配对凭据并异步拉起节点，避免阻塞或崩溃主窗口。
             let auto_handle = app.handle().clone();
             let auto_mgr = Arc::clone(&manager_for_setup);
+            let epoch = auto_mgr.stop_epoch();
             tauri::async_runtime::spawn(async move {
                 let configured = config::load_config(&auto_handle)
                     .map(|c| !c.server_url.trim().is_empty())
                     .unwrap_or(false);
                 if configured && keychain::has_api_key() {
-                    if let Err(err) = auto_mgr.start(&auto_handle).await {
-                        auto_mgr.push_log("host", "startup_error");
-                        auto_mgr.set_last_error(Some(err));
-                    }
+                    let _ = auto_mgr.start(&auto_handle, "auto", epoch).await;
                 }
             });
             Ok(())

@@ -139,7 +139,7 @@ pub async fn start_worker(
     app: AppHandle,
     manager: State<'_, Arc<SidecarManager>>,
 ) -> Result<(), String> {
-    manager.inner().start(&app).await
+    manager.inner().start(&app, "manual", manager.stop_epoch()).await
 }
 
 #[tauri::command]

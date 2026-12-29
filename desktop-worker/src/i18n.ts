@@ -1,3 +1,4 @@
+import { verificationWords } from '../../worker/console/src/verification'
 import { updateWords } from '../../worker/console/src/updates'
 import type { Locale } from "./types";
 
@@ -6,6 +7,7 @@ export type T = (key: string, params?: Record<string, string | number>) => strin
 
 export const words: Record<string, [string, string, string]> = {
   ...updateWords,
+  ...verificationWords,
   err_start_config: ["启动失败，请检查配对信息和本机配置。", "啟動失敗，請檢查配對資訊和本機設定。", "Check pairing and local settings before starting."],
   err_start_tools: ["请在维护中检查处理内核和 FFmpeg。", "請在維護中檢查處理核心和 FFmpeg。", "Run maintenance checks for the worker and FFmpeg."],
   err_start_spawn: ["无法启动处理内核，请检查安装文件和执行权限。", "無法啟動處理核心，請檢查安裝檔及執行權限。", "Check the worker installation and execution permissions."],

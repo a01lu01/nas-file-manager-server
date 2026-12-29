@@ -273,7 +273,7 @@ func (w *workArea) prepareEncoding(ctx context.Context, path, target, mediaType 
 		return source, picturePlan{}, err
 	}
 	stage(ctx, "inspect")
-	source, err = tools.decode(ctx, path, target, source)
+	source, err = w.verifyInput(ctx, tools, path, target, source, profile)
 	return source, picture, err
 }
 
@@ -330,14 +330,17 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 	return time.Since(encodeStart), err
 }
 
-func (w *workArea) inspectTrialOutput(ctx context.Context, path, target string, source inspection, picture picturePlan, gpu bool) (inspection, []qualityWindow, error) {
+func (w *workArea) inspectTrialOutput(ctx context.Context, path, target string, source inspection, picture picturePlan, profile encodingProfile, gpu bool) (inspection, []qualityWindow, error) {
 	tools, release, err := w.cpuTools(ctx)
 	if err != nil {
 		return inspection{}, nil, err
 	}
 	defer release()
 	stage(ctx, "verify")
-	candidate, err := tools.inspect(ctx, path, "candidate.part", "video/mp4")
+	candidate, err := tools.probe(ctx, path, "candidate.part", "video/mp4")
+	if err == nil {
+		candidate, err = w.verifyInput(ctx, tools, path, "candidate.part", candidate, profile)
+	}
 	if err != nil {
 		return candidate, nil, err
 	}
@@ -413,7 +416,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		}
 		encodeTime = time.Since(attemptStart)
 		if gpu {
-			candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, true)
+			candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, p, true)
 			if err != nil {
 				gpu, fallback = false, "gpu_validation_failed"
 				if code := codeOf(err); strings.HasPrefix(code, "gpu_") {
@@ -461,7 +464,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		if err != nil {
 			return trialResult{}, err
 		}
-		candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, false)
+		candidate, quality, err = w.inspectTrialOutput(ctx, path, target, source, picture, p, false)
 		if err != nil {
 			return trialResult{}, err
 		}
@@ -509,6 +512,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
 	if w.shared != nil || w.node.managed() {
+		execution.OriginalCheck, execution.OutputCheck = source.verification, candidate.verification
 		execution.Retry, execution.FirstIssue = picture.nv.retry, firstIssue
 		execution.FirstMS, execution.RetryMS = firstTime.Milliseconds(), retryTime.Milliseconds()
 		if encodeTime.Milliseconds() > 0 && candidate.DecodedFrames > 0 {

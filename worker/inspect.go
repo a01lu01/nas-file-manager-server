@@ -101,6 +101,7 @@ type streamReport struct {
 	Height      int    `json:"height,omitempty"`
 	Ratio       string `json:"sample_aspect_ratio,omitempty"`
 	PixelFormat string `json:"pix_fmt,omitempty"`
+	FrameCount  string `json:"nb_frames,omitempty"`
 	FrameRate   string `json:"avg_frame_rate,omitempty"`
 	NominalRate string `json:"r_frame_rate,omitempty"`
 	FieldOrder  string `json:"field_order,omitempty"`
@@ -123,7 +124,8 @@ type streamReport struct {
 }
 
 type inspection struct {
-	Format struct {
+	verification decodeRecord
+	Format       struct {
 		Name      string `json:"format_name"`
 		Duration  string `json:"duration,omitempty"`
 		StartTime string `json:"start_time,omitempty"`
@@ -135,7 +137,7 @@ type inspection struct {
 }
 
 const probeFields = "format=format_name,duration,start_time:" +
-	"stream=index,codec_type,codec_name,codec_tag_string,width,height,sample_aspect_ratio,pix_fmt,avg_frame_rate,r_frame_rate,field_order," +
+	"stream=index,codec_type,codec_name,codec_tag_string,width,height,sample_aspect_ratio,pix_fmt,nb_frames,avg_frame_rate,r_frame_rate,field_order," +
 	"channels,channel_layout,sample_rate,start_time,duration,color_space,color_primaries,color_transfer,color_range:" +
 	"stream_side_data=side_data_type,rotation:stream_disposition=attached_pic"
 
@@ -194,14 +196,31 @@ func (c settings) probe(ctx context.Context, directory, name, mediaType string) 
 func (c settings) decode(ctx context.Context, directory, name string, result inspection) (inspection, error) {
 	decodeCtx, cancelDecode := context.WithTimeout(ctx, time.Duration(c.DecodeLimitS)*time.Second)
 	defer cancelDecode()
+	return c.decodePass(decodeCtx, directory, name, result, -1)
+}
+
+func (c settings) decodeArgs(name string, result inspection, device int) []string {
 	threads := strconv.Itoa(c.Threads)
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode",
-		"-hwaccel", "none", "-threads", threads, "-filter_threads", threads}
+		"-threads", threads, "-filter_threads", threads}
+	if device >= 0 {
+		args = append(args, "-noautorotate", "-hwaccel", "cuda", "-hwaccel_device", strconv.Itoa(device),
+			"-hwaccel_output_format", "cuda", "-threads:v", "1")
+	} else {
+		args = append(args, "-hwaccel", "none")
+	}
 	args = append(args, movInput(name)...)
 	for _, index := range result.TrackIndexes {
 		args = append(args, "-map", "0:"+strconv.Itoa(index))
 	}
-	args = append(args, "-max_error_rate", "0", "-nostats", "-stats_period", "60", "-progress", "pipe:1", "-f", "null", "-")
+	if device >= 0 {
+		args = append(args, "-fps_mode", "passthrough", "-c:v", "wrapped_avframe", "-pix_fmt", "+cuda")
+	}
+	return append(args, "-max_error_rate", "0", "-nostats", "-stats_period", "60", "-progress", "pipe:1", "-f", "null", "-")
+}
+
+func (c settings) decodePass(decodeCtx context.Context, directory, name string, result inspection, device int) (inspection, error) {
+	args := c.decodeArgs(name, result, device)
 	progress, err := c.runTool(decodeCtx, directory, c.FFmpeg, 512<<10, args...)
 	if err != nil {
 		if decodeCtx.Err() != nil {

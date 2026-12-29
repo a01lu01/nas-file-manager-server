@@ -1,3 +1,4 @@
+import { verificationText } from './verification'
 import { mixedNumbers, taskLabel, validNumber } from './task-number'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -276,6 +277,8 @@ function Details({
           </Detail>
         )}
         {exec.encode_fallback && <Detail label={t('fallback')}>{t(exec.encode_fallback)}</Detail>}
+        {exec?.original_check && <Detail label={t("verifyOriginal")}>{verificationText(exec.original_check, t)}</Detail>}
+        {exec?.output_check && <Detail label={t("verifyOutput")}>{verificationText(exec.output_check, t)}</Detail>}
         {exec?.decoder && exec.encoder && (
           <Detail label={t('videoPath')}>
             {[exec.decoder, exec.filter === 'none' ? t('noFilter') : exec.filter, exec.encoder].join(' / ')}

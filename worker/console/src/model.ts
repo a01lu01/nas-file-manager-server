@@ -1,3 +1,4 @@
+import { type Verification } from './verification'
 import { matchesNumber } from './task-number'
 export type Page = 'dashboard' | 'history' | 'host' | 'settings'
 export interface Info {
@@ -54,6 +55,8 @@ export interface Task {
   readback: boolean
   reusedBytes?: number
   execution: {
+    original_check?: Verification
+    output_check?: Verification
     decoder?: string
     filter?: string
     encoder?: string

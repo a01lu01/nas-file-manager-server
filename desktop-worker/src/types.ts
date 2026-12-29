@@ -1,3 +1,4 @@
+import { type Verification } from '../../worker/console/src/verification'
 export type Locale = "zh-CN" | "zh-TW" | "en";
 export type Page = "dashboard" | "history" | "host" | "settings";
 export type Theme = "light" | "dark";
@@ -151,6 +152,8 @@ export interface ProfileRef {
 }
 
 export interface ExecutionInfo {
+  original_check?: Verification
+  output_check?: Verification
   decoder?: string;
   filter?: string;
   encoder?: string;

@@ -12,19 +12,21 @@ import (
 )
 
 type encodeExecution struct {
-	FPS        float64  `json:"fps,omitempty"`
-	Decoder    string   `json:"decoder,omitempty"`
-	Filter     string   `json:"filter,omitempty"`
-	Encoder    string   `json:"encoder,omitempty"`
-	Retry      string   `json:"retry,omitempty"`
-	FirstIssue string   `json:"first_issue,omitempty"`
-	FirstMS    int64    `json:"first_ms,omitempty"`
-	RetryMS    int64    `json:"retry_ms,omitempty"`
-	Backend    string   `json:"encode_backend,omitempty"`
-	Version    string   `json:"encode_backend_version,omitempty"`
-	Fallback   string   `json:"encode_fallback,omitempty"`
-	Preset     string   `json:"encode_preset,omitempty"`
-	GPUCQ      *float64 `json:"gpu_cq,omitempty"`
+	OriginalCheck decodeRecord `json:"original_check,omitzero"`
+	OutputCheck   decodeRecord `json:"output_check,omitzero"`
+	FPS           float64      `json:"fps,omitempty"`
+	Decoder       string       `json:"decoder,omitempty"`
+	Filter        string       `json:"filter,omitempty"`
+	Encoder       string       `json:"encoder,omitempty"`
+	Retry         string       `json:"retry,omitempty"`
+	FirstIssue    string       `json:"first_issue,omitempty"`
+	FirstMS       int64        `json:"first_ms,omitempty"`
+	RetryMS       int64        `json:"retry_ms,omitempty"`
+	Backend       string       `json:"encode_backend,omitempty"`
+	Version       string       `json:"encode_backend_version,omitempty"`
+	Fallback      string       `json:"encode_fallback,omitempty"`
+	Preset        string       `json:"encode_preset,omitempty"`
+	GPUCQ         *float64     `json:"gpu_cq,omitempty"`
 }
 
 func nvencCompatible(source inspection, picture picturePlan, profile encodingProfile) bool {

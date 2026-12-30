@@ -26,6 +26,7 @@ type MediaInputEvidence struct {
 }
 
 type MediaReport struct {
+	Backend       string             `json:"execution_backend,omitempty"`
 	SchemaVersion int                `json:"schema_version"`
 	ToolVersion   string             `json:"tool_version"`
 	Source        MediaInputEvidence `json:"source"`
@@ -42,6 +43,12 @@ type MediaReportRecord struct {
 	Observations []string         `json:"observations"`
 	ReceivedMS   int64            `json:"received_ms"`
 	Assessment   *MediaAssessment `json:"assessment,omitempty"`
+}
+
+type MediaReportEffects struct {
+	Notify, IssuesOnly bool
+	AutoSave           *Job
+	PlacementLimit     int
 }
 
 func (e MediaInputEvidence) valid(asset VideoAsset) bool {
@@ -137,6 +144,10 @@ func (s *Store) MediaReportAttempt(ctx context.Context, id, worker, attempt stri
 }
 
 func (s *Store) SaveMediaReport(ctx context.Context, id, worker, attempt string, input MediaReport, now int64) (MediaCheck, error) {
+	return s.SaveMediaReportWithEffects(ctx, id, worker, attempt, input, now, MediaReportEffects{})
+}
+
+func (s *Store) SaveMediaReportWithEffects(ctx context.Context, id, worker, attempt string, input MediaReport, now int64, effects MediaReportEffects) (MediaCheck, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MediaCheck{}, err
@@ -152,7 +163,15 @@ func (s *Store) SaveMediaReport(ctx context.Context, id, worker, attempt string,
 	if check.Kind == MediaKindAssess {
 		return MediaCheck{}, ErrMediaReportInvalid
 	}
+	if input.Backend != "" && (check.Kind != MediaKindEncode || input.FailedInput == "source" || input.Backend != "cpu" && input.Backend != "nvdec-nvenc" && input.Backend != "amf" && input.Backend != "qsv" && input.Backend != "videotoolbox") {
+		return MediaCheck{}, ErrMediaReportInvalid
+	}
 	if check.State == "reported" {
+		// A lost receipt may be retried across a rolling upgrade. Missing
+		// telemetry is compatible, but never replace a recorded measurement.
+		if check.Report != nil && (check.Report.Evidence.Backend == "" || input.Backend == "") {
+			input.Backend = check.Report.Evidence.Backend
+		}
 		if check.Report == nil || check.Report.Evidence != input {
 			return MediaCheck{}, ErrMediaReportConflict
 		}
@@ -186,6 +205,18 @@ func (s *Store) SaveMediaReport(ctx context.Context, id, worker, attempt string,
 	}
 	if verifyOutput {
 		if _, err := tx.ExecContext(ctx, "UPDATE media_outputs SET state='verified' WHERE task_id=? AND attempt_id=? AND state='ready'", id, attempt); err != nil {
+			return MediaCheck{}, err
+		}
+	}
+	if verifyOutput && effects.Notify && check.Inputs.Assessment != nil &&
+		(record.Outcome == "decoded" && !effects.IssuesOnly || record.Outcome == "needs_review") {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_review_mail(task_id,output_version,created_ms)
+			VALUES(?,?,?)`, id, input.Candidate.Version, now); err != nil {
+			return MediaCheck{}, err
+		}
+	}
+	if verifyOutput && record.Outcome == "decoded" && effects.AutoSave != nil {
+		if err := saveAutomaticPlacement(ctx, tx, check, *effects.AutoSave, effects.PlacementLimit); err != nil {
 			return MediaCheck{}, err
 		}
 	}

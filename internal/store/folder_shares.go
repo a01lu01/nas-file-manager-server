@@ -56,29 +56,50 @@ func (s *Store) ActiveFolderShare(ctx context.Context, owner string, f SharedFol
 	return activeFolderShare(ctx, s.db, owner, f, now)
 }
 
-func (s *Store) CreateFolderShare(ctx context.Context, owner string, f SharedFolder, now, expires int64) (FolderShare, bool, error) {
+func (s *Store) CreateFolderShare(ctx context.Context, owner string, f SharedFolder, now, expires int64, rules ...ShareCreation) (FolderShare, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return FolderShare{}, false, err
 	}
 	defer tx.Rollback()
-	share, err := activeFolderShare(ctx, tx, owner, f, now)
-	if err == nil {
-		if share.Path != f.Path {
-			if _, err := tx.ExecContext(ctx, "UPDATE folder_shares SET path=? WHERE id=?", f.Path, share.ID); err != nil {
-				return FolderShare{}, false, err
-			}
-			share.Path = f.Path
-		}
-		return share, false, tx.Commit()
+	var creation ShareCreation
+	if len(rules) > 0 {
+		creation = rules[0]
 	}
-	if !errors.Is(err, ErrNotFound) {
+	existingID, err := lookupShareCreation(ctx, tx, owner, "folder", creation)
+	if err != nil {
 		return FolderShare{}, false, err
 	}
-	share = FolderShare{SharedFolder: f, ID: ID(), Owner: owner, CreatedMS: now, ExpiresMS: expires}
+	if existingID != "" {
+		share, err := scanFolderShare(tx.QueryRowContext(ctx, "SELECT "+folderShareColumns+" FROM folder_shares WHERE id=? AND revoked_ms=0 AND expires_ms>?", existingID, now))
+		return share, false, err
+	}
+	if creation.Key == "" || creation.ReuseExisting {
+		share, err := activeFolderShare(ctx, tx, owner, f, now)
+		if err == nil {
+			if share.Path != f.Path {
+				if _, err := tx.ExecContext(ctx, "UPDATE folder_shares SET path=? WHERE id=?", f.Path, share.ID); err != nil {
+					return FolderShare{}, false, err
+				}
+				share.Path = f.Path
+			}
+			creation.Policy = ""
+			if err := recordShareCreation(ctx, tx, owner, "folder", share.ID, share.ExpiresMS, creation); err != nil {
+				return FolderShare{}, false, err
+			}
+			return share, false, tx.Commit()
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return FolderShare{}, false, err
+		}
+	}
+	share := FolderShare{SharedFolder: f, ID: ID(), Owner: owner, CreatedMS: now, ExpiresMS: expires}
 	_, err = tx.ExecContext(ctx, "INSERT INTO folder_shares("+folderShareColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,0)",
 		share.ID, share.Owner, f.RootID, f.RootRevision, f.Identity, f.ReadRevision, f.ReadIdentity, f.Path, now, expires)
 	if err != nil {
+		return FolderShare{}, false, err
+	}
+	if err := recordShareCreation(ctx, tx, owner, "folder", share.ID, expires, creation); err != nil {
 		return FolderShare{}, false, err
 	}
 	return share, true, tx.Commit()

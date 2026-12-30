@@ -43,9 +43,15 @@ func (s *Server) queueMediaEncoding(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "video_location_unavailable")
 		return
 	}
-	if !s.videoManagementActive(auth, input.RootID) {
+	if !s.mediaOperation(input.RootID, source.checkedAsset.Path, "encoding") || !s.videoManagementActive(auth, input.RootID) {
 		fail(w, r, "permission_denied")
 		return
+	}
+	if file, openCode := s.openMediaInput(ctx, source.root, source.checkedAsset); openCode != "" {
+		fail(w, r, openCode)
+		return
+	} else {
+		file.Close()
 	}
 	check, created, err := s.store.QueueMediaEncoding(ctx, auth.principal.ID, key, source.video, source.checkedAsset, input.Profile, time.Now().UnixMilli())
 	if err != nil {

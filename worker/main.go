@@ -11,7 +11,8 @@ import (
 	"syscall"
 )
 
-const version = "0.1.0-dev"
+const version = "0.2.0"
+const buildNumber = "9"
 
 func nodeKey() (string, error) {
 	path := os.Getenv("NFM_API_KEY_FILE")
@@ -40,7 +41,7 @@ func readWorkerKey(path string) (string, error) {
 
 func command(ctx context.Context, args []string) (any, error) {
 	if len(args) == 1 && args[0] == "version" {
-		return map[string]string{"version": version}, nil
+		return map[string]string{"version": version, "build": buildNumber}, nil
 	}
 	if len(args) == 0 || (args[0] != "doctor" && args[0] != "check-once" && args[0] != "encode-local" && args[0] != "heif-local" && args[0] != "run") {
 		return nil, fault("usage")
@@ -75,6 +76,9 @@ func command(ctx context.Context, args []string) (any, error) {
 			return nil, err
 		}
 	}
+	if err := settings.resourceCheck(localLimits()); err != nil {
+		return nil, err
+	}
 	work, err := openWorkArea(settings)
 	if err != nil {
 		return nil, err
@@ -92,10 +96,10 @@ func command(ctx context.Context, args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"status": "ready", "version": version, "tool_version": settings.ToolVersion,
+		return map[string]any{"status": "ready", "version": version, "build": buildNumber, "tool_version": settings.ToolVersion,
 			"mount": settings.Mount, "disk_available_bytes": free, "work_used_bytes": used,
 			"work_quota_bytes": settings.Quota, "cpu_list": settings.CPUList, "decode_threads": settings.Threads,
-			"encoding_profiles": settings.profileReferences()}, nil
+			"process_limits": localLimits(), "encoders": settings.availableEncoders(ctx), "encoding_profiles": work.profileRefs()}, nil
 	}
 	if args[0] == "encode-local" {
 		return work.encodeTrial(ctx, *source, profile)
@@ -121,9 +125,24 @@ func command(ctx context.Context, args []string) (any, error) {
 			}
 			defer work.shared.close()
 		}
+	}
+	if err := work.attachControl(ctx); err != nil {
+		return nil, err
+	}
+	api.renewals = api.separate()
+	defer api.renewals.http.CloseIdleConnections()
+	if work.node.protocol != "legacy" || args[0] == "run" && (os.Getenv("NFM_MEDIA_CONSOLE_ADDR") != "" || os.Getenv("NFM_MEDIA_CONSOLE_SOCKET") != "") {
+		stopRecorder := work.startRecorder()
+		defer stopRecorder()
+	}
+	stopReporting := work.startReporting(ctx, api)
+	defer stopReporting()
+	if args[0] == "run" {
+		stopConsole := work.serveConsole(ctx, api, consoleAssets())
+		defer stopConsole()
 		return work.runManaged(ctx, api)
 	}
-	return work.runOnce(ctx, api)
+	return work.observedSlot(ctx, api, "active.json")
 }
 
 func main() {

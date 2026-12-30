@@ -1,30 +1,28 @@
-# NFM Server 首轮 NAS 验收部署
+# NFM Server 部署指南
+
+本文以 **0.3.3 构建 1 · Linux amd64** 为例。已有实例请先看[升级与验收](0.3.3-server-handoff.md)，沿用原项目名、账号、配置、状态目录和挂载层。全新部署从下面选择一个基础模板。源码仓库中的示例位于 `configs/`、`scripts/`，解压发行包后分别在 `config/` 和包根目录。
+
+## 全新部署与 OA 目录权限
+
+| 目标 | 基础 Compose 文件 | 配置要点 |
+| --- | --- | --- |
+| 仅委托文件 API | `compose.yaml` | 从 `config/config.example.json` 起步，指定授权根和应用密钥摘要 |
+| 群晖管理页、App 与 SMB 会话 | `compose.nas-web.yaml` | 参考 `config/nas-web.example.json`，指定管理员、实际共享和访问入口。见[群晖权限](synology-access.md) |
+| 绿联 UGOS | `compose.ugos.example.yaml` | 提供与挂载匹配的只读共享索引 `NFM_UGOS_INDEX`，核对本机账号和共享清单。见[绿联接入说明](0.3.1-server-handoff.md) |
+
+需要 OA 时，在已配置的委托根上按应用授权。新增静态根可叠加 `compose.api-root.example.yaml`，同时在 `config/config.json` 配置对应 `delegated_local` 根。动态目录按[挂载与授权说明](storage-watches.md#供-oa-使用的挂载目录)核对。可选媒体节点另见[一体机部署](all-in-one.md)。
 
 ## NAS 账号网页预览
 
-2026-11-13 新增独立预览配置 `configs/nas-web.example.json` 与 `compose.nas-web.yaml`。该 Compose 可单独启动，镜像变体为 `nas-web-preview`，映射普通 NAS 本地用户的签名 SMB 会话。网页及 API 支持统一 HTTPS 路径前缀。具体配置、会话行为和用户验收见 [NAS 网页预览说明](nas-user-web-preview.md)。
-
-网页编译后执行 `scripts/package.py --variant nas-web-preview`，构建过程会核对网页源码、嵌入资源及 vendor 补丁摘要。预览产物保存在独立子目录，NAS 已运行基线及其摘要继续作为历史验收依据。
-
-```sh
-docker compose -f compose.nas-web.yaml config
-docker compose -f compose.nas-web.yaml up -d
-```
-
-群晖继承 ACL 时，新建配置需要在设置服务 UID／GID 后通过文件描述符 `fchmod(0600)` 并读回核验，私有状态目录同样核验 `0700`。创建模式参数的实际效果已在临时容器中单独验证。
-
-启用 HTTPS 路由前需确认新增配置及平滑重载。普通 NAS HTTP 上传按本人权限执行，受限上传的管理员代办、App 发现与接入在各自阶段继续开发。
-
-
-当前版本为 `0.1.0-dev`，用于专用测试根验证。已实现基础 API、文件作业与 HTTP 上传，容器运行和真实 NAS 权限需在本轮部署中核对。完整范围与进度见实施记录。
+先选择管理账号、可见目录和实际可用的 HTTPS 入口。使用反向代理时，`public_url` 保留完整路径前缀。配置文件、工作状态和业务挂载分离。登录与 App 发现参见[NAS 网页说明](nas-user-web-preview.md)和[原协议上传代收尾](native-client-and-upload-delegation.md)。
 
 ## 1. 交付内容和执行身份
 
-交付包包含 Docker 镜像归档、Compose、配置样例、API 文档、依赖许可证和 SHA-256。首个构建目标为 Linux amd64。
+交付包包含 Docker 镜像归档、Compose、配置样例、接口文档、许可证和 SHA-256。Server 自带管理网页，基础文件、分享和图库服务不依赖 Worker。
 
-首批文件后端为 `delegated_local`，管理员为应用明确授予挂载根和操作能力，文件访问使用容器运行账号的实际操作系统权限。普通 NAS 用户认证、按用户 SMB／WebDAV 执行、App 上传代办与媒体节点专用通道按后续阶段接入。
-
-接口返回 `identity_model=explicit_service_delegation` 和 `nas_user_authentication=false`。NAS ACL、共享限制、属主与组继承需要用测试账号实际核对。
+- `nas_smb` 按已登录的 NAS 账号核对实际权限。管理页面只允许授权管理员进入。
+- `delegated_local` 需要应用授权、Docker 挂载和服务账号的文件权限同时满足。根列表有 `upload` 仍可能因子目录权限不足而写入失败。
+- 群晖建议单独创建只属于 `users` 的非管理员服务账号。先核对 UID／GID 和现有继承权限。若需接入邮件，参阅 [SMTP 配置与验收](0.2.8-smtp.md)。
 
 ## 2. NAS 上准备测试空间
 
@@ -40,31 +38,35 @@ docker compose -f compose.nas-web.yaml up -d
 
 ## 3. 导入镜像并登记密钥
 
-先按交付摘要核对文件，再在 NAS 导入归档。
+先按交付摘要核对文件，再在 NAS 导入归档。以下以 0.3.3 构建 1 的 Linux amd64 包为例，实际镜像标签以 `artifact.json` 的 `image_tag` 为准。
 
 ```sh
-docker load -i nfm-server-0.1.0-dev-linux-amd64-image.tar
-docker image inspect nfm-server:0.1.0-dev-amd64
-docker run --rm nfm-server:0.1.0-dev-amd64 keygen oa
+docker load -i nfm-server-0.3.3-build1-linux-amd64-image.tar
+docker image inspect nfm-server:0.3.3-build1-amd64
+docker run --rm nfm-server:0.3.3-build1-amd64 keygen oa
 ```
 
 保存一次性显示的 `api_key`，将 `key_sha256` 填入配置。OA 密钥由应用后端保管，服务配置只保存摘要。管理员重新载入配置需要单独登记 `kind=administrator` 的主体及独立密钥。
 
 部署包的外部 `.sha256` 校验整个压缩包，解压后的 `SHA256SUMS` 校验镜像、配置样例、接口文档及许可证。`artifact.json` 保存二进制与镜像归档摘要、源码修订和待验证项目。Docker 归档已通过独立格式核验，NAS 执行结果仍需在本机部署后确认。
 
+升级和迁移前可使用随包的 `backup_restore.py` 保存一致性状态。存在多个历史 Compose 叠加层时，先运行 `compact_compose.py` 核对候选栈的有效配置。[备份还原说明](backup-and-restore.md) · [Compose 收口流程](compose-compaction.md)
+
 ## 4. 配置和启动
 
-- 将 `config/config.example.json` 复制为 `config/config.json`，填写摘要与实际授权。
-- 将 `.env.example` 复制为 `.env`，填写 NAS 上的配置目录、状态目录、测试根、UID 和 GID。
+- 仅在全新目录将选定模板复制为 `config/config.json`。填写摘要与实际授权，按需缩小示例中的写入、删除和任务权限。
+- 新装将 `.env.example` 复制为 `.env`，填写配置目录、状态目录、测试根、UID 和 GID。将 `NFM_IMAGE` 显式设为 `artifact.json` 中的 `image_tag`，本例为 `nfm-server:0.3.3-build1-amd64`。打包时自动替换模板标签，直接使用源码模板也要核对这个值。
 - 配置目录整体只读挂载到容器，支持宿主编辑器原子替换配置文件后的重新载入。
 - 首次使用一个并行作业、256 MiB 容器内存候选上限、192 MiB Go 软内存候选值、Go 并行度 1 及 CPU 权重 256，按 NAS 实测调整。
 - 默认端口绑定 NAS 本机地址。局域网直连时填写 NAS 的实际 LAN 地址，HTTPS 可复用已有反向代理。
 
+以下使用群晖单层配置示范。其他部署要替换基础文件，并在每条命令中按原顺序提供全部 `-f` 参数。先确认 `config --images` 显示正确标签。
+
 ```sh
-docker compose config
-docker compose up -d
-docker compose ps
-docker compose logs --tail 50 nfm-server
+docker compose -f compose.nas-web.yaml config --quiet
+docker compose -f compose.nas-web.yaml config --images
+docker compose -f compose.nas-web.yaml up -d --no-deps nfm-server
+docker compose -f compose.nas-web.yaml ps nfm-server
 ```
 
 容器以只读根文件系统和显式数据挂载运行。服务工作数据写入状态卷、授权文件根及其任务临时区。
@@ -90,20 +92,20 @@ DS920+ 的本次 DSM 7.2.1／Docker 24.0.2 宿主支持内存限制、CPU shares
 
 ## 6. 已知范围和恢复
 
-- 当前 API 使用显式服务授权，NAS 用户自动登录与组规则仍待 D01 真实后端验证。
+- API 中心的应用授权、DSM 账号操作和 App 实际文件访问权限分开核对。新建根时请先在专用目录完成一次上传、提交和回读。
 - 复制核验覆盖流长度、源版本、文件同步和目录结构，完整摘要回读按后续能力增加。
 - 普通数据操作支持常规文件和目录，目录处理当前深度上限为 128，链接／特殊文件按对应原因返回。
-- 上传每个 HTTP 请求最多 8 MiB，并携带实际长度和正确偏移。实际偏移从状态接口读取。
+- PUT 分片每次最多 8 MiB，提供实际长度，偏移从会话状态读取。新版 OA 表单单文件最多 64 MiB，还受业务规则、反代及 Server 限制。
 - `completed` 表示提交核验完成，`cancelled` 表示上传停止，清理未知通过 `error_code=cleanup_result_unknown` 单独呈现。
 - `needs_verification` 保留原任务和相关对象，核对后继续处理。查询记录缺失保持结果待确认语义。
 - 删除失败或取消时，服务尝试排他恢复剩余对象。原路径已被复用时，保留任务临时区和原记录供管理员核对。
 - 一个状态目录由一个服务进程持有，升级前保存配置、数据库及相关任务区，停止服务后复制完整状态卷可形成首轮离线备份。
 
-管理页面、分享、统计、事件／图库、NAS 账号权限管理和媒体租约接口继续按分步计划推进。运行验证完成前记录为开发验收状态。
+从 0.3.2 构建 1 升级到 0.3.3 构建 1 后数据库版本为 28。按[备份与回退说明](backup-and-restore.md)保留旧版配置和冷备。
 
 ## 7. 从源码准备包
 
-开发机使用 Go 1.27 系列及 Python 3，执行相关 Go 测试后生成静态 Linux 包。
+开发机使用 Go 1.27 系列及 Python 3。在仓库根目录执行。已包含经过校验的 Web 资源。若改动过前端，先在 `web/` 执行 `npm ci`、`npm test` 和 `npm run build`，再回仓库根目录。
 
 ```sh
 go test -race ./...
@@ -113,7 +115,7 @@ python3 scripts/package.py --arch amd64
 
 打包工具使用绑定输入摘要的源码快照，记录工具链、来源修订、二进制和镜像摘要。相同二进制输入可复用已核验成品，文档和配置重新入包。Docker 镜像格式检查和实际 NAS 容器运行分别记账。
 
-网页左上角在 NFM Server 名称下显示版本号，格式为 `v<服务版本>+<短构建修订>`。每次修改服务端或网页后，通过现有打包流程出包，短修订随实际编译输入自动更新。部署后可用 `/readyz` 或包内 `artifact.json` 查看完整修订。
+本例输出到 `output/releases/0.3.3/build1/linux-amd64/`。网页左上角显示服务版本与构建号。部署后用 `/readyz` 和 `artifact.json` 核实运行时修订。文档单独更新不会改变已部署的镜像。
 
 ## 卷级入口与监测设置
 
@@ -135,30 +137,17 @@ python3 scripts/package.py --arch amd64
 }
 ```
 
-管理员可在服务端「设置」选择卷入口、监听目录、录像文件名后缀、跨目录关联／自动换版规则、图库及自动派发。挂载由部署方明确提供，只读挂载到它实际对应的 NAS 共享目录。填写相对挂载的目录后才会注册监听。更改保存在服务状态库，服务重启时核对并采用更新。首次配置卷只开启按需浏览。
+在「设置 → 存储挂载」选择浏览位置，再在「设置 → 目录增强」按目录配置递归任务、上传代收尾和媒体增强。新增本地绑定时需要同步挂载并重建服务。权限开关和绑定范围见[使用流程](storage-watches.md#使用流程)。压缩筛选和自动派发另在「设置 → 媒体处理」配置，首次联调建议使用手动任务。
 
-媒体自动派发复用监测根的 `automatic_media` 规则和已授权的媒体节点。显式使用 `dispatch: "manual"` 可关闭自动领取。开启 `dispatch: "automatic"` 后，支持该能力的 Worker 对已完成的同一源输入先评估，需要压缩时继续在同一任务中编码、回传及回读。早期配置省略 `dispatch` 时按原评估流程执行。
+## 内网和外网访问
 
-
-录像后缀与跨目录规则均作用于已登记录像关联的根。自动换版要求两个目录都在监听范围。停用监听时可在同次保存移除关联的自动换版规则。
-
+选择实际可达的 HTTPS 地址并保留反向代理子路径。默认 Compose 绑定本机，外部访问需另行配置反代、证书、DNS 及防火墙。浏览器与小程序的取件地址取自 `public_url`，应在外网检查实际地址和证书。OA 直传还需核对跨域预检、分片体积、超时及 Range。代理日志不要记录密钥、直传凭据或含票路径。
 
 ## 当前验收入口
 
-在公司内网打开现有 `/nfm-dev/` HTTPS 入口，用已获授权的 NAS 账号登录。部署切换后重新登录一次可恢复按账号访问的文件与分享。服务端文件页以 `/volume1` 展示已登记并有权限访问的目录，实际业务目录保留按需核对。
+使用本次部署的 HTTPS 入口和专用测试目录。旧版本安装示例中的测试共享无需创建或恢复。
 
-### 先测媒体链路
-
-1. 打开「文件 → /volume1 → docker → nfm-server-dev-20261113 → files → identity-probe → read-write → 自动压缩验收」，找到 `自动压缩验收样片.mp4`。使用该文件的分享按钮创建原片链接，先在另一个标签页确认原片可以播放。
-2. 打开「任务 → 媒体任务」，选择「NFM 测试目录」，点击刷新。找到同名任务并点击「试播成品」。核对画面、声音和进度拖动，再点「确认成品」。
-3. 回到原文件的分享弹窗，选择「使用媒体机已核验的压缩成品」，点击「发布并分享」。重新打开第一步保存的链接，核对同一链接播放压缩版。源文件保留在原目录。
-4. 用 NFM App 复测时，SMB 地址直接填写 `smb://<NAS 局域网地址>/docker/nfm-server-dev-20261113/files/identity-probe/read-write/自动压缩验收`。选择直接上传一段不同名称的短 MOV 或 MP4，建议用 60 FPS 的 SDR 视频且小于 128 MiB。传完后到任务页刷新，观察自动领取与成品状态。已满足压缩预设的片段可能显示跳过。
-
-媒体机常驻进程以单任务 CPU 模式运行，使用 HDD 工作区。自动派发只在这一个验收子目录启用。HEIC／HEIF 转 JPEG 用同一部署中的独立工具配置和本地命令验证。[媒体机命令](../worker/README.md#heicheif-主照片转换)
-
-### 再测网页管理
-
-- 进入 `/volume1` 后浏览「教学部」和测试目录，点击面包屑回到卷入口。用真实账号核对各自可见范围。
-- 在「文件监测」选择对应根，切换候选、目录变化和视频映射，按样片名称或目录筛选并导出 CSV。设置页显示卷、允许的监听挂载、换版规则与图库。保存设置后重启服务生效。
-- 在「read-write → 图库验收」分享 `验收图片.png`，再分享该文件夹。在「分享」依次调整免登录、登记姓名、NAS 账号登录，并用无痕窗口打开同一链接检查页面与权限。可用手机和电脑各试一次。
-- 管理员可在「API 中心」为「API 验收目录」创建临时应用，先只授予列目录与读取。核对应用可列出 `测试文件.txt`，轮换时旧密钥失效，停用后新密钥也失效。新密钥只在创建或轮换时展示。
+- **目录与权限**　用管理员核对映射和增强范围。群晖可在发行目录运行 `sudo /usr/bin/python3 -I -B setup_watch_access.py --check` 只读检查。单项 API 根追加 `--api-root 实际授权根ID`。核对后再决定是否需要授权。
+- **媒体**　手动派发样片，试播并核对回传位置。按[成品核查说明](0.3.3-server-handoff.md#核查成品)分别验证清理暂存、取消确认和删除测试成品。使用支持转图的节点单独验证 HEIC。
+- **文件与分享**　复查原分享、撤销后的访问、图库进度和目录内刷新。为同一测试文件创建链接、改名后复查，避免用业务文件演练删除。
+- **OA**　按[联调顺序](oa-integration-0.3.3.md#5-联调自测顺序)分别检查业务授权与文件访问。网页、小程序和真实 DSM 账号各自记录结果。

@@ -22,6 +22,7 @@ import (
 const protocolPayload = "content.uploading"
 
 type protocolUploadView struct {
+	TaskNumber    string `json:"task_number,omitempty"`
 	ID            string `json:"id"`
 	RootID        string `json:"root_id"`
 	Protocol      string `json:"protocol"`
@@ -45,7 +46,7 @@ func (s *Server) persistProtocol(u *store.ProtocolUpload) error {
 }
 
 func protocolView(u store.ProtocolUpload, root *files.Root) protocolUploadView {
-	view := protocolUploadView{ID: u.ID, RootID: u.RootID, Protocol: u.Protocol, Path: u.Path, ExpectedSize: u.ExpectedSize, State: u.State, FinalPath: u.FinalPath, ErrorCode: u.ErrorCode, CleanupError: u.CleanupError, CreatedMS: u.CreatedMS, UpdatedMS: u.UpdatedMS}
+	view := protocolUploadView{TaskNumber: u.TaskNumber, ID: u.ID, RootID: u.RootID, Protocol: u.Protocol, Path: u.Path, ExpectedSize: u.ExpectedSize, State: u.State, FinalPath: u.FinalPath, ErrorCode: u.ErrorCode, CleanupError: u.CleanupError, CreatedMS: u.CreatedMS, UpdatedMS: u.UpdatedMS}
 	if u.State == "registered" {
 		view.TemporaryPath = path.Join(u.Namespace, protocolPayload)
 	}
@@ -53,7 +54,7 @@ func protocolView(u store.ProtocolUpload, root *files.Root) protocolUploadView {
 		view.ReceivedBytes = u.ExpectedSize
 		return view
 	}
-	if u.State == "failed" || u.State == "cancelled" || root == nil {
+	if u.Deferred || u.State == "failed" || u.State == "cancelled" || root == nil {
 		return view
 	}
 	if u.FinalPath != "" && u.DataIdentity != "" {
@@ -117,7 +118,7 @@ func (s *Server) protocolAccess(w http.ResponseWriter, r *http.Request, permissi
 	if !ok {
 		return store.ProtocolUpload{}, nil, requestAuth{}, nil, false
 	}
-	if auth.token == "" || auth.uid < 1024 {
+	if auth.token == "" || !s.validSessionUID(auth.uid) {
 		fail(w, r, "permission_denied")
 		return store.ProtocolUpload{}, nil, requestAuth{}, nil, false
 	}
@@ -128,8 +129,12 @@ func (s *Server) protocolAccess(w http.ResponseWriter, r *http.Request, permissi
 	}
 	root := s.delegates[u.RootID]
 	definition, exists := s.definition(u.RootID)
-	if root == nil || !exists || definition.ReadOnly || !permitted(auth.principal, u.RootID, "upload") || permission != "" && !permitted(auth.principal, u.RootID, permission) {
+	if root == nil || !exists || definition.ReadOnly || !permitted(auth.principal, u.RootID, "upload") || !u.Deferred && permission != "" && !permitted(auth.principal, u.RootID, permission) {
 		fail(w, r, "permission_denied")
+		return store.ProtocolUpload{}, nil, requestAuth{}, nil, false
+	}
+	if u.Deferred && (auth.clientID == "" || !s.protocolMapped(auth, u.RootID, u.Protocol) || permission == "upload_finalize") {
+		fail(w, r, "capability_unavailable")
 		return store.ProtocolUpload{}, nil, requestAuth{}, nil, false
 	}
 	if u.UID != auth.uid || u.LocalRevision != root.Revision {

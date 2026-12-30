@@ -14,6 +14,23 @@ func TestEmbeddedUIUsesLocalAssetsAndPolicy(t *testing.T) {
 	if response.Code != 200 || !strings.Contains(response.Header().Get("Content-Security-Policy"), "connect-src 'self'") {
 		t.Fatal(response.Code, response.Header())
 	}
+	mediaPolicy := func(policy string) string {
+		for _, directive := range strings.Split(policy, ";") {
+			if directive = strings.TrimSpace(directive); strings.HasPrefix(directive, "media-src ") {
+				return directive
+			}
+		}
+		return ""
+	}
+	if policy := mediaPolicy(response.Header().Get("Content-Security-Policy")); policy != "media-src 'self'" {
+		t.Fatalf("expected same-origin media only, got %q", policy)
+	}
+	office := httptest.NewRecorder()
+	handler.ServeHTTP(office, httptest.NewRequest("GET", "/office-preview.html", nil))
+	officePolicy := office.Header().Get("Content-Security-Policy")
+	if office.Code != 200 || mediaPolicy(officePolicy) != "" || !strings.Contains(officePolicy, "default-src 'none'") {
+		t.Fatal("office preview policy changed", office.Code, officePolicy)
+	}
 	if !strings.Contains(response.Body.String(), `<meta name="nfm-server-version" content="0.1.0-dev+abc123"`) ||
 		response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("build version or HTML cache policy missing", response.Header())

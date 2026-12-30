@@ -130,3 +130,35 @@ func TestPublicPrefixScopesRoutesAndCookie(t *testing.T) {
 		t.Fatal(cookie)
 	}
 }
+
+func TestTrustedOriginsAndDynamicCookieSecure(t *testing.T) {
+	origin := func(scheme, host string) string { return scheme + "://" + host }
+	publicOrigin := origin("https", "nfm.example.test")
+	lanOrigin := origin("http", "127.0.0.1:8787")
+	otherOrigin := origin("https", "other.example.test")
+
+	f := newFixture(t)
+	f.app.config.PublicURL = publicOrigin
+	f.app.config.TrustedOrigins = []string{lanOrigin}
+
+	lanReq := httptest.NewRequest("POST", lanOrigin+"/api/v1/session/logout", nil)
+	lanReq.Header.Set("Origin", lanOrigin)
+	if !f.app.sameOrigin(lanReq) {
+		t.Fatal("rejected configured trusted_origin")
+	}
+	if cookie := f.app.cookieForRequest(lanReq, "tok", time.Now().Add(time.Minute)); cookie.Secure {
+		t.Fatal("expected Secure=false for LAN HTTP request")
+	}
+
+	proxyHTTPS := httptest.NewRequest("POST", lanOrigin+"/api/v1/session", nil)
+	proxyHTTPS.Header.Set("X-Forwarded-Proto", "https")
+	proxyHTTPS.Header.Set("Origin", publicOrigin)
+	if cookie := f.app.cookieForRequest(proxyHTTPS, "tok", time.Now().Add(time.Minute)); !cookie.Secure {
+		t.Fatal("expected Secure=true for X-Forwarded-Proto: https")
+	}
+
+	status, body, _ := f.request("POST", "/api/v1/session/logout", "", "{}", map[string]string{"Origin": otherOrigin, "X-NFM-Request": "1"})
+	if status != 403 || !strings.Contains(string(body), `"origin_not_allowed"`) {
+		t.Fatalf("expected 403 origin_not_allowed, got %d %s", status, string(body))
+	}
+}

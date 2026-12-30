@@ -1,6 +1,6 @@
 # App 可信部署绑定与逐目录能力
 
-本页记录 1.1.0-r4 服务端候选的 A09 增量接口。现用 NAS 部署和实测结果见 [App 联调服务端基线](app-integration-baseline.md)。
+本页记录 1.1.0-r4 服务端候选的 A09 增量接口。历史实测结果见 [App 联调服务端基线](archive/app-integration-baseline.md)，新版参见[App 对接说明](app-next-server-handoff.md)。
 
 ## 管理员配置
 
@@ -39,3 +39,9 @@
 - `GET api/v1/capabilities` 保留当前账号能力汇总。旧部署的受控手工映射可继续对接。缺少逐根能力时按已有基线的验收映射处理，未知根回到原协议。
 
 本批自动测试覆盖配置校验、公共发现不暴露目录映射、根权限隔离及原生上传协议能力。现用 NAS 的 A09 探针继续作为升级前基线，候选部署后按原受限账号和专用夹具复验。
+
+## Server 本轮候选和 App 交接
+
+Server 已可返回 `/.well-known/nas-file-manager`。DSM 反向代理示例提供可信 HTTPS 起始地址的映射；本轮 DS920+ 已启用服务前缀内的发现链接，原 NAS 来源的固定发现入口继续由部署者配置。本人发现和能力接口继续使用各自授权。其中同根移动使用 `jobs.move`，受限上传使用 `uploads.smb_deferred_finalize`／`uploads.webdav_deferred_finalize`，图库列表可携带 `cover_thumbnail`。App 1.1.0-r5 在 Server／Web 本轮结束后接入并完成真机联调。
+
+该轮接口与验收边界见 [App r5 联调交接记录](implementation-record.md#2026-12-05-server-r5-候选部署与-app-交接)。

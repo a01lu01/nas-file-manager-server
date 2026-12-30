@@ -160,6 +160,9 @@ func TestConfirmedReplacementIsNotAutomaticallyAssessedAgain(t *testing.T) {
 	if _, err := db.SaveMonitorBatch(ctx, root, observations, nil, policy); err != nil {
 		t.Fatal(err)
 	}
+	// Disable the optional common suffixes to isolate the confirmed
+	// replacement check even when both names end in "_压缩".
+	rule.NoCommonSuffixes = true
 	scope := MediaAssessmentScope{RootID: root.RootID, RootRevision: root.Revision, RuleRevision: rule.Revision(), Rule: rule}
 	task, err := db.ClaimNewMediaAssessment(ctx, "worker", 2, []MediaAssessmentScope{scope}, now+3, now+120000)
 	if err != nil || task.Inputs.Source.Identity != unrelated.Identity {

@@ -57,7 +57,8 @@
         }
       }
     ],
-    "max_directories": 2048,
+    "max_directories": 16384,
+    "max_total_directories": 65536,
     "max_pending": 512,
     "max_candidates": 10000,
     "scan_entry_budget": 5000,

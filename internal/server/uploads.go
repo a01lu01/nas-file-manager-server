@@ -32,8 +32,16 @@ type uploadAccess struct {
 }
 type uploadView struct {
 	store.Upload
-	ReceivedBytes int64  `json:"received_bytes"`
-	Integrity     string `json:"integrity"`
+	*store.IntakePolicy
+	SessionExpires int64  `json:"session_expires_ms,omitempty"`
+	ReadyExpires   int64  `json:"ready_expires_ms,omitempty"`
+	IdleExpires    int64  `json:"idle_expires_ms,omitempty"`
+	Size           int64  `json:"size_bytes,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Completed      int64  `json:"completed_ms,omitempty"`
+	Retryable      bool   `json:"retryable"`
+	ReceivedBytes  int64  `json:"received_bytes"`
+	Integrity      string `json:"integrity"`
 }
 
 func (s *Server) listUploads(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +54,17 @@ func (s *Server) listUploads(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "storage_failure")
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"uploads": uploads})
+	visible := uploads[:0]
+	for _, u := range uploads {
+		if u.Policy != nil {
+			if !s.intakeAccess(auth, u) {
+				continue
+			}
+			u.TempPath = ""
+		}
+		visible = append(visible, u)
+	}
+	send(w, http.StatusOK, map[string]any{"uploads": visible})
 }
 
 func (s *Server) rootSlot(ctx context.Context, rootID string) (func(), error) {
@@ -67,6 +85,29 @@ func (s *Server) persistUpload(u *store.Upload) error {
 
 func (s *Server) uploadState(u store.Upload, root *files.Root) uploadView {
 	view := uploadView{Upload: u, Integrity: "length_identity_and_fsync"}
+	if u.Policy != nil {
+		policy := *u.Policy
+		policy.Seal, policy.WatchRoot, policy.WatchRevision = "", "", ""
+		view.IntakePolicy = &policy
+		view.TempPath = ""
+		view.SessionExpires = u.CreatedMS + 7*dayMS
+		view.IdleExpires = min(view.SessionExpires, policy.Last+dayMS)
+		if policy.Ready != 0 {
+			view.ReadyExpires = min(view.SessionExpires, policy.Ready+dayMS)
+			view.IdleExpires = 0
+		}
+		if u.State == "completed" {
+			view.Version = u.FinalVersion
+			view.Completed = u.UpdatedMS
+		}
+		if u.State == "ready" || u.State == "completed" {
+			view.Size = u.ExpectedSize
+		}
+		if u.State == "expired" || u.State == "cancelling" || u.State == "validating" || u.State == "committing" || u.State == "needs_verification" {
+			return view
+		}
+		view.Retryable = u.State == "receiving" && policy.Mode == "resumable"
+	}
 	if root.Remote {
 		view.Integrity = "length_identity_and_smb_flush"
 	}
@@ -88,11 +129,15 @@ func (s *Server) uploadState(u store.Upload, root *files.Root) uploadView {
 }
 
 func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request, write ...bool) (uploadAccess, bool) {
-	auth, ok := s.authenticate(w, r)
+	auth, ok := r.Context().Value(directUploadContext{}).(requestAuth)
+	if !ok {
+		auth, ok = s.authenticate(w, r)
+	}
 	if !ok {
 		return uploadAccess{}, false
 	}
 	if auth.principal.Kind == "worker" {
+		setCallPermissionDeny(r, "application_grant", "check_app_grant")
 		fail(w, r, "permission_denied")
 		return uploadAccess{}, false
 	}
@@ -101,14 +146,18 @@ func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request, write ...boo
 		fail(w, r, "not_found")
 		return uploadAccess{}, false
 	}
+	setCallRoot(r, u.RootID)
 	definition, exists := s.definition(u.RootID)
 	if !exists || !permitted(auth.principal, u.RootID, "upload") {
+		cause, hint := s.classifyRootDeny(auth, u.RootID, "upload")
+		setCallPermissionDeny(r, cause, hint)
 		fail(w, r, "permission_denied")
 		return uploadAccess{}, false
 	}
 	unlock := func() {}
 	if len(write) > 0 && write[0] {
 		if definition.ReadOnly {
+			setCallPermissionDeny(r, "read_only_root", "check_read_only_root")
 			fail(w, r, "permission_denied")
 			return uploadAccess{}, false
 		}
@@ -117,7 +166,12 @@ func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request, write ...boo
 			fail(w, r, files.Code(err))
 			return uploadAccess{}, false
 		}
-		rootUnlock, err := s.rootSlot(r.Context(), u.RootID)
+		// New intake bodies only touch per-upload private staging. Serialize
+		// publication separately so one slow client cannot stall the entire root.
+		rootUnlock := func() {}
+		if u.Policy == nil || !strings.HasSuffix(r.URL.Path, "/content") && r.Context().Value(directUploadContext{}) == nil {
+			rootUnlock, err = s.rootSlot(r.Context(), u.RootID)
+		}
 		if err != nil {
 			uploadUnlock()
 			fail(w, r, files.Code(err))
@@ -134,6 +188,9 @@ func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request, write ...boo
 	root, release, err := s.openRoot(r.Context(), auth.principal, u.RootID)
 	if err != nil {
 		unlock()
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return uploadAccess{}, false
 	}
@@ -144,6 +201,13 @@ func (s *Server) loadUpload(w http.ResponseWriter, r *http.Request, write ...boo
 		return uploadAccess{}, false
 	}
 	if !s.active(auth, u.RootID, "upload") {
+		cleanup()
+		cause, hint := s.classifyRootDeny(auth, u.RootID, "upload")
+		setCallPermissionDeny(r, cause, hint)
+		fail(w, r, "permission_denied")
+		return uploadAccess{}, false
+	}
+	if u.Policy != nil && !s.intakeAccess(auth, u) {
 		cleanup()
 		fail(w, r, "permission_denied")
 		return uploadAccess{}, false
@@ -161,26 +225,45 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var request uploadRequest
-	if !decode(w, r, &request) {
+	setCallOperation(r, "upload_register")
+	setCallStage(r, "register")
+	// Preserve the existing canonical fingerprint, including an explicit zero.
+	var input struct {
+		RootID string `json:"root_id"`
+		Path   string `json:"path"`
+		Size   *int64 `json:"size_bytes"`
+	}
+	if !decode(w, r, &input) {
 		return
 	}
+	setCallRoot(r, input.RootID)
+	if input.RootID == "" {
+		failField(w, r, "invalid_request", "root_id", "required")
+		return
+	}
+	if input.Size == nil || *input.Size < 0 {
+		failField(w, r, "invalid_request", "size_bytes", "non_negative_integer")
+		return
+	}
+	request := uploadRequest{RootID: input.RootID, Path: input.Path, Size: *input.Size}
 	definition, exists := s.definition(request.RootID)
 	if auth.principal.Kind == "worker" || !exists || definition.ReadOnly || !permitted(auth.principal, request.RootID, "upload") {
+		cause, hint := s.classifyRootDeny(auth, request.RootID, "upload")
+		setCallPermissionDeny(r, cause, hint)
 		fail(w, r, "permission_denied")
 		return
 	}
-	if _, err := files.Path(request.Path, false); err != nil {
-		fail(w, r, "invalid_path")
+	if _, err := files.Path(request.Path, false); err != nil || s.invalidMountPath(request.RootID, request.Path) {
+		failField(w, r, "invalid_path", "path", "relative_file")
 		return
 	}
-	if request.Size < 0 || request.Size > s.config.MaxUploadBytes {
-		fail(w, r, "too_large")
+	if request.Size > s.config.MaxUploadBytes {
+		failField(w, r, "too_large", "size_bytes", "max_upload_bytes")
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) < 8 || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
-		fail(w, r, "invalid_request")
+		failField(w, r, "invalid_request", "Idempotency-Key", "invalid_key")
 		return
 	}
 	ctx, cancel := files.Deadline(r.Context())
@@ -192,17 +275,25 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if !s.active(auth, request.RootID, "upload") {
+		cause, hint := s.classifyRootDeny(auth, request.RootID, "upload")
+		setCallPermissionDeny(r, cause, hint)
 		fail(w, r, "permission_denied")
 		return
 	}
 	root, releaseRoot, err := s.openRoot(ctx, auth.principal, request.RootID)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
 	defer releaseRoot()
 	parent, err := root.Stat(path.Dir(request.Path))
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
@@ -230,10 +321,14 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 		send(w, http.StatusOK, s.uploadState(u, root))
 		return
 	}
+	setCallStage(r, "open_temp")
 	f, err := root.FS.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0666)
 	if err != nil {
 		u.State = "needs_verification"
 		u.ErrorCode = files.Code(err)
+		if u.ErrorCode == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_temp_file_acl")
+		}
 		if _, check := root.FS.Lstat(temporary); errors.Is(check, os.ErrNotExist) {
 			u.State = "failed"
 		}
@@ -241,6 +336,7 @@ func (s *Server) registerUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, files.Code(err))
 		return
 	}
+	setCallStage(r, "readback")
 	info, err := f.Stat()
 	if err == nil {
 		u.Identity = files.Describe(info).Identity
@@ -277,6 +373,7 @@ func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer access.release()
+	setCallStage(r, "status")
 	send(w, http.StatusOK, s.uploadState(access.upload, access.root))
 }
 
@@ -286,7 +383,12 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	setCallStage(r, "open_temp")
 	u, root := access.upload, access.root
+	if u.Policy != nil {
+		s.intakeReceive(w, r, access)
+		return
+	}
 	if u.State != "registered" && u.State != "receiving" && u.State != "ready" {
 		fail(w, r, "upload_result_uncertain")
 		return
@@ -307,12 +409,18 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := root.FS.OpenFile(u.TempPath, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_temp_file_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_temp_file_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
@@ -321,9 +429,13 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_temp_file_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
+	setCallStage(r, "write_chunk")
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -335,6 +447,7 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 	var written int64
 	var transferErr error
 	bodyInterrupted := false
+	grantRevoked := false
 	for {
 		if ctx.Err() != nil {
 			transferErr = ctx.Err()
@@ -342,12 +455,14 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.active(access.auth, u.RootID, "upload") {
 			transferErr = os.ErrPermission
+			grantRevoked = true
 			break
 		}
 		n, readErr := r.Body.Read(buffer)
 		if n > 0 {
 			if !s.active(access.auth, u.RootID, "upload") {
 				transferErr = os.ErrPermission
+				grantRevoked = true
 				break
 			}
 			if written+int64(n) > r.ContentLength {
@@ -380,11 +495,18 @@ func (s *Server) writeUpload(w http.ResponseWriter, r *http.Request) {
 	u.ErrorCode = ""
 	if transferErr != nil {
 		u.ErrorCode = files.Code(transferErr)
+		if grantRevoked {
+			setCallPermissionDeny(r, "application_grant", "check_app_grant")
+		} else if u.ErrorCode == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_temp_file_acl")
+		}
 		if bodyInterrupted && u.ErrorCode == "storage_failure" {
 			u.ErrorCode = "request_interrupted"
 		}
 	} else if written != r.ContentLength {
 		u.ErrorCode = "upload_incomplete"
+	} else {
+		setCallStage(r, "readback")
 	}
 	current, checkErr := root.Stat(u.TempPath)
 	if checkErr != nil || current.Identity != u.Identity || current.Size != offset+written {
@@ -466,9 +588,27 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if u := access.upload; u.Policy != nil {
+		if r.Context().Value(directUploadContext{}) != nil {
+			fail(w, r, "permission_denied")
+			return
+		}
+		if u.State != "completed" && u.State != "committing" && u.State != "ready" {
+			fail(w, r, "conflict")
+			return
+		}
+	}
+	s.completeLocked(w, r, access)
+}
+func (s *Server) completeLocked(w http.ResponseWriter, r *http.Request, access uploadAccess) {
+	setCallStage(r, "commit")
 	u, root := access.upload, access.root
 	if u.State == "completed" {
 		send(w, http.StatusOK, s.uploadState(u, root))
+		return
+	}
+	if u.Policy != nil && u.State != "committing" && time.Now().UnixMilli() >= intakeExpiry(u) {
+		fail(w, r, "session_expired")
 		return
 	}
 	if u.State == "cancelled" || u.State == "failed" || u.State == "cancelling" {
@@ -504,7 +644,7 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The durable staging intent may precede the first rename after a crash.
-	if u.State == "committing" && u.FinalPath == "" && files.IsCommitPath(u.TempPath) {
+	if u.Policy == nil && u.State == "committing" && u.FinalPath == "" && files.IsCommitPath(u.TempPath) {
 		if _, err := root.FS.Lstat(u.TempPath); errors.Is(err, os.ErrNotExist) {
 			original := path.Join(path.Dir(u.Path), files.UploadPrefix+u.ID+".uploading")
 			if info, check := root.Stat(original); check == nil && info.Identity == u.Identity && info.Size == u.ExpectedSize {
@@ -538,6 +678,9 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = file.Sync(); err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
@@ -545,8 +688,15 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "upload_result_uncertain")
 		return
 	}
+	if u.Policy != nil && (u.Policy.Seal == "" || u.Policy.Seal != info.Version || !s.intakeAccess(access.auth, u)) {
+		fail(w, r, "precondition_failed")
+		return
+	}
 	u, err = s.stageUpload(u, root, info)
 	if err != nil {
+		if files.Code(err) == "permission_denied" {
+			setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+		}
 		fail(w, r, files.Code(err))
 		return
 	}
@@ -559,6 +709,9 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 		if _, err := root.FS.Lstat(candidate); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
+			if files.Code(err) == "permission_denied" {
+				setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+			}
 			fail(w, r, files.Code(err))
 			return
 		}
@@ -568,16 +721,24 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, "storage_failure")
 			return
 		}
+		if u.Policy != nil && !s.intakeAccess(access.auth, u) {
+			fail(w, r, "permission_denied")
+			return
+		}
 		err = root.RenameExpected(u.TempPath, u.FinalPath, u.ParentIdentity, u.Identity)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {
 			u.ErrorCode = files.Code(err)
+			if u.ErrorCode == "permission_denied" {
+				setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+			}
 			s.persistUpload(&u)
 			fail(w, r, u.ErrorCode)
 			return
 		}
+		setCallStage(r, "readback")
 		final, err := root.Stat(u.FinalPath)
 		if err != nil || final.Identity != u.Identity || final.Size != u.ExpectedSize {
 			u.State = "needs_verification"
@@ -613,6 +774,15 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if u := access.upload; u.Policy != nil {
+		if !s.cancelIntake(&u, access.root, "cancelled", "") {
+			fail(w, r, "conflict")
+			return
+		}
+		send(w, 200, s.uploadState(u, access.root))
+		return
+	}
+	setCallStage(r, "cancel")
 	u, root := access.upload, access.root
 	if u.State == "completed" || u.State == "cancelled" {
 		send(w, http.StatusOK, s.uploadState(u, root))
@@ -684,6 +854,9 @@ func (s *Server) cancelUpload(w http.ResponseWriter, r *http.Request) {
 	if _, err := root.PrepareInternal("cleanup", u.ID, path.Dir(u.Path)); err != nil {
 		info, check := root.FS.Lstat(stagedDirectory)
 		if !errors.Is(err, os.ErrExist) || check != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !root.PrivateDirectory(stagedDirectory, info) {
+			if files.Code(err) == "permission_denied" {
+				setCallPermissionDeny(r, "service_account_fs", "check_service_account_acl")
+			}
 			fail(w, r, files.Code(err))
 			return
 		}

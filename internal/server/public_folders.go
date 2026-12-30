@@ -50,8 +50,8 @@ func (s *Server) sharedFolderLocation(root *files.Root, share store.FolderShare)
 }
 
 func (s *Server) openPublicFolder(ctx context.Context, token string) (store.FolderShare, *files.Root, string, func(), bool) {
-	id, ok := s.videoToken("folder-share", token)
-	if !ok || !validVideoToken(id, 32) {
+	purpose, id := s.resolveShareToken(ctx, token)
+	if purpose != "folder-share" {
 		return store.FolderShare{}, nil, "", nil, false
 	}
 	share, err := s.store.GetFolderShare(ctx, id, time.Now().UnixMilli())
@@ -113,9 +113,11 @@ type folderCrumb struct {
 
 type sharedFolderPage struct {
 	folderPageText
+	Card                                                    shareCard
 	Name, BackURL, PrevURL, NextURL, Source, Script, Resume string
-	PreviousVideo, NextVideo                                string
+	PreviousVideo, NextVideo, OfficeFrame                   string
 	Image                                                   bool
+	DownloadURL, DownloadLabel, Watch, WatchScript          string
 	Player                                                  playerText
 	Failed                                                  bool
 	Items                                                   []sharedFolderItem
@@ -126,8 +128,9 @@ var publicFolderPage = template.Must(template.New("folder").Parse(`<!doctype htm
 <html lang="{{.Language}}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{if .Name}}{{.Name}}{{else}}{{.Title}}{{end}}</title>
+<title>{{if .Name}}{{.Name}}{{else}}{{.Title}}{{end}}</title>` + shareCardHead + `
 {{if .Script}}<script src="{{.Script}}" defer></script>{{end}}
+{{if .Watch}}<script src="{{.WatchScript}}" defer></script>{{end}}
 <style>` + publicShareStyles + `</style>
 </head>
 <body><main class="share-page{{if .Source}} is-video{{end}}">
@@ -138,12 +141,14 @@ var publicFolderPage = template.Must(template.New("folder").Parse(`<!doctype htm
 {{if .Failed}}<p class="share-message">{{.Unavailable}}</p>
 {{if .BackURL}}<div class="share-buttons"><a class="share-button" href="{{.BackURL}}">{{.Back}}</a></div>{{end}}
 {{else if .Source}}
-{{if .Image}}<img class="page-image" src="{{.Source}}" alt="{{.Name}}">
+{{if .OfficeFrame}}<iframe class="office-frame" src="{{.OfficeFrame}}" title="{{.Name}}"></iframe>
+{{else if .Image}}<img class="page-image" src="{{.Source}}" alt="{{.Name}}">
 {{else}}<div class="playback-shell"><div class="playback-stage">
-<video controls playsinline preload="metadata" src="{{.Source}}" aria-label="{{.Name}}" data-nfm-player data-resume="{{.Resume}}"></video>
+<video controls playsinline {{if not .DownloadURL}}controlslist="nodownload"{{end}} preload="metadata" src="{{.Source}}" aria-label="{{.Name}}" data-nfm-player data-resume="{{.Resume}}"{{if .Watch}} data-watch="{{.Watch}}"{{end}}></video>
 </div>` + playbackControlsHTML + `</div>{{end}}
 <div class="share-buttons">
 <a class="share-button" href="{{.BackURL}}">{{.Back}}</a>
+{{if .DownloadURL}}<a class="share-button" href="{{.DownloadURL}}">{{.DownloadLabel}}</a>{{end}}
 {{if .PreviousVideo}}<a class="share-button" href="{{.PreviousVideo}}">{{.Prev}}</a>{{end}}
 {{if .NextVideo}}<a class="share-button" href="{{.NextVideo}}" data-next-video>{{.Next}}</a>
 <label><input type="checkbox" data-continuous>{{.Player.Continuous}}</label>{{end}}
@@ -164,6 +169,12 @@ func renderFolderPage(w http.ResponseWriter, r *http.Request, status int, page s
 	csp := w.Header().Get("Content-Security-Policy")
 	if page.Script != "" {
 		csp += "; script-src 'self'"
+	}
+	if page.Watch != "" {
+		csp += "; connect-src 'self'"
+	}
+	if page.OfficeFrame != "" {
+		csp += "; frame-src 'self'"
 	}
 	if page.Image {
 		csp += "; img-src 'self'"
@@ -282,6 +293,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 		rootName = path.Base(name)
 	}
 	query := r.URL.Query()
+	page.Card = s.shareCard(ctx, page.Language, "folder-share", share.ID, rootName)
 	position, valid := readFolderPosition(query)
 	if !valid {
 		unavailable()
@@ -291,7 +303,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 		page.BackURL = link
 		relative, valid := childSharePath(fileName, false)
 		mediaType := folderPreviewType(relative)
-		if !valid || mediaType == "" {
+		if !valid || mediaType == "" || s.invalidMountPath(share.RootID, relative) {
 			unavailable()
 			return
 		}
@@ -318,9 +330,15 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 		page.BackURL = folderURL(link, parent, position, "") + "#" + folderListAnchor(path.Base(relative))
 		page.Name, page.Source = info.Name, s.shareRoute("/folder-content/"+token)+"?"+params.Encode()
 		page.Image = strings.HasPrefix(mediaType, "image/")
-		if !page.Image {
+		page.DownloadURL, page.DownloadLabel = s.shareDownloadURL(ctx, share.ID, page.Source), shareDownloadLabel(page.Language)
+		if officeShareType(relative) != "" {
+			page.OfficeFrame = s.officeFrameURL(page.Source, info.Name)
+		} else if !page.Image {
 			page.Script, page.Player = s.shareRoute("/share-player.js"), playerLabels(page.Language)
 			page.Resume = share.ID + "-" + folderListAnchor(relative)
+			watchExpires, _ := strconv.ParseInt(expires, 10, 64)
+			page.Watch = s.watchingEndpoint(r, token, share.ID, folderListAnchor(info.Identity), info.Version, info.Name, watchExpires)
+			page.WatchScript = s.shareRoute("/share-statistics.js")
 			page.PreviousVideo, page.NextVideo = folderVideoNeighbors(ctx, root, name, relative, link)
 		}
 		renderFolderPage(w, r, http.StatusOK, page)
@@ -328,7 +346,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rel, valid := childSharePath(query.Get("dir"), true)
-	if !valid {
+	if !valid || s.invalidMountPath(share.RootID, rel) {
 		unavailable()
 		return
 	}
@@ -340,7 +358,7 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 	}
 	items, more, err := root.ListMatching(ctx, full, cursor, folderSharePageSize, func(entry string, directory bool) bool {
 		_, ok := childSharePath(entry, false)
-		return ok && (directory || folderPreviewType(entry) != "")
+		return ok && !s.invalidMountPath(share.RootID, entry) && (directory || folderPreviewType(entry) != "")
 	}, compare)
 	if err != nil {
 		unavailable()
@@ -372,6 +390,8 @@ func (s *Server) serveFolderShare(w http.ResponseWriter, r *http.Request) {
 			label := ""
 			if strings.HasPrefix(folderPreviewType(item.Name), "image/") {
 				label = folderImageLabel(page.Language)
+			} else if officeShareType(item.Name) != "" {
+				label = officeShareLabel(page.Language)
 			}
 			page.Items = append(page.Items, sharedFolderItem{Name: item.Name, URL: folderURL(link, rel, position, child), Anchor: folderListAnchor(item.Name), MediaType: label})
 		}
@@ -428,9 +448,9 @@ func (s *Server) serveFolderContent(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	query := r.URL.Query()
 	name, ok := childSharePath(query.Get("file"), false)
-	shareID, signed := s.videoToken("folder-share", token)
+	purpose, shareID := s.resolveShareToken(r.Context(), token)
 	version, mediaType := query.Get("v"), query.Get("type")
-	if !ok || !signed || !validVideoToken(version, 64) || mediaType == "" || mediaType != folderPreviewType(name) {
+	if !ok || purpose != "folder-share" || !validVideoToken(version, 64) || mediaType == "" || mediaType != folderPreviewType(name) {
 		fail(w, r, "not_found")
 		return
 	}
@@ -446,12 +466,17 @@ func (s *Server) serveFolderContent(w http.ResponseWriter, r *http.Request) {
 	}
 	defer slot()
 	share, root, folder, release, ok := s.openPublicFolder(ctx, token)
+	if ok && s.invalidMountPath(share.RootID, name) {
+		release()
+		ok = false
+	}
 	if !ok {
 		fail(w, r, "not_found")
 		return
 	}
 	defer release()
-	if !s.sharePlaybackAllowed(r, share.ID) {
+	viewer, allowed := s.sharePlaybackVisitor(r, share.ID)
+	if !allowed {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -476,6 +501,15 @@ func (s *Server) serveFolderContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !s.checkShareDownload(w, r, share.ID, info.Name) {
+		return
+	}
+	if officeShareType(name) != "" && r.URL.Query().Get("download") != "1" && info.Size > maxOfficeSharePreview {
+		fail(w, r, "too_large")
+		return
+	}
+	w, finish := s.shareMediaWriter(ctx, w, r, share.ID, viewer, expires)
+	defer finish()
 	serveSharedBytes(w, r, ctx, file, mediaType, info.Version, info.Version, info.Size, expires,
 		func() bool { return s.sharePlaybackAllowed(r, share.ID) && s.folderSessionActive(ctx, share) })
 }
@@ -493,6 +527,9 @@ func folderPreviewType(name string) string {
 	case ".avif":
 		return "image/avif"
 	default:
+		if office := officeShareType(name); office != "" {
+			return office
+		}
 		return config.RecordingMediaType(name)
 	}
 }
@@ -512,7 +549,7 @@ func folderVideoNeighbors(ctx context.Context, root *files.Root, base, relative,
 	directory := path.Join(base, parent)
 	eligible := func(name string, isDir bool) bool {
 		_, ok := childSharePath(name, false)
-		return ok && !isDir && config.RecordingExtension(name) != ""
+		return ok && !isDir && (!strings.HasPrefix(root.Config.ID, mountPrefix) || safeWatchDirectory(name)) && config.RecordingExtension(name) != ""
 	}
 	lookup := func(compare func(string, string) int, position folderPosition) string {
 		items, _, err := root.ListMatching(ctx, directory, name, 8, eligible, compare)

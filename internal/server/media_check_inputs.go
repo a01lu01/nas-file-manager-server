@@ -43,10 +43,11 @@ func (s *Server) openBoundMediaInput(ctx context.Context, root *files.Root, asse
 	}
 	parentPath := path.Dir(name)
 	watched, watching := s.monitor.Directory(asset.RootID, asset.RootRevision, asset.ParentIdentity)
-	if root.Revision != asset.ReadRevision || (watching && watched != parentPath) || (requireWatch && !watching) {
+	readBound := s.readBoundVideo(asset)
+	needWatch := requireWatch && !(s.monitor.OnDemand(asset.RootID) && readBound)
+	if root.Revision != asset.ReadRevision || (watching && watched != parentPath) || (needWatch && !watching) {
 		return nil, "source_changed"
 	}
-	readBound := s.readBoundVideo(asset)
 	if !watching && !readBound {
 		current, err := s.currentVideoObject(root, asset, parentPath)
 		if err != nil || !current.Directory || current.Identity != asset.ParentIdentity {
@@ -132,17 +133,27 @@ func (s *Server) readMediaCheckInput(w http.ResponseWriter, r *http.Request) {
 	defer slot()
 	file, release, code := s.openLeasedMediaInput(ctx, check, asset)
 	if code != "" {
+		// 源片永久失配或缺失时主动终止租约并标记为 invalidated，防止队列死循环重试
+		if input == "source" && (code == "source_changed" || code == "not_found") {
+			_ = s.store.InvalidateMediaCheckSource(ctx, id, worker.PrincipalID, attempt, code, time.Now().UnixMilli())
+		}
 		fail(w, r, code)
 		return
 	}
 	defer release()
 	defer file.Close()
+	if worker.NodeProtocol == "managed" {
+		if err := s.store.BeginMediaRead(ctx, attempt); err != nil {
+			fail(w, r, "storage_failure")
+			return
+		}
+	}
 	lease, code := s.verifyMediaLease(ctx, auth, worker, id, attempt)
 	if code != "" {
 		fail(w, r, code)
 		return
 	}
-	serveMediaFile(w, r, file, first, last, asset.SizeBytes, etag, s.mediaStreamAuthorization(ctx, auth, worker, lease))
+	serveMediaFile(s.pacedOutput(r.Context(), w), r, file, first, last, asset.SizeBytes, etag, s.mediaStreamAuthorization(ctx, auth, worker, lease))
 }
 
 func (s *Server) openLeasedMediaInput(ctx context.Context, check store.MediaCheck, asset store.VideoAsset) (files.File, func(), string) {
@@ -182,6 +193,13 @@ func mediaRangeRequest(w http.ResponseWriter, r *http.Request, size int64, versi
 }
 
 func (s *Server) acquireMediaSlot(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	if len(s.mediaReaders) >= s.mediaLimit() {
+		w.Header().Set("Retry-After", "1")
+		fail(w, r, "queue_full")
+		return nil, false
+	}
 	select {
 	case s.mediaReaders <- struct{}{}:
 		return func() { <-s.mediaReaders }, true

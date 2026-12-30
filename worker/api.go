@@ -61,7 +61,8 @@ type inputDescriptor struct {
 }
 
 type lease struct {
-	Check struct {
+	Dispatch *assignment `json:"dispatch,omitempty"`
+	Check    struct {
 		ID              string            `json:"id"`
 		VideoID         string            `json:"video_id"`
 		ReplacementID   string            `json:"replacement_id"`
@@ -109,13 +110,17 @@ func (l lease) encoding() bool { return l.Check.Kind == "encoding" }
 func (l lease) assessing() bool { return l.Check.Kind == "assessment" }
 
 type apiClient struct {
-	base        string
-	key         string
-	http        *http.Client
-	reports     bool
-	outputs     bool
-	assessments bool
-	autoEncodes bool
+	registered    string
+	nodes         bool
+	renewals      *apiClient
+	base          string
+	key           string
+	http          *http.Client
+	reports       bool
+	reportBackend bool
+	outputs       bool
+	assessments   bool
+	autoEncodes   bool
 }
 
 func newAPI(base, key string) (*apiClient, error) {
@@ -154,6 +159,9 @@ func (c *apiClient) request(ctx context.Context, method, route string, body []by
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept-Encoding", "identity")
+	if c.registered != "" {
+		req.Header.Set("X-NFM-Node-ID", c.registered)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -196,17 +204,29 @@ func serverFault(r *http.Response) error {
 	code := "server_rejected"
 	if decodeLimited(r.Body, &response) == nil {
 		switch response.Error.Code {
-		case "unauthorized", "permission_denied", "media_check_lease_lost", "media_check_owner_unavailable",
+		case "unauthorized", "permission_denied", "node_disabled", "media_check_lease_lost", "media_check_owner_unavailable",
 			"source_changed", "precondition_failed", "media_check_invalid_range", "queue_full", "timeout",
 			"capability_unavailable", "not_found", "storage_failure", "media_report_invalid", "media_report_conflict",
 			"media_output_changed", "media_output_not_ready", "offset_mismatch", "request_interrupted", "insufficient_space":
 			code = response.Error.Code
 		}
 	}
+	if code == "server_rejected" {
+		switch r.StatusCode {
+		case http.StatusForbidden:
+			code = "permission_denied"
+		case http.StatusUnauthorized:
+			code = "unauthorized"
+		}
+	}
 	return &apiFault{r.StatusCode, code, retryDelay(r.Header.Get("Retry-After"), time.Second)}
 }
 
 func (c *apiClient) instance(ctx context.Context) (string, error) {
+	return c.discoverInstance(ctx, "")
+}
+
+func (c *apiClient) discoverInstance(ctx context.Context, bound string) (string, error) {
 	resp, err := c.request(ctx, http.MethodGet, apiPrefix+"/capabilities", nil)
 	if err != nil {
 		return "", err
@@ -223,10 +243,24 @@ func (c *apiClient) instance(ctx context.Context) (string, error) {
 	if err := decodeLimited(resp.Body, &info); err != nil {
 		return "", err
 	}
-	if info.API != 1 || !hexToken(info.ID, 32) || !slices.Contains(info.Capabilities, "media.verification.worker") {
+	if info.API != 1 || !hexToken(info.ID, 32) || info.Capabilities == nil || slices.Contains(info.Capabilities, "") {
 		return "", fault("worker_capability_missing")
 	}
+	if bound != "" && bound != info.ID {
+		return "", fault("node_identity_mismatch")
+	}
+	if !slices.Contains(info.Capabilities, "media.verification.worker") {
+		// A disabled node still authenticates on Server 6/7, but loses
+		// worker access before it can receive the disabled heartbeat.
+		// Only a complete capability list from the bound server is decisive.
+		if bound != "" {
+			return "", fault("node_disabled")
+		}
+		return "", fault("worker_capability_missing")
+	}
+	c.nodes = slices.Contains(info.Capabilities, nodeCapability)
 	c.reports = slices.Contains(info.Capabilities, "media.verification.report")
+	c.reportBackend = c.nodes && c.reports && slices.Contains(info.Capabilities, "media.worker.execution.v1")
 	c.outputs = c.reports && slices.Contains(info.Capabilities, "media.verification.output")
 	c.assessments = c.reports && slices.Contains(info.Capabilities, "media.assessment.worker")
 	c.autoEncodes = c.assessments && c.outputs && slices.Contains(info.Capabilities, "media.automatic_encoding.worker")
@@ -247,7 +281,7 @@ func leaseDeadline(start time.Time, h http.Header, expires int64, maximum, dateM
 	return end, nil
 }
 
-func (c *apiClient) claim(ctx context.Context, profiles ...profileReference) (lease, time.Time, time.Duration, error) {
+func (c *apiClient) claim(ctx context.Context, budget int64, profiles ...profileReference) (lease, time.Time, time.Duration, error) {
 	start := time.Now()
 	body := []byte("{}")
 	if (c.outputs || c.assessments) && len(profiles) != 0 {
@@ -261,7 +295,7 @@ func (c *apiClient) claim(ctx context.Context, profiles ...profileReference) (le
 			return lease{}, time.Time{}, 0, err
 		}
 	}
-	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body)
+	resp, err := c.request(ctx, http.MethodPost, checksPath+"/claim", body, [2]string{"X-NFM-Video-Policy", "1"}, [2]string{"X-NFM-Work-Bytes", strconv.FormatInt(budget, 10)})
 	if err != nil {
 		return lease{}, time.Time{}, 0, err
 	}
@@ -281,6 +315,9 @@ func (c *apiClient) claim(ctx context.Context, profiles ...profileReference) (le
 }
 
 func (c *apiClient) renew(ctx context.Context, task lease) (time.Time, error) {
+	if c.renewals != nil {
+		c = c.renewals
+	}
 	start := time.Now()
 	body, _ := json.Marshal(map[string]string{"attempt_id": task.AttemptID})
 	resp, err := c.request(ctx, http.MethodPost, checksPath+"/"+task.Check.ID+"/renew", body)

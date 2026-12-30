@@ -1,0 +1,27 @@
+# Standalone UGOS deployment. The index directory contains only ugos-shares.conf.
+services:
+  nfm-server:
+    image: ${NFM_IMAGE:-nfm-server:0.3.3-build1-amd64}
+    pull_policy: never
+    restart: unless-stopped
+    user: "${NFM_UID:?Set NFM_UID}:${NFM_GID:?Set NFM_GID}"
+    ports:
+      - "${NFM_BIND_IP:-127.0.0.1}:${NFM_PORT:-18788}:8787"
+    volumes:
+      - "${NFM_CONFIG_DIR:-./config}:/etc/nfm:ro"
+      - "${NFM_STATE_DIR:-./state}:/var/lib/nfm"
+      - "/etc/passwd:/run/nas-identity/passwd:ro"
+      - "/etc/group:/run/nas-identity/group:ro"
+      - type: bind
+        source: ${NFM_UGOS_INDEX:?Set NFM_UGOS_INDEX}
+        target: /run/nas-identity/index
+        read_only: true
+        bind: { create_host_path: false }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${NFM_MEMORY_LIMIT:-512m}
+    environment:
+      TZ: ${NFM_TIMEZONE:-Asia/Shanghai}
+      GOMEMLIMIT: ${NFM_GO_MEMORY_LIMIT:-384MiB}
+      GOMAXPROCS: ${NFM_GO_MAX_PROCS:-2}

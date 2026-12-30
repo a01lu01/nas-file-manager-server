@@ -17,12 +17,14 @@ type VideoShareSelection struct {
 	Output             MediaOutput
 	RequireReservation bool
 	KeepPublication    bool
+	Creation           ShareCreation
 }
 
 type SharedVideo struct {
 	VideoID         string
 	MappingRevision int64
 	Share           VideoShare
+	LinkCreated     bool
 }
 
 func currentPublication(ctx context.Context, db publicationQuery, video Video) (VideoPublication, error) {
@@ -92,6 +94,18 @@ func (s *Store) ShareVideoFile(ctx context.Context, actor string, selected Video
 		return SharedVideo{}, false, err
 	}
 	defer tx.Rollback()
+	existingID, err := lookupShareCreation(ctx, tx, actor, "video", selected.Creation)
+	if err != nil {
+		return SharedVideo{}, false, err
+	}
+	if existingID != "" {
+		share, err := scanVideoShare(tx.QueryRowContext(ctx, "SELECT "+shareColumns+" FROM video_shares WHERE id=? AND revoked_ms=0 AND expires_ms>?", existingID, now))
+		if err != nil {
+			return SharedVideo{}, false, err
+		}
+		v, err := scanVideo(tx.QueryRowContext(ctx, selectVideoInRoot, share.VideoID, share.RootID))
+		return SharedVideo{VideoID: share.VideoID, MappingRevision: v.MappingRevision, Share: share}, false, err
+	}
 	v, updated, err := publishShareSelection(ctx, tx, actor, selected, now)
 	if err != nil {
 		return SharedVideo{}, false, err
@@ -99,11 +113,11 @@ func (s *Store) ShareVideoFile(ctx context.Context, actor string, selected Video
 	if expires <= now {
 		return SharedVideo{}, false, ErrVideoPublicationUnavailable
 	}
-	share, created, err := createVideoShare(ctx, tx, v, actor, now, expires)
+	share, created, err := createVideoShare(ctx, tx, v, actor, now, expires, selected.Creation)
 	if err != nil {
 		return SharedVideo{}, false, err
 	}
-	result := SharedVideo{VideoID: v.ID, MappingRevision: v.MappingRevision, Share: share}
+	result := SharedVideo{VideoID: v.ID, MappingRevision: v.MappingRevision, Share: share, LinkCreated: created}
 	return result, created || updated, tx.Commit()
 }
 
@@ -113,6 +127,9 @@ func publishShareSelection(ctx context.Context, tx *sql.Tx, actor string, select
 	var err error
 	id := selected.VideoID
 	if selected.CheckID == "" {
+		if err = bindWatchRead(ctx, tx, asset); err != nil {
+			return Video{}, false, err
+		}
 		bound, err = associationForAsset(ctx, tx, asset)
 		if err != nil {
 			return Video{}, false, err
@@ -160,7 +177,7 @@ func publishShareSelection(ctx context.Context, tx *sql.Tx, actor string, select
 	sameAsset := v.Asset.Identity == asset.Identity && v.Asset.Version == asset.Version &&
 		v.Asset.ReadIdentity == asset.ReadIdentity && v.Asset.ReadVersion == asset.ReadVersion
 	if sameAsset && previous.ID != "" && previous.SourceAssetID == v.CurrentAssetID &&
-		(selected.KeepPublication || previous.CheckID == "" && previous.Version == asset.ReadVersion) {
+		(selected.KeepPublication || previous.CheckID == "" && (previous.Version == asset.ReadVersion || previous.Version == asset.Version)) {
 		return v, false, nil
 	}
 	if (selected.VideoID != "" && v.MappingRevision != selected.MappingRevision) ||
@@ -244,6 +261,15 @@ func writeSharePublication(ctx context.Context, tx *sql.Tx, v Video, p VideoPubl
 	if _, err := tx.ExecContext(ctx, `UPDATE videos SET current_asset_id=?,published_asset_id=?,mapping_revision=?,updated_ms=? WHERE id=?`,
 		v.CurrentAssetID, p.ID, p.MappingRevision, now, v.ID); err != nil {
 		return Video{}, false, err
+	}
+	// Publishing the unchanged original for the first time is not a change
+	// to the input of an in-flight encoding or verification.
+	if p.PreviousID == "" && p.CheckID == "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE media_checks SET published_asset_id=?,mapping_revision=?
+          WHERE video_id=? AND source_asset_id=? AND mapping_revision=? AND published_asset_id=''
+            AND state IN ('queued','leased','reported')`, p.ID, p.MappingRevision, v.ID, p.SourceAssetID, v.MappingRevision); err != nil {
+			return Video{}, false, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM video_automatic_removals WHERE video_id=?", v.ID); err != nil {
 		return Video{}, false, err

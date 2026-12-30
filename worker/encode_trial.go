@@ -260,6 +260,7 @@ func (w *workArea) prepareEncoding(ctx context.Context, path, target, mediaType 
 	if err != nil {
 		return source, picturePlan{}, err
 	}
+	stage(ctx, "inspect")
 	source, err = tools.decode(ctx, path, target, source)
 	return source, picture, err
 }
@@ -307,7 +308,7 @@ func (w *workArea) cpuEncode(ctx context.Context, path, target string, source in
 	encode, cancel := context.WithTimeout(ctx, time.Duration(tools.DecodeLimitS)*time.Second)
 	defer cancel()
 	encodeStart := time.Now()
-	_, err = tools.runTool(encode, path, tools.FFmpeg, 1024, args...)
+	err = tools.runEncoder(encode, path, tools.FFmpeg, "cpu", source.Format.Duration, args)
 	return time.Since(encodeStart), err
 }
 
@@ -317,6 +318,7 @@ func (w *workArea) inspectTrialOutput(ctx context.Context, path, target string, 
 		return inspection{}, nil, err
 	}
 	defer release()
+	stage(ctx, "verify")
 	candidate, err := tools.inspect(ctx, path, "candidate.part", "video/mp4")
 	if err != nil {
 		return candidate, nil, err
@@ -382,6 +384,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 				return trialResult{}, err
 			}
 		}
+		traceFrom(ctx).update(func(a *activity) { a.Execution.Fallback = fallback })
 		encodeTime, err = w.cpuEncode(ctx, path, target, source, picture, p, before.Size())
 		if err != nil {
 			return trialResult{}, err
@@ -433,7 +436,7 @@ func (w *workArea) encodeInto(ctx context.Context, dir *os.Root, target, mediaTy
 		SamplePath: filepath.Join(path, "candidate.mp4"), SourceBytes: before.Size(), OutputBytes: output.Size(),
 		SourceSHA: sourceDigest, OutputSHA: sum, CRF: *p.CRF, Profile: profile, EncodeMS: encodeTime.Milliseconds(),
 		TotalMS: time.Since(start).Milliseconds(), Source: source, Candidate: candidate, Quality: quality, Observations: observations}
-	if w.shared != nil {
+	if w.shared != nil || w.node.managed() {
 		out.Execution = encodeExecution{Backend: "cpu", Version: w.c.ToolVersion, Fallback: fallback, Preset: p.Preset}
 		if gpu {
 			out.Execution = encodeExecution{Backend: "nvdec-nvenc", Version: "8.1.1", Preset: w.c.Shared.GPUPreset, GPUCQ: w.c.Shared.GPUCQ}

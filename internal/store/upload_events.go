@@ -51,6 +51,17 @@ func eventObject(rootRevision, identity string) string {
 	return hex.EncodeToString(value[:])
 }
 
+// AddUploadEventRoots extends an existing retention policy after loading
+// persisted directory settings. Called only during startup, before workers.
+func (s *Store) AddUploadEventRoots(roots []string) {
+	if s.eventLimit == 0 || s.eventRetention == 0 {
+		return
+	}
+	for _, root := range roots {
+		s.eventRoots[root] = true
+	}
+}
+
 func (s *Store) UploadEventsEnabled(root string) bool { return s.eventRoots[root] }
 
 func (s *Store) appendUploadEvent(ctx context.Context, tx *sql.Tx, event UploadEvent, previous int64) (int64, error) {

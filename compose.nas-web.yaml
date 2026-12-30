@@ -1,7 +1,7 @@
 # Independent preview deployment for the per-user Synology SMB backend.
 services:
   nfm-server:
-    image: ${NFM_IMAGE:-nfm-server:0.1.0-dev-nas-web-preview-amd64}
+    image: ${NFM_IMAGE:-nfm-server:0.3.3-build1-amd64}
     pull_policy: never
     restart: unless-stopped
     user: "${NFM_UID:?Set NFM_UID}:${NFM_GID:?Set NFM_GID}"
@@ -14,9 +14,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: ${NFM_MEMORY_LIMIT:-256m}
-    cpu_shares: ${NFM_CPU_SHARES:-256}
+    mem_limit: ${NFM_MEMORY_LIMIT:-512m}
+    cpu_shares: ${NFM_CPU_SHARES:-512}
     environment:
-      GOMEMLIMIT: ${NFM_GO_MEMORY_LIMIT:-192MiB}
-      GOMAXPROCS: ${NFM_GO_MAX_PROCS:-1}
+      TZ: ${NFM_TIMEZONE:-Asia/Shanghai}
+      GOMEMLIMIT: ${NFM_GO_MEMORY_LIMIT:-384MiB}
+      GOMAXPROCS: ${NFM_GO_MAX_PROCS:-2}
     stop_grace_period: 20s

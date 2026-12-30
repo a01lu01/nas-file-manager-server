@@ -17,8 +17,15 @@ import (
 )
 
 type shareAccess struct {
-	Mode     string `json:"mode"`
-	Revision string `json:"revision"`
+	Mode      string `json:"mode"`
+	Revision  string `json:"revision"`
+	CodeSalt  string `json:"code_salt,omitempty"`
+	CodeProof string `json:"code_proof,omitempty"`
+	Download  bool   `json:"allow_download,omitempty"`
+}
+
+func (access shareAccess) view() map[string]any {
+	return map[string]any{"mode": access.Mode, "revision": access.Revision, "passcode_required": access.CodeProof != "", "allow_download": access.Download}
 }
 
 type visitor struct {
@@ -37,13 +44,13 @@ func (s *Server) shareAccess(ctx context.Context, id string) (shareAccess, strin
 func watchCookie(id string) string { return "nfm_viewer_" + id }
 
 func (s *Server) shareVisitor(r *http.Request, id string, access shareAccess) (visitor, bool) {
-	if access.Mode == "anonymous" {
+	if access.Mode == "anonymous" && access.CodeProof == "" {
 		return visitor{}, true
 	}
-	if access.Mode != "registered" && access.Mode != "account" {
+	if !validShareMode(access.Mode) {
 		return visitor{}, false
 	}
-	if access.Mode == "account" && s.nas != nil {
+	if access.Mode == "account" && access.CodeProof == "" && s.nas != nil {
 		if cookie, err := r.Cookie(sessionCookie); err == nil {
 			if account, ok := s.nas.Lookup(cookie.Value); ok && account.ClientID == "" {
 				return visitor{ID: account.Principal.ID, Name: account.Name, Account: account.Principal.ID}, true
@@ -76,34 +83,43 @@ func (s *Server) shareVisitor(r *http.Request, id string, access shareAccess) (v
 	return result, true
 }
 
-func (s *Server) sharePlaybackAllowed(r *http.Request, id string) bool {
+func (s *Server) sharePlaybackVisitor(r *http.Request, id string) (visitor, bool) {
 	access, _, err := s.shareAccess(r.Context(), id)
 	if err != nil {
-		return false
+		return visitor{}, false
 	}
-	_, ok := s.shareVisitor(r, id, access)
+	return s.shareVisitor(r, id, access)
+}
+
+func (s *Server) sharePlaybackAllowed(r *http.Request, id string) bool {
+	_, ok := s.sharePlaybackVisitor(r, id)
 	return ok
 }
 
 type entrance struct {
+	Card                                                     shareCard
 	Language, Title, Message, Name, Password, Submit, Target string
-	Account                                                  bool
+	CodeLabel                                                string
+	Account, Named, WithCode                                 bool
 }
 
 var shareEntrance = template.Must(template.New("share-entrance").Parse(`<!doctype html>
 <html lang="{{.Language}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}}</title><style>` + publicShareStyles + `
+<title>{{if .Card.Title}}{{.Card.Title}}{{else}}{{.Title}}{{end}}</title>` + shareCardHead + `<style>` + publicShareStyles + `
 .share-login{display:grid;gap:12px;max-width:400px}.share-login label{display:grid;gap:5px}
 .share-login input{width:100%;padding:8px;border:1px solid #ddd;border-radius:6px}
 </style></head><body><main class="share-page"><h1>{{.Title}}</h1><p>{{.Message}}</p>
 <form class="share-login" method="post" action="{{.Target}}">
-<label>{{.Name}}<input required name="name" autocomplete="{{if .Account}}username{{else}}name{{end}}" maxlength="80"></label>
+{{if .Named}}<label>{{.Name}}<input required name="name" autocomplete="{{if .Account}}username{{else}}name{{end}}" maxlength="80"></label>{{end}}
 {{if .Account}}<label>{{.Password}}<input required name="password" type="password" autocomplete="current-password" maxlength="1024"></label>{{end}}
+{{if .WithCode}}<label>{{.CodeLabel}}<input required name="code" type="password" autocomplete="off" maxlength="128"></label>{{end}}
 <button type="submit" class="share-button">{{.Submit}}</button></form></main></body></html>`))
 
 func (s *Server) renderShareEntrance(w http.ResponseWriter, r *http.Request, access shareAccess, retry bool) {
 	lang := playbackText(r.Header.Get("Accept-Language")).Language
-	view := entrance{Language: lang, Account: access.Mode == "account", Target: s.shareRoute("/s/" + r.PathValue("token") + "/access")}
+	view := entrance{Language: lang, Account: access.Mode == "account", Named: access.Mode != "anonymous", WithCode: access.CodeProof != "", Target: s.shareRoute("/s/" + r.PathValue("token") + "/access")}
+	purpose, id := s.resolveShareToken(r.Context(), r.PathValue("token"))
+	view.Card = s.shareCard(r.Context(), lang, purpose, id, "")
 	switch lang {
 	case "zh-CN":
 		view.Title, view.Message, view.Name, view.Password, view.Submit = "访问分享", "请填写姓名后继续。", "姓名", "密码", "继续"
@@ -128,6 +144,32 @@ func (s *Server) renderShareEntrance(w http.ResponseWriter, r *http.Request, acc
 		}
 		if retry {
 			view.Message = "Registration or sign-in failed. Check the details and try again."
+		}
+	}
+	switch lang {
+	case "zh-CN":
+		view.CodeLabel = "提取码"
+		if !view.Named {
+			view.Message = "请输入提取码后继续。"
+		}
+		if retry && view.WithCode {
+			view.Message = "访问验证失败，请核对提取码及登录信息。"
+		}
+	case "zh-HK":
+		view.CodeLabel = "提取碼"
+		if !view.Named {
+			view.Message = "請輸入提取碼後繼續。"
+		}
+		if retry && view.WithCode {
+			view.Message = "存取驗證失敗，請核對提取碼及登入資料。"
+		}
+	default:
+		view.CodeLabel = "Passcode"
+		if !view.Named {
+			view.Message = "Enter the passcode to continue."
+		}
+		if retry && view.WithCode {
+			view.Message = "Check the passcode and any sign-in details."
 		}
 	}
 	setPlaybackPageHeaders(w)
@@ -158,18 +200,19 @@ func (s *Server) gateSharePage(w http.ResponseWriter, r *http.Request, id string
 
 func (s *Server) shareTarget(ctx context.Context, token string) (id, owner, root string, expires int64, ok bool) {
 	when := time.Now().UnixMilli()
-	if id, signed := s.videoToken("share", token); signed && validVideoToken(id, 32) {
+	purpose, id := s.resolveShareToken(ctx, token)
+	switch purpose {
+	case "share":
 		link, err := s.store.GetVideoShare(ctx, id, when)
 		return id, link.Owner, link.RootID, link.ExpiresMS, err == nil
-	}
-	if id, signed := s.videoToken("folder-share", token); signed && validVideoToken(id, 32) {
+	case "folder-share":
 		link, err := s.store.GetFolderShare(ctx, id, when)
 		return id, link.Owner, link.RootID, link.ExpiresMS, err == nil
-	}
-	if id, signed := s.videoToken("image-share", token); signed && validVideoToken(id, 32) {
+	case "image-share":
 		link, err := s.store.GetImageShare(ctx, id, when)
 		return id, link.Owner, link.RootID, link.ExpiresMS, err == nil
 	}
+
 	return
 }
 
@@ -184,7 +227,7 @@ func (s *Server) openShareEntrance(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "not_found")
 		return
 	}
-	if _, ok := s.shareOwner(owner, root); !ok {
+	if !s.shareVisitorAllowed(r.Context(), id, owner, root) {
 		fail(w, r, "not_found")
 		return
 	}
@@ -199,7 +242,7 @@ func (s *Server) openShareEntrance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.PostForm.Get("name"))
-	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 80 || strings.ContainsFunc(name, unicode.IsControl) {
+	if !s.checkShareCode(access, r.PostForm.Get("code")) || (access.Mode != "anonymous" && (name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 80 || strings.ContainsFunc(name, unicode.IsControl))) {
 		s.renderShareEntrance(w, r, access, true)
 		return
 	}
@@ -220,7 +263,7 @@ func (s *Server) openShareEntrance(w http.ResponseWriter, r *http.Request) {
 		name, viewerID = canonical, account
 		validUntil = min(expires, time.Now().Add(time.Duration(s.config.NAS.SessionMinutes)*time.Minute).UnixMilli())
 	}
-	if access.Mode == "registered" || access.Mode == "account" {
+	if access.Mode == "registered" || access.Mode == "account" || access.CodeProof != "" {
 		value := strings.Join([]string{access.Revision, viewerID, base64.RawURLEncoding.EncodeToString([]byte(name)), strconv.FormatInt(validUntil, 10)}, ".")
 		http.SetCookie(w, &http.Cookie{Name: watchCookie(id), Value: s.signVideoToken("viewer:"+id, value),
 			Path: s.shareRoute("/"), Expires: time.UnixMilli(validUntil), HttpOnly: true, SameSite: http.SameSiteLaxMode,
@@ -242,7 +285,7 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if !validVideoToken(id, 32) || input.Mode != "anonymous" && input.Mode != "registered" && input.Mode != "account" {
+	if !validVideoToken(id, 32) || !validShareMode(input.Mode) {
 		fail(w, r, "invalid_request")
 		return
 	}
@@ -266,9 +309,13 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		owner, root = link.Owner, link.RootID
-	} else if input.Kind == "image" {
+	} else if input.Kind == "image" || input.Kind == "office" || input.Kind == "file" {
 		link, err := s.store.GetImageShare(r.Context(), id, now)
 		if err != nil {
+			fail(w, r, "not_found")
+			return
+		}
+		if link.Kind != input.Kind {
 			fail(w, r, "not_found")
 			return
 		}
@@ -277,7 +324,7 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	if owner != auth.principal.ID || !s.videoSharingActive(auth, root) {
+	if !s.canManageShare(auth, owner, root) {
 		fail(w, r, "permission_denied")
 		return
 	}
@@ -287,10 +334,11 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if previous.Mode == input.Mode {
-		send(w, http.StatusOK, previous)
+		send(w, http.StatusOK, previous.view())
 		return
 	}
-	access := shareAccess{Mode: input.Mode, Revision: store.ID()}
+	access := previous
+	access.Mode, access.Revision = input.Mode, store.ID()
 	state, _ := json.Marshal(access)
 	updated, err := s.store.WriteMetadata(r.Context(), "share_access/"+id, raw, string(state))
 	if err != nil {
@@ -301,5 +349,5 @@ func (s *Server) changeShareAccess(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "precondition_failed")
 		return
 	}
-	send(w, http.StatusOK, access)
+	send(w, http.StatusOK, access.view())
 }

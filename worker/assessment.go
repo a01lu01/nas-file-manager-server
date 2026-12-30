@@ -9,20 +9,26 @@ import (
 )
 
 type assessmentPolicy struct {
-	RuleRevision   string `json:"rule_revision"`
-	SkipBitrateBPS int64  `json:"skip_bitrate_bps"`
+	Criteria       VideoCriteria `json:"criteria,omitzero"`
+	Early          bool          `json:"early,omitempty"`
+	RuleRevision   string        `json:"rule_revision"`
+	SkipBitrateBPS int64         `json:"skip_bitrate_bps"`
 }
 
 type assessmentResult struct {
-	RuleRevision string      `json:"rule_revision"`
-	Source       reportInput `json:"source"`
-	Outcome      string      `json:"outcome"`
-	Reason       string      `json:"reason"`
-	Codec        string      `json:"codec,omitempty"`
-	Width        int         `json:"width,omitempty"`
-	Height       int         `json:"height,omitempty"`
-	FPSMilli     int         `json:"fps_milli,omitempty"`
-	BitrateBPS   int64       `json:"bitrate_bps,omitempty"`
+	Partial       bool        `json:"partial,omitempty"`
+	RangeRequests int         `json:"range_requests,omitempty"`
+	RangeBytes    int64       `json:"range_bytes,omitempty"`
+	ProbeFallback string      `json:"probe_fallback,omitempty"`
+	RuleRevision  string      `json:"rule_revision"`
+	Source        reportInput `json:"source"`
+	Outcome       string      `json:"outcome"`
+	Reason        string      `json:"reason"`
+	Codec         string      `json:"codec,omitempty"`
+	Width         int         `json:"width,omitempty"`
+	Height        int         `json:"height,omitempty"`
+	FPSMilli      int         `json:"fps_milli,omitempty"`
+	BitrateBPS    int64       `json:"bitrate_bps,omitempty"`
 }
 
 func assessedFPS(value string) int {
@@ -70,6 +76,10 @@ func assessProbe(source evidence, info inspection, profile encodingProfile, poli
 	if profile.Encoder == "libx265" {
 		targetCodec = "hevc"
 	}
+	if policy.Criteria != (VideoCriteria{}) {
+		result.Outcome, result.Reason = policy.Criteria.Decision(result.Source.DurationMS, result.BitrateBPS, policy.SkipBitrateBPS, result.Codec, profile.MaxShortEdge > 0 && min(video.Width, video.Height) > profile.MaxShortEdge, profile.MaxFPS > 0 && rate > profile.MaxFPS*1000, video.Codec != targetCodec)
+		return result
+	}
 	result.Outcome = "encode_recommended"
 	switch {
 	case picture.resize || (profile.MaxFPS > 0 && rate > profile.MaxFPS*1000):
@@ -85,7 +95,7 @@ func assessProbe(source evidence, info inspection, profile encodingProfile, poli
 }
 
 func (w *workArea) assessRecording(ctx context.Context, dir *os.Root, task lease, source evidence) (checkReport, error) {
-	profile, err := w.c.selectProfile(task.Check.Profile.Name)
+	profile, err := w.assignedProfile(task)
 	if err != nil || profile.profileReference != task.Check.Profile {
 		return checkReport{}, fault("encoding_profile_unavailable")
 	}
@@ -94,6 +104,7 @@ func (w *workArea) assessRecording(ctx context.Context, dir *os.Root, task lease
 		return checkReport{}, err
 	}
 	defer release()
+	stage(ctx, "assess")
 	probe, err := tools.probe(ctx, dir.Name(), "source.media", task.Source.MediaType)
 	failure := deterministicMediaFailure(err)
 	if err != nil && failure == "" {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Download, Search } from 'lucide-react';
+import { Download, RotateCcw, Search } from 'lucide-react';
 import { query, reason, request } from './api';
 import { ErrorMessage } from './components';
 import type { Translate } from './i18n';
@@ -71,10 +71,11 @@ export async function exportRecords<P extends CursorPage, Row>(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function RecordFilters({ scope, value, states, onChange, onExport, t }: {
+export function RecordFilters({ scope, value, states, embedded = false, onChange, onExport, t }: {
   scope: string;
   value: RecordFilter;
   states: readonly { value: string; label: string }[];
+  embedded?: boolean;
   onChange: (filter: RecordFilter) => void;
   onExport: (signal: AbortSignal) => Promise<unknown>;
   t: Translate;
@@ -82,6 +83,7 @@ export function RecordFilters({ scope, value, states, onChange, onExport, t }: {
   const exportRequest = useRef<AbortController>();
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
+  const [resetCount, setResetCount] = useState(0);
   useEffect(() => {
     return () => { exportRequest.current?.abort(); };
   }, [scope, value]);
@@ -92,6 +94,12 @@ export function RecordFilters({ scope, value, states, onChange, onExport, t }: {
     setError('');
     onChange({ q: String(fields.get('q') ?? '').trim(), directory: String(fields.get('directory') ?? '').trim(),
       state: String(fields.get('state') ?? ''), from: String(fields.get('from') ?? ''), through: String(fields.get('through') ?? '') });
+  }
+
+  function reset() {
+    setError('');
+    setResetCount(count => count + 1);
+    onChange(emptyRecordFilter);
   }
 
   async function download() {
@@ -111,6 +119,47 @@ export function RecordFilters({ scope, value, states, onChange, onExport, t }: {
         setExporting(false);
       }
     }
+  }
+
+  const hasFilter = Boolean(value.q || value.directory || value.state || value.from || value.through);
+
+  if (embedded) {
+    return <>
+      <form className="monitor-filters" onSubmit={apply} key={`${scope}-${resetCount}`}>
+        <label className="monitor-filter-field is-search">
+          <span>{t('recordQuery')}</span>
+          <div className="monitor-search-box">
+            <Search size={15} />
+            <input name="q" type="search" defaultValue={value.q} maxLength={512} placeholder={t('recordQuery')} />
+          </div>
+        </label>
+        <label className="monitor-filter-field">
+          <span>{t('recordDirectory')}</span>
+          <input name="directory" defaultValue={value.directory} maxLength={4096} placeholder={t('recordDirectory')} />
+        </label>
+        <label className="monitor-filter-field">
+          <span>{t('recordState')}</span>
+          <select name="state" defaultValue={value.state}>
+            <option value="">{t('recordAll')}</option>
+            {states.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="monitor-filter-field is-date">
+          <span>{t('recordFrom')}</span>
+          <input name="from" type="date" defaultValue={value.from} />
+        </label>
+        <label className="monitor-filter-field is-date">
+          <span>{t('recordThrough')}</span>
+          <input name="through" type="date" defaultValue={value.through} />
+        </label>
+        <div className="monitor-filters-actions">
+          <button type="submit" className="button"><Search size={15} />{t('search')}</button>
+          <button type="button" className="button" disabled={!hasFilter} onClick={reset}><RotateCcw size={15} />{t('recordReset')}</button>
+          <button type="button" className="button" onClick={download}><Download size={15} />{t(exporting ? 'recordStopExport' : 'recordExport')}</button>
+        </div>
+      </form>
+      {error ? <div className="monitor-filters-error"><ErrorMessage code={error} t={t} /></div> : null}
+    </>;
   }
 
   return <>

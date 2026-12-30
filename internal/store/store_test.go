@@ -48,6 +48,11 @@ func TestDatabaseSymlinkIsRejected(t *testing.T) {
 	if err := os.WriteFile(outside, contents, 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The caller's umask may have stripped read bits from the new fixture.
+	before, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, filepath.Join(directory, "nfm.db")); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +65,7 @@ func TestDatabaseSymlinkIsRejected(t *testing.T) {
 		t.Fatal(string(actual), err)
 	}
 	info, err := os.Stat(outside)
-	if err != nil || info.Mode().Perm() != 0644 {
+	if err != nil || info.Mode().Perm() != before.Mode().Perm() {
 		t.Fatal(info, err)
 	}
 }

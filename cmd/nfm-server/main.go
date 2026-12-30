@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
+	"github.com/a01lu01/nas-file-manager-server/internal/nas"
 	"github.com/a01lu01/nas-file-manager-server/internal/server"
 )
 
@@ -28,7 +30,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println(server.Version, server.BuildRevision)
+		fmt.Println(server.Version, server.BuildNumber, server.BuildRevision)
 		return nil
 	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
@@ -58,6 +60,12 @@ func run() error {
 		key := "nfm." + os.Args[2] + "." + base64.RawURLEncoding.EncodeToString(secret[:])
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"principal_id": os.Args[2], "api_key": key, "key_sha256": config.KeyHash(key)})
 	}
+	if len(os.Args) > 1 && os.Args[1] == "repair-media-outputs" {
+		return server.RunMediaOutputRepair(context.Background(), os.Args[2:])
+	}
+	if len(os.Args) > 1 && os.Args[1] == "test-mail" {
+		return testMail(os.Args[2:])
+	}
 	flags := flag.NewFlagSet("nfm-server", flag.ContinueOnError)
 	path := flags.String("config", "/etc/nfm/config.json", "configuration file")
 	check := flags.Bool("check-config", false, "validate configuration and exit")
@@ -86,7 +94,7 @@ func run() error {
 		ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, BaseContext: nil}
 	done := make(chan error, 1)
 	go func() { done <- httpServer.ListenAndServe() }()
-	slog.Info("server_started", "version", server.Version)
+	slog.Info("server_started", "version", server.Version, "build", server.BuildNumber)
 	select {
 	case err := <-done:
 		if err != http.ErrServerClosed {
@@ -99,5 +107,31 @@ func run() error {
 			httpServer.Close()
 		}
 	}
+	return nil
+}
+
+func testMail(args []string) error {
+	flags := flag.NewFlagSet("test-mail", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	path := flags.String("config", "/etc/nfm/config.json", "configuration file")
+	to := flags.String("to", "", "explicit test recipient")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || !nas.WelcomeRecipient(*to) {
+		return errors.New("test_mail_requires_recipient")
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return err
+	}
+	mail := cfg.SMTPSettings()
+	if mail == nil {
+		return errors.New("smtp_not_configured")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	if err := nas.SendTestMail(ctx, *mail, *to); err != nil {
+		_, code := nas.MailResult(err)
+		return errors.New(code)
+	}
+	fmt.Println("smtp_accepted")
 	return nil
 }

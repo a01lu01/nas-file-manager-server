@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-//go:embed dist
+//go:embed all:dist
 var content embed.FS
 
 func Handler(version string) http.Handler {
@@ -27,7 +27,7 @@ func Handler(version string) http.Handler {
 		if name == "" {
 			name = "index.html"
 		}
-		if name != "index.html" && name != "THIRD-PARTY-NOTICES.txt" && !strings.HasPrefix(name, "assets/") {
+		if name != "index.html" && name != "office-preview.html" && name != "THIRD-PARTY-NOTICES.txt" && !strings.HasPrefix(name, "assets/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -36,8 +36,14 @@ func Handler(version string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; media-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		if name == "office-preview.html" {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src 'self'; font-src data: blob:; worker-src 'self' blob:; frame-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+		} else {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
 		if strings.HasPrefix(name, "assets/") {
 			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 		}

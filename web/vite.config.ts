@@ -4,6 +4,6 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   base: './',
-  build: { outDir: '../internal/webui/dist', emptyOutDir: true, sourcemap: false },
+  build: { outDir: '../internal/webui/dist', emptyOutDir: true, sourcemap: false, rollupOptions: { input: ['index.html', 'office-preview.html'] } },
   server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
 });

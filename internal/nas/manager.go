@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
+	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +29,7 @@ type Session struct {
 }
 
 type actor struct {
+	groups      []string
 	principal   config.Principal
 	name        string
 	password    string
@@ -84,7 +87,7 @@ func (m *Manager) LoginClient(ctx context.Context, name, password, clientID stri
 	case <-ctx.Done():
 		return "", Session{}, ctx.Err()
 	}
-	identity, err := ReadIdentity(m.config.IdentityDirectory, name)
+	identity, err := ReadAccount(m.config, name)
 	if err != nil {
 		return "", Session{}, err
 	}
@@ -123,6 +126,7 @@ func (m *Manager) LoginClient(ctx context.Context, name, password, clientID stri
 	}
 	a.password, a.expires = password, expires
 	a.principal = principal
+	a.groups = identity.Groups
 	if a.connections < 2 {
 		a.idle = append(a.idle, conn)
 		a.connections++
@@ -149,7 +153,7 @@ func (m *Manager) VerifyViewer(ctx context.Context, name, password string) (stri
 	case <-ctx.Done():
 		return "", "", ctx.Err()
 	}
-	identity, err := ReadIdentity(m.config.IdentityDirectory, name)
+	identity, err := ReadAccount(m.config, name)
 	if err != nil {
 		return "", "", err
 	}
@@ -203,12 +207,27 @@ func (m *Manager) Lookup(token string) (Session, bool) {
 		return Session{}, false
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	value, ok := m.sessions[tokenHash(token)]
 	if value.actor != nil {
 		value.Principal = value.actor.principal
 	}
-	return value, ok && !m.closed && time.Now().Before(value.Expires)
+	valid := ok && !m.closed && time.Now().Before(value.Expires)
+	m.mu.Unlock()
+	if valid && !m.current(value.Principal) {
+		return Session{}, false
+	}
+	return value, valid
+}
+func (m *Manager) current(principal config.Principal) bool {
+	if m.config.Platform != "ugos" {
+		return true
+	}
+	current, ok := ResolveAccountOwner(m.config, principal.ID)
+	if !ok || !reflect.DeepEqual(current.Grants, principal.Grants) {
+		m.RevokeIdentity(principal.ID)
+		return false
+	}
+	return true
 }
 
 func (m *Manager) Logout(token string) {
@@ -220,14 +239,55 @@ func (m *Manager) Logout(token string) {
 	m.notifyLocked()
 }
 
-func (m *Manager) Principal(id string) (config.Principal, bool) {
+func (m *Manager) revokeActors(match func(string, *actor) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for id, account := range m.actors {
+		if match(id, account) {
+			account.password = ""
+			account.expires = time.Time{}
+			for key, session := range m.sessions {
+				if session.actor == account {
+					delete(m.sessions, key)
+				}
+			}
+		}
+	}
+	m.cleanLocked()
+	m.notifyLocked()
+}
+
+func (m *Manager) RevokeIdentity(id string) {
+	m.revokeActors(func(current string, _ *actor) bool { return id == current })
+}
+
+func (m *Manager) RevokeManagedPermission(kind, name string) {
+	m.revokeActors(func(_ string, account *actor) bool {
+		if kind == "user" {
+			return strings.EqualFold(name, account.name)
+		}
+		for _, group := range account.groups {
+			if strings.EqualFold(name, group) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (m *Manager) Principal(id string) (config.Principal, bool) {
+	m.mu.Lock()
 	a := m.actors[id]
 	if a == nil || m.closed || !time.Now().Before(a.expires) {
+		m.mu.Unlock()
 		return config.Principal{}, false
 	}
-	return a.principal, true
+	p := a.principal
+	m.mu.Unlock()
+	if !m.current(p) {
+		return config.Principal{}, false
+	}
+	return p, true
 }
 
 func (m *Manager) Owners() []string {
@@ -243,6 +303,11 @@ func (m *Manager) Owners() []string {
 }
 
 func (m *Manager) OpenRoot(ctx context.Context, owner string, root config.Root) (*files.Root, func(), error) {
+	if m.config.Platform == "ugos" {
+		if _, ok := m.Principal(owner); !ok {
+			return nil, nil, ErrUnauthorized
+		}
+	}
 	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	conn, a, err := m.acquire(waitCtx, owner)

@@ -13,19 +13,19 @@ import (
 
 func TestIdentityUsesCanonicalNameAndPrimaryGroup(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "passwd"), []byte("root:x:0:0::/:/bin/sh\nguest:x:1025:100::/:/bin/sh\nNfmTester:x:1039:100::/:/bin/sh\n"), 0600)
-	os.WriteFile(filepath.Join(dir, "group"), []byte("users:x:100:\nstaff:x:101:NfmTester\n"), 0600)
-	identity, err := ReadIdentity(dir, "nfmtester")
-	if err != nil || identity.Name != "NfmTester" || identity.UID != "1039" || len(identity.Groups) != 2 {
+	os.WriteFile(filepath.Join(dir, "passwd"), []byte("root:x:0:0::/:/bin/sh\nguest:x:1025:100::/:/bin/sh\nExampleUser:x:12002:100::/:/bin/sh\n"), 0600)
+	os.WriteFile(filepath.Join(dir, "group"), []byte("users:x:100:\nstaff:x:101:ExampleUser\n"), 0600)
+	identity, err := ReadIdentity(dir, "exampleuser")
+	if err != nil || identity.Name != "ExampleUser" || identity.UID != "12002" || len(identity.Groups) != 2 {
 		t.Fatal(identity, err)
 	}
-	for _, name := range []string{"root", "guest", "x/../NfmTester", "DOMAIN\\NfmTester", "missing"} {
+	for _, name := range []string{"root", "guest", "x/../ExampleUser", "DOMAIN\\ExampleUser", "missing"} {
 		if _, err := ReadIdentity(dir, name); err == nil {
 			t.Fatal(name)
 		}
 	}
-	principal := Principal(identity, []config.NASRule{{Groups: []string{"users"}, Grants: []config.Grant{{RootID: "one", Permissions: []string{"read"}}}}, {Users: []string{"NfmTester"}, Grants: []config.Grant{{RootID: "one", Permissions: []string{"list", "read"}}}}})
-	if !strings.HasPrefix(principal.ID, "nas-1039-") || len(principal.Grants) != 1 || len(principal.Grants[0].Permissions) != 2 {
+	principal := Principal(identity, []config.NASRule{{Groups: []string{"users"}, Grants: []config.Grant{{RootID: "one", Permissions: []string{"read"}}}}, {Users: []string{"ExampleUser"}, Grants: []config.Grant{{RootID: "one", Permissions: []string{"list", "read"}}}}})
+	if !strings.HasPrefix(principal.ID, "nas-12002-") || len(principal.Grants) != 1 || len(principal.Grants[0].Permissions) != 2 {
 		t.Fatal(principal)
 	}
 }

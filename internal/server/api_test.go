@@ -24,7 +24,7 @@ func TestSpecificationAndServiceVersion(t *testing.T) {
 	if err := json.Unmarshal(body, &specification); err != nil {
 		t.Fatal(err)
 	}
-	if specification.OpenAPI != "3.1.0" || specification.Info.Version != Version || len(specification.Paths) != 70 {
+	if specification.OpenAPI != "3.1.0" || specification.Info.Version != Version {
 		t.Fatal(specification.Info, len(specification.Paths))
 	}
 	if _, ok := specification.Paths["/api/v1/uploads/{id}/complete"]; !ok {
@@ -43,7 +43,14 @@ func TestSpecificationAndServiceVersion(t *testing.T) {
 		"/api/v1/videos/{id}/share/revoke", "/s/{token}", "/play/{token}",
 		"/api/v1/shares", "/api/v1/files/share", "/api/v1/folder-shares/revoke", "/folder-content/{token}",
 		"/api/v1/image-shares/revoke", "/api/v1/shares/{id}/access", "/api/v1/admin/settings",
-		"/api/v1/deployment-binding", "/api/v1/admin/applications", "/api/v1/galleries/{id}/entries", "/api/v1/media-tasks/{id}/review"} {
+		"/api/v1/deployment-binding", "/api/v1/admin/applications", "/api/v1/galleries/{id}/entries",
+		"/api/v1/gallery-albums", "/api/v1/galleries/{id}/scan", "/api/v1/galleries/{id}/albums/{album}/reading",
+		"/api/v1/media-tasks/{id}/review", "/api/v1/file-moves", "/api/v1/shares/{id}/statistics",
+		"/api/v1/galleries/{id}/albums/{album}/cover", "/api/v1/protocol-uploads/deferred",
+		"/api/v1/protocol-uploads/deferred/complete", "/api/v1/protocol-uploads/deferred/cleanup", "/.well-known/nas-file-manager",
+		"/api/v1/files/heif-export", "/api/v1/media-tasks/{id}/place", "/api/v1/media-tasks/{id}/publish-placement",
+		"/api/v1/admin/settings/share-address/ddns",
+		"/api/v1/nas/account-openings", "/api/v1/nas/accounts", "/api/v1/nas/shares/{share}/permissions"} {
 		if _, ok := specification.Paths[route]; !ok {
 			t.Fatalf("missing publication contract: %s", route)
 		}

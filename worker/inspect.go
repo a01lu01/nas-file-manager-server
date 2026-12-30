@@ -43,6 +43,9 @@ func (c settings) runTool(ctx context.Context, directory, program string, limit 
 	}
 	out := &boundedOutput{limit: limit}
 	cmd.Stdout = out
+	if c.progressSink != nil {
+		cmd.Stdout = c.progressSink
+	}
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
@@ -55,6 +58,9 @@ func (c settings) runTool(ctx context.Context, directory, program string, limit 
 func (c settings) checkTools(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if err := c.checkContainer(ctx); err != nil {
+		return err
+	}
 	for _, tool := range []struct{ name, path string }{{"ffmpeg", c.FFmpeg}, {"ffprobe", c.FFprobe}} {
 		out, err := c.runTool(ctx, c.Directory, tool.path, 16<<10, "-version")
 		if err != nil {

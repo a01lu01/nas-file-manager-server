@@ -88,6 +88,10 @@ func (s *Server) galleryEntries(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	directory, err := root.Stat(name)
+	if err != nil && files.Code(err) == "permission_denied" {
+		fail(w, r, "permission_denied")
+		return
+	}
 	if err != nil || !directory.Directory {
 		fail(w, r, "not_found")
 		return

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
@@ -54,6 +55,10 @@ func (s *Server) reportMediaCheck(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "media_report_invalid")
 		return
 	}
+	if input.Report != nil && input.Report.Backend != "" && worker.NodeProtocol != "managed" {
+		fail(w, r, "media_report_invalid")
+		return
+	}
 	if input.Assessment != nil {
 		s.reportMediaAssessment(w, r, ctx, auth, check, *input.Assessment)
 		return
@@ -67,15 +72,25 @@ func (s *Server) reportMediaCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx = active
 	}
-	if _, ok := s.mediaWorker(auth); !ok {
+	if current, ok := s.mediaWorker(auth); !ok || !slices.Contains(current.RootIDs, check.RootID) {
 		fail(w, r, "permission_denied")
 		return
 	}
-	saved, err := s.store.SaveMediaReport(ctx, id, worker.PrincipalID, input.Attempt, *input.Report, time.Now().UnixMilli())
+	opt, observedPath, allowed := s.reviewOptions(ctx, check)
+	notify := allowed && s.reviewRecipient(opt, true) != ""
+	issuesOnly := config.Flag(opt.NotifyOnlyIssues) && !belowMinimum(opt, check.Inputs.Source.SizeBytes, input.Report.Candidate.SizeBytes)
+	placement := s.automaticPlacement(check, *input.Report, opt, observedPath)
+	saved, err := s.store.SaveMediaReportWithEffects(ctx, id, worker.PrincipalID, input.Attempt, *input.Report, time.Now().UnixMilli(),
+		store.MediaReportEffects{Notify: notify, IssuesOnly: issuesOnly,
+			AutoSave: placement, PlacementLimit: s.config.MaxQueuedJobs})
 	if err != nil {
 		mediaCheckFailure(w, r, err)
 		return
 	}
+	if placement != nil {
+		s.wakeJobs()
+	}
+	s.rememberInput(saved)
 	send(w, http.StatusOK, mediaCheckResponse(saved))
 }
 

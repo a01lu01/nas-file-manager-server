@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+
 	"strings"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
@@ -19,7 +20,7 @@ func validMediaDigest(digest string) bool {
 	return err == nil
 }
 
-func (s *Store) QueueMediaEncoding(ctx context.Context, owner, key string, expected Video, source VideoAsset, profile MediaEncodingProfile, now int64) (MediaCheck, bool, error) {
+func (s *Store) QueueMediaEncoding(ctx context.Context, owner, key string, expected Video, source VideoAsset, profile MediaEncodingProfile, now int64, targets ...string) (MediaCheck, bool, error) {
 	if !profile.Valid() || source.SizeBytes <= 0 {
 		return MediaCheck{}, false, ErrConflict
 	}
@@ -34,7 +35,7 @@ func (s *Store) QueueMediaEncoding(ctx context.Context, owner, key string, expec
 	previous, err := scanMediaCheck(tx.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND intent_key=?", owner, key))
 	if err == nil {
 		if previous.Kind != MediaKindEncode || previous.VideoID != expected.ID || previous.MappingRevision != expected.MappingRevision ||
-			previous.Inputs.Profile != profile {
+			previous.Inputs.Profile != profile || previous.Inputs.TargetBindings != strings.Join(targets, ",") {
 			return MediaCheck{}, false, ErrConflict
 		}
 		return previous, false, tx.Commit()
@@ -58,5 +59,5 @@ func (s *Store) QueueMediaEncoding(ctx context.Context, owner, key string, expec
 	if last.State == VideoReplacementPending {
 		return MediaCheck{}, false, ErrMediaCheckActive
 	}
-	return insertMediaCheck(ctx, tx, owner, key, MediaKindEncode, video, last.ID, MediaCheckInputs{Source: source, Profile: profile}, now)
+	return insertMediaCheck(ctx, tx, owner, key, MediaKindEncode, video, last.ID, MediaCheckInputs{Source: source, Profile: profile, TargetBindings: strings.Join(targets, ",")}, now)
 }

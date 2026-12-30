@@ -231,6 +231,24 @@ func (s *Server) currentVideoObject(root *files.Root, asset store.VideoAsset, na
 // the caller's NAS session. Parent enumeration authorizes missing-file metadata.
 func (s *Server) locateVideo(ctx context.Context, auth requestAuth, root *files.Root, video store.Video) (store.VideoAsset, bool, string) {
 	asset := video.Asset
+	if strings.HasPrefix(asset.ReadIdentity, "watch:") && s.recordingRules(asset.RootID).Managed(asset.Path) {
+		st := s.watchState(asset.RootID)
+		info, err := root.Stat(asset.Path)
+		if err != nil {
+			return asset, false, files.Code(err)
+		}
+		live, _, code := s.checkShareVideoFile(ctx, st, root, asset.Path, info.Version)
+		if code != "" {
+			return asset, false, code
+		}
+		if live.Identity != asset.Identity || live.Version != asset.Version || live.RootRevision != asset.RootRevision {
+			return asset, false, "video_source_mismatch"
+		}
+		if err := s.store.ConfirmWatchRead(ctx, video, live); err != nil {
+			return asset, false, videoErrorCode(err)
+		}
+		asset.ReadIdentity, asset.ReadVersion, asset.ReadRevision, asset.ReadParentIdentity = live.ReadIdentity, live.ReadVersion, live.ReadRevision, live.ReadParentIdentity
+	}
 	if root.Revision != asset.ReadRevision {
 		return asset, false, "root_mapping_changed"
 	}
@@ -315,6 +333,9 @@ func (s *Server) visibleVideo(ctx context.Context, auth requestAuth, root *files
 	unavailableState, unavailableReason := "needs_verification", code
 	if code == "video_location_unavailable" && video.Asset.State == "missing" {
 		unavailableState, unavailableReason = "missing", "source_missing"
+		if strings.HasPrefix(video.Asset.Reason, "watch_") {
+			unavailableReason = video.Asset.Reason
+		}
 	}
 	if !authorized {
 		if video.Creator != auth.principal.ID {

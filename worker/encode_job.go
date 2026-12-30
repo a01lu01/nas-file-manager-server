@@ -13,7 +13,7 @@ func (w *workArea) inspectEncoding(ctx context.Context, api *apiClient, dir *os.
 	if !api.outputs {
 		return checkReport{}, fault("worker_capability_missing")
 	}
-	profile, err := w.c.selectProfile(task.Check.Profile.Name)
+	profile, err := w.assignedProfile(task)
 	if err != nil || profile.profileReference != task.Check.Profile {
 		return checkReport{}, fault("encoding_profile_changed")
 	}
@@ -39,6 +39,8 @@ func (w *workArea) inspectEncoding(ctx context.Context, api *apiClient, dir *os.
 		encoded.OutputBytes <= 0 || !hexToken(encoded.OutputSHA, 64) {
 		return checkReport{}, fault("checkpoint_invalid")
 	}
+	stage(ctx, "verify")
+	traceFrom(ctx).update(func(a *activity) { a.Execution = encoded.Execution; a.Output = encoded.OutputBytes })
 	state := inputState{Bytes: encoded.OutputBytes, SHA256: encoded.OutputSHA}
 	if _, err := verifyDisk(ctx, dir, "candidate.mp4", state); err != nil {
 		return checkReport{}, err

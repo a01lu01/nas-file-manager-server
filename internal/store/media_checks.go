@@ -21,13 +21,15 @@ var (
 )
 
 type MediaCheckInputs struct {
-	Source     VideoAsset
-	Candidate  VideoAsset
-	Profile    MediaEncodingProfile  `json:"profile,omitzero"`
-	Assessment *MediaAssessmentInput `json:"assessment,omitempty"`
+	TargetBindings string `json:"target_bindings,omitempty"`
+	Source         VideoAsset
+	Candidate      VideoAsset
+	Profile        MediaEncodingProfile  `json:"profile,omitzero"`
+	Assessment     *MediaAssessmentInput `json:"assessment,omitempty"`
 }
 
 type MediaCheck struct {
+	TaskNumber                                string
 	ID, Owner, RootID, VideoID, ReplacementID string
 	SourceAssetID, PublishedAssetID           string
 	MappingRevision                           int64
@@ -41,7 +43,8 @@ type MediaCheck struct {
 const mediaCheckColumnsV10 = `id,owner,root_id,video_id,replacement_id,source_asset_id,published_asset_id,mapping_revision,
  inputs_json,state,worker_id,attempt_id,lease_expires_ms,attempts,created_ms,updated_ms`
 
-const mediaCheckColumns = mediaCheckColumnsV10 + ",report_json,kind"
+const mediaCheckColumnsV14 = mediaCheckColumnsV10 + ",report_json,kind"
+const mediaCheckColumns = mediaCheckColumnsV14 + ",task_number"
 
 func (s *Store) migrateMediaChecks() error {
 	tx, err := s.db.Begin()
@@ -101,7 +104,7 @@ func scanMediaCheck(row scanner) (MediaCheck, error) {
 	var check MediaCheck
 	var inputs, report []byte
 	err := row.Scan(&check.ID, &check.Owner, &check.RootID, &check.VideoID, &check.ReplacementID, &check.SourceAssetID, &check.PublishedAssetID, &check.MappingRevision,
-		&inputs, &check.State, &check.WorkerID, &check.AttemptID, &check.LeaseExpiresMS, &check.Attempts, &check.CreatedMS, &check.UpdatedMS, &report, &check.Kind)
+		&inputs, &check.State, &check.WorkerID, &check.AttemptID, &check.LeaseExpiresMS, &check.Attempts, &check.CreatedMS, &check.UpdatedMS, &report, &check.Kind, &check.TaskNumber)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MediaCheck{}, ErrNotFound
 	}
@@ -189,9 +192,13 @@ func insertMediaCheck(ctx context.Context, tx *sql.Tx, owner, key, kind string, 
 	}
 	check := MediaCheck{ID: ID(), Owner: owner, RootID: video.Asset.RootID, VideoID: video.ID, ReplacementID: replacementID, SourceAssetID: video.CurrentAssetID,
 		PublishedAssetID: video.PublishedAssetID, MappingRevision: video.MappingRevision, Inputs: inputs, Kind: kind, State: "queued", CreatedMS: now, UpdatedMS: now}
-	_, err = tx.ExecContext(ctx, `INSERT INTO media_checks(id,owner,intent_key,root_id,video_id,replacement_id,source_asset_id,
-	 published_asset_id,mapping_revision,inputs_json,state,created_ms,updated_ms,kind) VALUES(?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`,
-		check.ID, owner, key, check.RootID, video.ID, replacementID, video.CurrentAssetID,
+	check.TaskNumber, err = nextTaskNumber(ctx, tx, "M", now)
+	if err != nil {
+		return MediaCheck{}, false, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO media_checks(task_number,id,owner,intent_key,root_id,video_id,replacement_id,source_asset_id,
+	 published_asset_id,mapping_revision,inputs_json,state,created_ms,updated_ms,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`,
+		check.TaskNumber, check.ID, owner, key, check.RootID, video.ID, replacementID, video.CurrentAssetID,
 		video.PublishedAssetID, video.MappingRevision, snapshot, now, now, kind)
 	if err != nil {
 		return MediaCheck{}, false, err
@@ -254,7 +261,7 @@ func (s *Store) ClaimMediaCheck(ctx context.Context, worker string, maxLeases in
 		return MediaCheck{}, tx.Commit()
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT "+mediaCheckColumns+
-		" FROM media_checks WHERE state='queued' OR (state='leased' AND lease_expires_ms<=?) ORDER BY kind='assessment',sequence", now)
+		" FROM media_checks WHERE state='queued' OR (state='leased' AND lease_expires_ms<=?) ORDER BY COALESCE((SELECT priority FROM media_priorities WHERE task_id=media_checks.id),0) DESC,kind='assessment',sequence", now)
 	if err != nil {
 		return MediaCheck{}, err
 	}

@@ -36,7 +36,7 @@ func (m *rootMonitor) observeUploadClosure(event sourceEvent, parent watchedDire
 	if !ok {
 		return
 	}
-	if config.RecordingExtension(final) != ".mp4" || !m.uploadOutputs[path.Dir(final)] {
+	if config.RecordingExtension(final) != ".mp4" || !m.uploadOutputs[path.Dir(final)] && !m.policy.VideoRegistrationFor(m.state.RootID).Managed(final) {
 		rule := m.policy.AutomaticMediaFor(m.state.RootID)
 		if rule == nil || !rule.IncludesPath(final) {
 			return

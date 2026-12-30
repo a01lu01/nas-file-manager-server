@@ -72,7 +72,7 @@ func nvencArgs(path string, source inspection, picture picturePlan, profile enco
 
 func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source inspection, picture picturePlan, profile encodingProfile, maxBytes int64) (bool, string) {
 	s, r := w.shared, w.c.Shared
-	if s == nil || r.GPUFFmpeg == "" {
+	if ctx.Value(cpuOnlyKey{}) == true || s == nil || r.GPUFFmpeg == "" {
 		return false, ""
 	}
 	if !nvencCompatible(source, picture, profile) {
@@ -142,7 +142,7 @@ func (w *workArea) tryNVENC(ctx context.Context, directory, input string, source
 		}
 	}
 	stopProbe()
-	_, err = c.runTool(gpuCtx, directory, r.GPUFFmpeg, 1024, nvencArgs(input, source, picture, profile, r, maxBytes)...)
+	err = c.runEncoder(gpuCtx, directory, r.GPUFFmpeg, "nvdec-nvenc", source.Format.Duration, nvencArgs(input, source, picture, profile, r, maxBytes))
 	if err != nil {
 		if cause := context.Cause(gpuCtx); cause != nil {
 			if cause == context.DeadlineExceeded {

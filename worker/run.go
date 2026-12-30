@@ -106,9 +106,8 @@ func (w *workArea) finish(ctx context.Context, api *apiClient, active activeChec
 		report.Revision != active.Task.Check.MappingRevision {
 		return runResult{}, fault("checkpoint_invalid")
 	}
-	if err := writeState(w.root, filepath.Join(report.CheckID, "latest-report.json"), report); err != nil {
-		return runResult{}, err
-	}
+	traceFrom(ctx).record(report)
+	stage(ctx, "report")
 	result := runResult{Status: "local_report_saved", CheckID: report.CheckID}
 	if report.FailureCode != "" {
 		result.Outcome = "input_failed"
@@ -121,6 +120,16 @@ func (w *workArea) finish(ctx context.Context, api *apiClient, active activeChec
 		case codeOf(err) == "media_check_lease_lost", codeOf(err) == "source_changed":
 			result.Status = "report_stale"
 		default:
+			return runResult{}, err
+		}
+	}
+	// A saved report is safe to resend. Do not require another local copy
+	// before the server receives it when the working disk is full.
+	if err := writeState(w.root, filepath.Join(report.CheckID, "latest-report.json"), report); err != nil {
+		return runResult{}, err
+	}
+	if result.Status == "report_recorded" && (result.Outcome == "decoded" || result.Outcome == "encode_recommended") {
+		if err := w.recordCacheReceipt(active, report); err != nil {
 			return runResult{}, err
 		}
 	}
@@ -155,7 +164,12 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 
 	task := active.Task
 	buffer := make([]byte, min(w.c.RangeBytes, task.RangeLimit))
-	source, err := w.transfer(ctx, api, dir, task, "source", task.Source, buffer)
+	var stats probeStats
+	early, err := w.earlyAssessment(ctx, api, active, dir, &stats)
+	var source evidence
+	if err == nil && early == nil {
+		source, err = w.sourceInput(ctx, api, dir, active, buffer)
+	}
 	if err != nil {
 		return checkReport{}, err
 	}
@@ -168,6 +182,8 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 	}
 	var report checkReport
 	switch {
+	case early != nil:
+		report = checkReport{Status: "assessed_locally", Assessment: early}
 	case task.assessing():
 		report, err = w.assessRecording(ctx, dir, task, source)
 	case task.encoding():
@@ -198,6 +214,11 @@ func (w *workArea) inspectCheck(ctx context.Context, api *apiClient, active acti
 	if err := context.Cause(ctx); err != nil {
 		return checkReport{}, err
 	}
+	if a := report.Assessment; a != nil {
+		a.RangeRequests = stats.requests
+		a.RangeBytes = stats.bytes
+		a.ProbeFallback = stats.fallback
+	}
 	report.SchemaVersion, report.Instance, report.CheckID = 1, active.Instance, task.Check.ID
 	report.AttemptID, report.Revision = task.AttemptID, task.Check.MappingRevision
 	report.ToolVersion, report.CompletedMS = w.c.ToolVersion, time.Now().UnixMilli()
@@ -214,6 +235,7 @@ func (w *workArea) inspectPair(ctx context.Context, api *apiClient, dir *os.Root
 		return checkReport{}, err
 	}
 	defer release()
+	stage(ctx, "verify")
 	sourceMedia, err := tools.inspect(ctx, dir.Name(), "source.media", task.Source.MediaType)
 	failedInput, failureCode := "", deterministicMediaFailure(err)
 	var candidateMedia inspection
@@ -238,22 +260,59 @@ func (w *workArea) inspectPair(ctx context.Context, api *apiClient, dir *os.Root
 		Observations: flags, FailedInput: failedInput, FailureCode: failureCode}, nil
 }
 
+// Detach only the slot pointer. The server will fence the old lease at expiry.
+// Partial inputs, receipts, and all NAS files remain untouched.
+func (w *workArea) onAdmissionError(checkpoint string, err error) (runResult, error) {
+	switch codeOf(err) {
+	case "work_disk_space", "workspace_quota":
+		if removeErr := w.root.Remove(checkpoint); removeErr != nil {
+			return runResult{}, removeErr
+		}
+	}
+	return runResult{}, err
+}
+
 func (w *workArea) runOnce(ctx context.Context, api *apiClient) (runResult, error) {
 	return w.runSlot(ctx, api, "active.json")
 }
 
 func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint string) (runResult, error) {
-	used, err := w.used()
-	if err != nil {
-		return runResult{}, err
-	}
-	if err := w.reserve(1, used); err != nil {
+	// Validate the mounted working directory even when replaying a report.
+	if _, err := w.free(); err != nil {
 		return runResult{}, err
 	}
 	instance, err := api.instance(ctx)
 	if err != nil {
 		return runResult{}, err
 	}
+	w.board.observedNAS()
+	if w.node.managed() {
+		if !api.reports {
+			return runResult{}, fault("worker_capability_missing")
+		}
+		copy := *api
+		copy.registered = w.node.nodeID()
+		if api.renewals != nil {
+			renewals := *api.renewals
+			renewals.registered = copy.registered
+			copy.renewals = &renewals
+		}
+		api = &copy
+	}
+	if w.node != nil && w.node.protocol != "legacy" {
+		s := w.node.state(time.Now())
+		if !api.nodes && s.State != "legacy" {
+			return runResult{}, fault("node_protocol_required")
+		}
+		if api.nodes && s.State == "legacy" {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
+		}
+	}
+	ctx, detach, err := w.node.attach(ctx, instance)
+	if err != nil {
+		return runResult{}, err
+	}
+	defer detach()
 	var active activeCheck
 	found, err := readState(w.root, checkpoint, &active)
 	if err != nil {
@@ -264,6 +323,12 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if !active.Task.valid() || active.Instance != instance {
 			return runResult{}, fault("workspace_instance_mismatch")
 		}
+		if a := active.Task.Dispatch; a != nil {
+			if !w.node.managed() || !w.node.owns(a.NodeID) {
+				return runResult{}, fault("node_identity_mismatch")
+			}
+		}
+		traceFrom(ctx).startLease(active.Task)
 		reportPath := filepath.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
 		var report checkReport
 		saved, err := readState(w.root, reportPath, &report)
@@ -273,23 +338,64 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if saved {
 			return w.finish(ctx, api, active, report, checkpoint)
 		}
-		expires, err = api.renew(ctx, active.Task)
-		if err != nil && codeOf(err) == "media_check_lease_lost" {
-			if err := w.root.Remove(checkpoint); err != nil {
-				return runResult{}, err
-			}
-			return runResult{Status: "previous_attempt_expired", CheckID: active.Task.Check.ID}, nil
+	}
+	if !found && w.node != nil {
+		s := w.node.state(time.Now())
+		if s.Mode == "paused" || s.State != "ready" && s.State != "legacy" {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
 		}
+		if err := w.checkLocalBudget(); err != nil {
+			return runResult{}, err
+		}
+	}
+	if err := w.sweepCache(ctx, instance, time.Now()); err != nil {
+		return runResult{}, err
+	}
+	used, err := w.used()
+	if err != nil {
+		if found {
+			return w.onAdmissionError(checkpoint, err)
+		}
+		return runResult{}, err
+	}
+	w.board.observedSize(used)
+	if !found {
+		budget, err := w.workBudget(used)
 		if err != nil {
 			return runResult{}, err
 		}
-	} else {
-		task, deadline, retry, err := w.claim(ctx, api)
+		if budget == 0 {
+			if err := w.reserve(taskOverhead+1, used); err != nil {
+				return runResult{}, err
+			}
+			// Capacity is reserved for another local slot.
+			return runResult{Status: "no_task", RetryAfter: 5}, nil
+		}
+		task, deadline, retry, err := w.claim(ctx, api, budget)
 		if err != nil {
 			return runResult{}, err
 		}
 		if task.Check.ID == "" {
+			// Either slot may use an idle interval, but allow a single image
+			// consumer (including long-poll) per worker.
+			if budget > imageOutputReserve && (w.node.canStart("preview") || w.node.canStart("heif")) && w.imageMu.TryLock() {
+				completed, err := w.runGalleryImage(ctx, api, used, budget-imageOutputReserve)
+				w.imageMu.Unlock()
+				if err != nil {
+					return runResult{}, err
+				}
+				if completed {
+					return runResult{Status: "gallery_image_recorded"}, nil
+				}
+				if w.c.GalleryWaitSeconds > 0 {
+					retry = min(retry, time.Second)
+				}
+			}
 			return runResult{Status: "no_task", RetryAfter: int(retry.Seconds())}, nil
+		}
+		traceFrom(ctx).startLease(task)
+		if err := w.admit(task, true); err != nil {
+			return runResult{}, w.decline(ctx, api, task, err)
 		}
 		var old checkReport
 		previous, err := readState(w.root, filepath.Join(task.Check.ID, "latest-report.json"), &old)
@@ -311,16 +417,40 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	}
 	defer dir.Close()
 	if err := w.reserveInputs(dir, active.Task, used); err != nil {
-		return runResult{}, err
+		return w.onAdmissionError(checkpoint, err)
 	}
-	release, err := w.reserveSharedTask(active.Task)
+	release, err := w.reserveTask(active.Task, used)
 	if err != nil {
-		return runResult{}, err
+		return w.onAdmissionError(checkpoint, err)
 	}
 	defer release()
-	report, err := w.inspectCheck(ctx, api, active, dir, expires)
+	// Recheck before renewing. An unsupported profile or exhausted memory
+	// must not leave a recovering slot renewing indefinitely.
+	if err := w.admit(active.Task, false); err != nil {
+		result := w.decline(ctx, api, active.Task, err)
+		if codeOf(result) == "yield_unconfirmed" {
+			return runResult{}, result
+		}
+		if rm := w.root.Remove(checkpoint); rm != nil {
+			return runResult{}, rm
+		}
+		return runResult{}, result
+	}
+	if found {
+		expires, err = api.renew(ctx, active.Task)
+		if err != nil && codeOf(err) == "media_check_lease_lost" {
+			if err := w.root.Remove(checkpoint); err != nil {
+				return runResult{}, err
+			}
+			return runResult{Status: "previous_attempt_expired", CheckID: active.Task.Check.ID}, nil
+		}
+		if err != nil {
+			return runResult{}, err
+		}
+	}
+	report, err := w.inspectCheck(assignBackend(ctx, active.Task), api, active, dir, expires)
 	if err != nil {
-		return runResult{}, err
+		return w.onAdmissionError(checkpoint, err)
 	}
 	if err := writeState(dir, "report.json", report); err != nil {
 		return runResult{}, err

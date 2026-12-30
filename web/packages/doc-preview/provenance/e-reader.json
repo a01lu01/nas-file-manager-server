@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/Alpaq92/JSDoc",
+  "commit": "821695a884e0c0bb8592a635d9524bb3e116cd67",
+  "license": "0BSD",
+  "originalSha256": "1480cd409c36b0e8890509516ff6909dffd73a825211e821e1e09b880fc635db",
+  "generatedSha256": "0b6958308dc93d3644be8efadcbc4aefa80831ed39c5e9591a5548440ecae7a0",
+  "generatorSha256": "38c9b31364d0c4f192deb31c372181323de162c09c52e4af0d126068541008d8",
+  "patchSha256": "a9ddebd550a48cfc37f4990e49b5b8997ad52a8feaf3db4bb2ae4a9b0ea09f11",
+  "changes": [
+    "No HTML API or story HTML generation",
+    "One image extraction shared with model",
+    "PAPX table membership/depth",
+    "Preserve cell paragraph properties and row-mark text"
+  ]
+}

@@ -16,7 +16,8 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0-dev"
+VERSION = "0.3.3"
+BUILD_NUMBER = "1"
 
 
 def command(arguments, cwd=ROOT, env=None):
@@ -98,6 +99,22 @@ def licenses(go, source, env):
                 destination = name.replace("/", "_") + "@" + version + "/" + path.name
                 contents[destination] = path.read_bytes()
                 names.append(destination)
+        # This pinned module ships its Apache-2.0 notices in source headers
+        # only. Keep the distinct upstream notices and the full license text
+        # from its parent module. Stop on a changed version or unfamiliar header.
+        if not names and (name, version) == ("github.com/richardlehane/msoleps", "v1.0.1"):
+            headers = set()
+            for file in Path(directory).rglob("*.go"):
+                if not file.name.endswith("_test.go"):
+                    header = file.read_text(encoding="utf-8").split("\n\n", 1)[0]
+                    if not header.startswith("// Copyright") or "Apache License, Version 2.0" not in header:
+                        raise RuntimeError("Unexpected msoleps notice in " + file.name)
+                    headers.add(header)
+            license_text = contents["github.com_richardlehane_mscfb@v1.0.4/LICENSE.txt"]
+            if headers and b"Version 2.0, January 2004" in license_text:
+                destination = name.replace("/", "_") + "@" + version + "/LICENSE.txt"
+                contents[destination] = ("\n\n".join(sorted(headers)) + "\n\n").encode() + license_text
+                names.append(destination)
         if not names:
             raise RuntimeError("Missing dependency license for " + name)
         modules.append({"module": name, "version": version, "notices": names})
@@ -118,11 +135,27 @@ def verify_elf(binary, arch):
             raise RuntimeError("The service requires a dynamic loader")
 
 
+def bundle_image_defaults(image_tag):
+    """Bind each bundled installation template to the actual built image."""
+    templates = {}
+    for name in ("compose.yaml", "compose.nas-web.yaml", "compose.ugos.example.yaml", ".env.example"):
+        source = (ROOT / name).read_text()
+        if name == ".env.example":
+            expression = r"^(NFM_IMAGE=)[^\r\n]+"
+        else:
+            expression = r"^( *image: \$\{NFM_IMAGE:-)[^}\r\n]+(?=\})"
+        result, count = re.subn(expression, lambda match: match[1] + image_tag, source, flags=re.MULTILINE)
+        if count != 1:
+            raise RuntimeError("Unexpected default image template in " + name)
+        templates[name] = result.encode()
+    return templates
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--go", default=os.environ.get("GO_BIN", "go"))
-    parser.add_argument("--variant", default="")
+    parser.add_argument("--variant", default="build" + BUILD_NUMBER)
     args = parser.parse_args()
     if args.variant and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args.variant):
         raise RuntimeError("Invalid artifact variant")
@@ -165,7 +198,11 @@ def main():
             reused = record.get("inputs") == cache_key and record.get("sha256") == digest(binary_path.read_bytes())
         if not reused:
             built = source / "nfm-server"
-            flags = "-s -w -X github.com/a01lu01/nas-file-manager-server/internal/server.BuildRevision=" + revision
+            flags = (
+                "-s -w"
+                " -X github.com/a01lu01/nas-file-manager-server/internal/server.BuildRevision=" + revision +
+                " -X github.com/a01lu01/nas-file-manager-server/internal/server.BuildNumber=" + BUILD_NUMBER
+            )
             subprocess.run([args.go, "build", "-trimpath", "-buildvcs=false", "-ldflags=" + flags,
                             "-o", str(built), "./cmd/nfm-server"], cwd=source, env=env, check=True)
             binary = built.read_bytes()
@@ -195,6 +232,7 @@ def main():
                         "Labels": {"org.opencontainers.image.title": "NFM Server",
                                    "org.opencontainers.image.source": "https://github.com/a01lu01/nas-file-manager-server",
                                    "org.opencontainers.image.version": VERSION,
+                                   "cc.skyloong.nfm.build": BUILD_NUMBER,
                                    "org.opencontainers.image.revision": revision}},
              "rootfs": {"type": "layers", "diff_ids": ["sha256:" + diff_id]},
              "history": [{"created": created, "created_by": "NFM static service release"}]}
@@ -206,20 +244,45 @@ def main():
                              ("manifest.json", json_bytes(manifest), 0o644, 0, 0),
                              (diff_id + "/layer.tar", layer, 0o644, 0, 0)], epoch)
     image_name = "nfm-server-" + release_name + "-" + platform + "-image.tar"
-    record = {"version": VERSION, "platform": platform, "image_tag": tag, "revision": revision,
+    record = {"version": VERSION, "build": BUILD_NUMBER, "platform": platform, "image_tag": tag, "revision": revision,
               "source_sha256": source_hash, "source_files": {name: digest(data) for name, data in files.items()},
               "toolchain": go_version, "binary_bytes": len(binary), "binary_sha256": digest(binary),
               "image_bytes": len(image_bytes), "image_sha256": digest(image_bytes),
               "container_runtime_validation": "pending", "nas_permission_validation": "pending"}
     bundle_files = {image_name: image_bytes, "artifact.json": json.dumps(record, ensure_ascii=False, indent=2).encode() + b"\n",
-                    "compose.yaml": (ROOT / "compose.yaml").read_bytes(),
-                    "compose.nas-web.yaml": (ROOT / "compose.nas-web.yaml").read_bytes(),
+                    "compose.api-root.example.yaml": (ROOT / "compose.api-root.example.yaml").read_bytes(),
                     "compose.upload-delegation.example.yaml": (ROOT / "compose.upload-delegation.example.yaml").read_bytes(),
-                    ".env.example": (ROOT / ".env.example").read_bytes(),
+                    "backup_restore.py": (ROOT / "scripts/backup_restore.py").read_bytes(),
+                    "backup-and-restore.md": (ROOT / "docs/backup-and-restore.md").read_bytes(),
+                    "compact_compose.py": (ROOT / "scripts/compact_compose.py").read_bytes(),
+                    "compose-compaction.md": (ROOT / "docs/compose-compaction.md").read_bytes(),
                     "config/config.example.json": (ROOT / "configs/config.example.json").read_bytes(),
                     "config/nas-web.example.json": (ROOT / "configs/nas-web.example.json").read_bytes(),
                     "config/nas-upload-delegation.example.json": (ROOT / "configs/nas-upload-delegation.example.json").read_bytes(),
                     "native-client-and-upload-delegation.md": (ROOT / "docs/native-client-and-upload-delegation.md").read_bytes(),
+                    "setup_watch_access.py": (ROOT / "scripts/setup_watch_access.py").read_bytes(),
+                    "synology-access.md": (ROOT / "docs/synology-access.md").read_bytes(),
+                    "0.3.3-server-handoff.md": (ROOT / "docs/0.3.3-server-handoff.md").read_bytes(),
+                    "0.3.2-server-handoff.md": (ROOT / "docs/0.3.2-server-handoff.md").read_bytes(),
+                    "0.3.1-server-handoff.md": (ROOT / "docs/0.3.1-server-handoff.md").read_bytes(),
+                    "ugos_shares.py": (ROOT / "scripts/ugos_shares.py").read_bytes(),
+                    "0.3.0-server-handoff.md": (ROOT / "docs/0.3.0-server-handoff.md").read_bytes(),
+                    "0.2.8-smtp.md": (ROOT / "docs/0.2.8-smtp.md").read_bytes(),
+                    "config/nas-watch.example.json": (ROOT / "configs/nas-watch.example.json").read_bytes(),
+                    "nfm_restart_agent.py": (ROOT / "scripts/nfm_restart_agent.py").read_bytes(),
+                    "nfm-server-restart.service": (ROOT / "deploy/nfm-server-restart.service").read_bytes(),
+                    "0.2.4-api-center.md": (ROOT / "docs/0.2.4-api-center.md").read_bytes(),
+                    "0.2.3-watch-plan.md": (ROOT / "docs/0.2.3-watch-plan.md").read_bytes(),
+                    "0.2.2-media.md": (ROOT / "docs/0.2.2-media.md").read_bytes(),
+                    "0.2.1-recording-association.md": (ROOT / "docs/0.2.1-recording-association.md").read_bytes(),
+                    "storage-watches.md": (ROOT / "docs/storage-watches.md").read_bytes(),
+                    "all-in-one.md": (ROOT / "docs/all-in-one.md").read_bytes(),
+                    "compose.media-worker.example.yaml": (ROOT / "compose.media-worker.example.yaml").read_bytes(),
+                    "deploy/Dockerfile.media-worker-release": (ROOT / "deploy/Dockerfile.media-worker-release").read_bytes(),
+                    "deploy/media-worker-managed.json": (ROOT / "deploy/media-worker-managed.json").read_bytes(),
+                    "media-center-build6.md": (ROOT / "docs/media-center-build6.md").read_bytes(),
+                    "media-worker-node-draft.md": (ROOT / "docs/media-worker-node-draft.md").read_bytes(),
+                    "apply_storage_watches.py": (ROOT / "scripts/apply_storage_watches.py").read_bytes(),
                     "file-monitoring.md": (ROOT / "docs/file-monitoring.md").read_bytes(),
                     "video-mapping.md": (ROOT / "docs/video-mapping.md").read_bytes(),
                     "media-verification-api.md": (ROOT / "docs/media-verification-api.md").read_bytes(),
@@ -229,9 +292,16 @@ def main():
                     "config/upload-events.example.json": (ROOT / "configs/upload-events.example.json").read_bytes(),
                     "nginx-dsm.nfm-server-dev.conf.example": (ROOT / "deploy/nginx-dsm.nfm-server-dev.conf.example").read_bytes(),
                     "deployment.md": (ROOT / "docs/deployment.md").read_bytes(),
+                    "app-next-server-handoff.md": (ROOT / "docs/app-next-server-handoff.md").read_bytes(),
                     "api.md": (ROOT / "docs/api-reference.md").read_bytes(),
+                    "oa-integration-0.3.3.md": (ROOT / "docs/oa-integration-0.3.3.md").read_bytes(),
+                    "oa-integration-0.3.2.md": (ROOT / "docs/oa-integration-0.3.2.md").read_bytes(),
+                    "oa-integration-0.3.1.md": (ROOT / "docs/oa-integration-0.3.1.md").read_bytes(),
+                    "oa-integration-0.3.0.md": (ROOT / "docs/oa-integration-0.3.0.md").read_bytes(),
+                    "oa-integration-0.2.6.md": (ROOT / "docs/oa-integration-0.2.6.md").read_bytes(),
                     "nas-user-web-preview.md": (ROOT / "docs/nas-user-web-preview.md").read_bytes(),
                     "openapi.json": (ROOT / "internal/server/openapi.json").read_bytes()}
+    bundle_files.update(bundle_image_defaults(tag))
     bundle_files.update({"licenses/" + name: data for name, data in notices.items()})
     checksums = "".join(digest(data) + "  " + name + "\n" for name, data in sorted(bundle_files.items()))
     bundle_files["SHA256SUMS"] = checksums.encode()

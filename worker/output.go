@@ -73,11 +73,14 @@ func (c *apiClient) sendOutputChunk(ctx context.Context, task lease, endpoint st
 }
 
 func (w *workArea) uploadAndReadBack(ctx context.Context, api *apiClient, task lease, local *os.File, size int64, digest string, buffer []byte) (evidence, error) {
+	stage(ctx, "wait_transfer")
 	release, slotErr := w.transferSlot(ctx)
 	if slotErr != nil {
 		return evidence{}, slotErr
 	}
 	defer release()
+	stage(ctx, "upload")
+	traceFrom(ctx).update(func(a *activity) { a.Output = size })
 	expected := uploadDraft{Size: size, SHA256: digest}
 	body, err := json.Marshal(struct {
 		Size   int64  `json:"size_bytes"`
@@ -90,6 +93,7 @@ func (w *workArea) uploadAndReadBack(ctx context.Context, api *apiClient, task l
 	if err != nil {
 		return evidence{}, err
 	}
+	progress(ctx, out.Offset, size)
 	for out.Offset < size {
 		if _, err := w.free(); err != nil {
 			return evidence{}, err
@@ -103,6 +107,7 @@ func (w *workArea) uploadAndReadBack(ctx context.Context, api *apiClient, task l
 		if err != nil {
 			return evidence{}, err
 		}
+		progress(ctx, out.Offset, size)
 		interval := time.Second * time.Duration(len(block)) / time.Duration(w.c.Rate)
 		if err := pause(ctx, max(0, interval-time.Since(started))); err != nil {
 			return evidence{}, err
@@ -113,6 +118,8 @@ func (w *workArea) uploadAndReadBack(ctx context.Context, api *apiClient, task l
 	}
 	read := inputDescriptor{Bytes: size, Version: out.Version, MediaType: "video/mp4"}
 	route := checksPath + "/" + task.Check.ID + "/output/content"
+	stage(ctx, "readback")
+	progress(ctx, 0, size)
 	sum := sha256.New()
 	for offset := int64(0); offset < size; {
 		started := time.Now()
@@ -131,6 +138,7 @@ func (w *workArea) uploadAndReadBack(ctx context.Context, api *apiClient, task l
 		}
 		sum.Write(block)
 		offset += int64(len(block))
+		progress(ctx, offset, size)
 		interval := time.Second * time.Duration(len(block)) / time.Duration(w.c.Rate)
 		if err := pause(ctx, max(0, interval-time.Since(started))); err != nil {
 			return evidence{}, err

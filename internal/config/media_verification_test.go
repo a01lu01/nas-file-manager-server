@@ -11,10 +11,22 @@ func TestMediaVerificationPolicyRequiresSeparateScopedWorker(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	cfg.MediaVerification.ReviewMailTo = "review@example.invalid"
+	if cfg.Validate() == nil {
+		t.Fatal("review mail without transport accepted")
+	}
+	cfg.SMTP = &SMTP{Address: "smtp.example.invalid:465", From: "sender@example.invalid", ImplicitTLS: true}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("review mail depends on account provisioning: %v", err)
+	}
 	snapshot := cfg.Snapshot()
 	snapshot.MediaVerification.Workers[0].RootIDs[0] = "outside"
 	if cfg.MediaVerification.Workers[0].RootIDs[0] != "test" {
 		t.Fatal("shared policy mutation")
+	}
+	snapshot.SMTP.From = "mutated@example.invalid"
+	if cfg.SMTP.From != "sender@example.invalid" {
+		t.Fatal("shared transport mutation")
 	}
 	for _, change := range []func(*Config){
 		func(value *Config) { value.FileMonitoring = nil },

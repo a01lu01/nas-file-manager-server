@@ -21,8 +21,9 @@ func imageShareType(name string) string {
 	return ""
 }
 
-func imageTarget(root *files.Root, name, version string) (store.SharedImage, string) {
-	if imageShareType(name) == "" {
+func imageTarget(root *files.Root, name, version, kind string) (store.SharedImage, string) {
+	if kind != "file" && (kind == "image" && imageShareType(name) == "" ||
+		kind == "office" && officeShareType(name) == "") {
 		return store.SharedImage{}, "unsupported_file_type"
 	}
 	file, info, err := root.OpenRegular(name)
@@ -33,19 +34,18 @@ func imageTarget(root *files.Root, name, version string) (store.SharedImage, str
 	if info.Version != version {
 		return store.SharedImage{}, "precondition_failed"
 	}
-	if info.Size <= 0 || info.Identity == "" {
+	if kind != "file" && info.Size <= 0 || info.Identity == "" {
 		return store.SharedImage{}, "unsupported_file_type"
 	}
-	return store.SharedImage{RootID: root.Config.ID, ReadRevision: root.Revision, ReadIdentity: info.Identity, Path: name, Version: info.Version}, ""
+	return store.SharedImage{RootID: root.Config.ID, ReadRevision: root.Revision, ReadIdentity: info.Identity, Path: name, Version: info.Version, Kind: kind}, ""
 }
 
-func (s *Server) imageShareView(share store.ImageShare) videoShareView {
-	link := strings.TrimRight(s.config.ShareEndpoint(), "/") + "/s/" + s.signVideoToken("image-share", share.ID)
-	return videoShareView{ID: share.ID, URL: link, ExpiresMS: share.ExpiresMS}
+func (s *Server) imageShareView(ctx context.Context, share store.ImageShare) videoShareView {
+	return s.buildShareView(ctx, "image-share", share.ID, share.ExpiresMS)
 }
 
-func (s *Server) handleImageShare(w http.ResponseWriter, r *http.Request, ctx context.Context, auth requestAuth, root *files.Root, name, version string) {
-	target, code := imageTarget(root, name, version)
+func (s *Server) handleDirectFileShare(w http.ResponseWriter, r *http.Request, ctx context.Context, auth requestAuth, root *files.Root, name, version, kind string, now time.Time, expires int64, creation store.ShareCreation) {
+	target, code := imageTarget(root, name, version, kind)
 	if code != "" {
 		fail(w, r, code)
 		return
@@ -54,12 +54,11 @@ func (s *Server) handleImageShare(w http.ResponseWriter, r *http.Request, ctx co
 		fail(w, r, "permission_denied")
 		return
 	}
-	now := time.Now()
 	if r.Method == http.MethodGet {
 		share, err := s.store.ActiveImageShare(ctx, auth.principal.ID, target, now.UnixMilli())
-		result := fileShareOptions{Kind: "image"}
+		result := fileShareOptions{Kind: kind}
 		if err == nil {
-			view := s.imageShareView(share)
+			view := s.imageShareView(ctx, share)
 			result.Share = &view
 		} else if !errors.Is(err, store.ErrNotFound) {
 			fail(w, r, "storage_failure")
@@ -68,16 +67,16 @@ func (s *Server) handleImageShare(w http.ResponseWriter, r *http.Request, ctx co
 		send(w, http.StatusOK, result)
 		return
 	}
-	share, created, err := s.store.CreateImageShare(ctx, auth.principal.ID, target, now.UnixMilli(), now.Add(defaultVideoShareLifetime).UnixMilli())
+	share, created, err := s.store.CreateImageShare(ctx, auth.principal.ID, target, now.UnixMilli(), expires, creation)
 	if err != nil {
-		fail(w, r, "storage_failure")
+		shareCreationFailure(w, r, err, creation)
 		return
 	}
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.imageShareView(share), Kind: "image"})
+	s.sendFileShare(w, r, status, fileShareResult{videoShareView: s.imageShareView(ctx, share), Kind: kind, Reused: !created}, creation)
 }
 
 func (s *Server) revokeImageShare(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +91,7 @@ func (s *Server) revokeImageShare(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	auth, _, ok := s.fileSharingAccess(w, r, input.Root, "image")
+	auth, _, ok := s.fileSharingAccess(w, r, input.Root)
 	if !ok {
 		return
 	}
@@ -105,8 +104,8 @@ func (s *Server) revokeImageShare(w http.ResponseWriter, r *http.Request) {
 
 var publicImagePage = template.Must(template.New("image").Parse(`<!doctype html>
 <html lang="{{.Language}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{.Title}}</title><style>` + publicShareStyles + `</style></head>
-<body><main class="share-page"><h1>{{.Title}}</h1><img class="page-image" src="{{.Source}}" alt="{{.Title}}"></main></body></html>`))
+<title>{{.Title}}</title>` + shareCardHead + `<style>` + publicShareStyles + `</style></head>
+<body><main class="share-page"><h1>{{.Title}}</h1>{{if .Source}}<img class="page-image" src="{{.Source}}" alt="{{.Title}}">{{end}}{{if .DownloadURL}}<a class="share-button share-download" href="{{.DownloadURL}}">{{.DownloadLabel}}</a>{{end}}</main></body></html>`))
 
 func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id string, stream bool) {
 	if !validVideoToken(id, 32) {
@@ -136,6 +135,18 @@ func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	mediaType := imageShareType(share.Path)
+	office := share.Kind == "office"
+	generic := share.Kind == "file"
+	if generic {
+		mediaType = "application/octet-stream"
+		if stream && r.URL.Query().Get("download") != "1" {
+			fail(w, r, "not_found")
+			return
+		}
+	}
+	if office {
+		mediaType = officeShareType(share.Path)
+	}
 	if mediaType == "" {
 		fail(w, r, "not_found")
 		return
@@ -161,12 +172,17 @@ func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	defer file.Close()
-	if info.Version != share.Version || info.Identity != share.ReadIdentity || info.Size <= 0 {
+	if info.Version != share.Version || info.Identity != share.ReadIdentity || !generic && info.Size <= 0 {
 		fail(w, r, "not_found")
 		return
 	}
 	if !timer.Stop() || ctx.Err() != nil {
 		fail(w, r, "timeout")
+		return
+	}
+	if !stream && office {
+		source := s.shareRoute("/image-content/" + r.PathValue("token"))
+		s.renderOfficeShare(w, r, ctx, share.ID, source, path.Base(share.Path))
 		return
 	}
 	if !stream {
@@ -176,11 +192,31 @@ func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id stri
 		if r.Method != http.MethodHead {
 			page := playbackText(r.Header.Get("Accept-Language"))
 			page.Title = path.Base(share.Path)
-			page.Source = s.shareRoute("/image-content/" + r.PathValue("token"))
+			page.Card = s.shareCard(ctx, page.Language, "image-share", share.ID, page.Title)
+			source := s.shareRoute("/image-content/" + r.PathValue("token"))
+			if !generic {
+				page.Source = source
+			}
+			page.DownloadURL, page.DownloadLabel = s.shareDownloadURL(ctx, id, source), shareDownloadLabel(page.Language)
 			_ = publicImagePage.Execute(w, page)
 		}
 		return
 	}
+	viewer, allowed := s.sharePlaybackVisitor(r, id)
+	if !allowed {
+		fail(w, r, "permission_denied")
+		return
+	}
+	if !s.checkShareDownload(w, r, id, path.Base(share.Path)) {
+		return
+	}
+	if office && r.URL.Query().Get("download") != "1" && info.Size > maxOfficeSharePreview {
+		fail(w, r, "too_large")
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w, finish := s.shareMediaWriter(ctx, w, r, id, viewer, share.ExpiresMS)
+	defer finish()
 	serveSharedBytes(w, r, ctx, file, mediaType, share.Version, share.Version, info.Size, share.ExpiresMS, func() bool {
 		_, err := s.store.GetImageShare(ctx, id, time.Now().UnixMilli())
 		_, ok := s.shareOwner(share.Owner, share.RootID)
@@ -189,8 +225,8 @@ func (s *Server) serveImageShare(w http.ResponseWriter, r *http.Request, id stri
 }
 
 func (s *Server) serveImageBytes(w http.ResponseWriter, r *http.Request) {
-	id, ok := s.videoToken("image-share", r.PathValue("token"))
-	if !ok {
+	purpose, id := s.resolveShareToken(r.Context(), r.PathValue("token"))
+	if purpose != "image-share" {
 		fail(w, r, "not_found")
 		return
 	}

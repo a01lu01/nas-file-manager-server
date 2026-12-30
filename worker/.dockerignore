@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!go.mod
+!*.go
+*_test.go
+!console/
+!console/dist/
+!console/dist/**
+!deploy/
+!deploy/container.json

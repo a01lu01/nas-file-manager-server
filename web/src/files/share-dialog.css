@@ -1,0 +1,407 @@
+/* 创建分享链接弹窗：视觉与交互对齐 App 端 NasShare.css */
+dialog:has(.share-dialog) {
+  width: min(460px, calc(100vw - 32px));
+  padding: 20px 22px 22px;
+}
+
+.share-dialog {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.share-dialog-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--admin-inset, #fafbfe);
+  min-width: 0;
+}
+
+.share-dialog-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--brand-soft);
+  color: #5661c8;
+}
+
+.share-dialog-badge.is-folder {
+  background: #fff6e6;
+  color: #b47312;
+}
+
+.share-dialog-badge.is-video {
+  background: #f3effd;
+  color: #7c5fd1;
+}
+
+.share-dialog-badge.is-image {
+  background: #ecf8f3;
+  color: #2d6a51;
+}
+
+.share-dialog-badge.is-office {
+  background: #eef4ff;
+  color: #3f6ec6;
+}
+
+.share-dialog-file-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.share-dialog-name {
+  display: flex;
+  max-width: 100%;
+  text-align: start;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #252a38;
+  line-height: 1.4;
+}
+
+.share-dialog-name-stem {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-dialog-name-ext {
+  flex-shrink: 0;
+}
+
+.share-dialog-name-expanded {
+  overflow-wrap: anywhere;
+}
+
+.share-dialog-sub {
+  font-size: 12px;
+  color: var(--admin-secondary, #687387);
+}
+
+.share-dialog-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--admin-secondary, #687387);
+}
+
+.share-dialog-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--admin-secondary, #687387);
+  font-size: 13px;
+  margin: 4px 0;
+}
+
+/* 视频多版本选择卡片（Web 独有能力，规范分区样式） */
+.share-dialog-section {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--admin-inset, #fafbfe);
+}
+
+.share-dialog-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--admin-secondary, #687387);
+}
+
+.share-dialog-versions {
+  display: grid;
+  gap: 6px;
+}
+
+.share-dialog-version {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border: 1px solid #dde2ec;
+  border-radius: 9px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.45;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.share-dialog-version.is-selected {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.share-dialog-version input[type='radio'] {
+  margin-top: 2px;
+  accent-color: var(--brand);
+  flex-shrink: 0;
+}
+
+.share-dialog-version span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.share-dialog-version small {
+  display: block;
+  margin-top: 2px;
+  color: var(--admin-secondary, #687387);
+  font-size: 12px;
+}
+
+/* 规则表单 */
+.share-dialog-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.share-dialog-field {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #3a4258;
+  min-width: 0;
+}
+
+.share-dialog-segments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f0f2f8;
+  border: 1px solid #e3e7f0;
+}
+
+.share-dialog-segments button {
+  min-height: 36px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: #545d72;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.share-dialog-segments button[aria-pressed='true'] {
+  background: #fff;
+  color: #3843a8;
+  box-shadow: 0 1px 3px rgba(34, 42, 68, 0.12);
+}
+
+.share-dialog-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.share-dialog-select-wrap select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 34px 8px 12px;
+  border: 1px solid #d8deeb;
+  border-radius: 10px;
+  background: #fff;
+  color: #252a38;
+  font-size: 13.5px;
+  appearance: none;
+}
+
+.share-dialog-select-wrap svg {
+  position: absolute;
+  right: 11px;
+  color: #6b7385;
+  pointer-events: none;
+}
+
+.share-dialog-field input[type='datetime-local'],
+.share-dialog-passcode-wrap input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #d8deeb;
+  border-radius: 10px;
+  background: #fff;
+  color: #252a38;
+  font-size: 13.5px;
+}
+
+.share-dialog-passcode-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.share-dialog-passcode-wrap input {
+  padding-right: 42px;
+}
+
+.share-dialog-passcode-toggle {
+  position: absolute;
+  right: 4px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+
+.share-dialog-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--admin-inset, #fafbfe);
+}
+
+.share-dialog-switch-row .admin-option {
+  width: 100%;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 结果态 */
+.share-dialog-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.share-dialog-url {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid #cdd3f5;
+  background: #f1f3fe;
+  color: #3b46b2;
+}
+
+.share-dialog-url svg {
+  flex-shrink: 0;
+}
+
+.share-dialog-url input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #2f3896;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.share-dialog-url input:focus {
+  outline: none;
+}
+
+.share-dialog-rules {
+  margin: 0;
+  display: grid;
+}
+
+.share-dialog-rules > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.share-dialog-rules > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.share-dialog-rules dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--admin-secondary, #687387);
+  flex-shrink: 0;
+}
+
+.share-dialog-rules dd {
+  margin: 0;
+  font-weight: 550;
+  color: #252a38;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-dialog-result-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.share-dialog-actions {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.share-dialog-actions > button,
+.share-dialog-actions > a {
+  flex: 1 0 auto;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.share-dialog-actions > .button.is-copied {
+  background: #ecf8f3;
+  border-color: #b7e2ce;
+  color: #2d6a51;
+}
+
+.share-dialog-revoke-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff1f2;
+  border: 1px solid #f4cfd3;
+  color: #9c3843;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+@media (max-width: 420px) {
+  .share-dialog-segments {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

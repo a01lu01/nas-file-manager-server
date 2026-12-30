@@ -10,26 +10,34 @@ import (
 const gibibyte = 1 << 30
 
 type settings struct {
-	Mount            string                     `json:"work_mount"`
-	Directory        string                     `json:"work_directory"`
-	Quota            int64                      `json:"work_quota_bytes"`
-	FreeReserve      int64                      `json:"disk_reserve_bytes"`
-	RangeBytes       int                        `json:"range_bytes"`
-	Rate             int64                      `json:"rate_bytes_per_second"`
-	FFmpeg           string                     `json:"ffmpeg"`
-	FFprobe          string                     `json:"ffprobe"`
-	ToolVersion      string                     `json:"tool_version"`
-	CPUList          string                     `json:"cpu_list"`
-	Threads          int                        `json:"decode_threads"`
-	DecodeLimitS     int                        `json:"decode_timeout_seconds"`
-	EncodingProfiles map[string]encodingProfile `json:"encoding_profiles,omitempty"`
-	Shared           *resourceSettings          `json:"shared_resources,omitempty"`
-	toolGroup        *os.File
+	NodeProtocol       string                     `json:"node_protocol,omitempty"`
+	Slots              int                        `json:"max_slots,omitempty"`
+	MemoryReserve      int64                      `json:"memory_reserve_bytes,omitempty"`
+	Container          bool                       `json:"container,omitempty"`
+	CacheHours         int                        `json:"completed_cache_hours"`
+	GalleryWaitSeconds int                        `json:"gallery_wait_seconds,omitempty"`
+	Mount              string                     `json:"work_mount"`
+	Directory          string                     `json:"work_directory"`
+	Quota              int64                      `json:"work_quota_bytes"`
+	FreeReserve        int64                      `json:"disk_reserve_bytes"`
+	RangeBytes         int                        `json:"range_bytes"`
+	Rate               int64                      `json:"rate_bytes_per_second"`
+	FFmpeg             string                     `json:"ffmpeg"`
+	HEIFFmpeg          string                     `json:"heif_ffmpeg,omitempty"`
+	FFprobe            string                     `json:"ffprobe"`
+	ToolVersion        string                     `json:"tool_version"`
+	CPUList            string                     `json:"cpu_list"`
+	Threads            int                        `json:"decode_threads"`
+	DecodeLimitS       int                        `json:"decode_timeout_seconds"`
+	EncodingProfiles   map[string]encodingProfile `json:"encoding_profiles,omitempty"`
+	Shared             *resourceSettings          `json:"shared_resources,omitempty"`
+	toolGroup          *os.File
+	progressSink       *encodeProgress
 }
 
 func readSettings(path string) (settings, error) {
 	c := settings{
-		Mount: "/data", Directory: "/data/nfm-media-worker/work",
+		CacheHours: 24, Mount: "/data", Directory: "/data/nfm-media-worker/work",
 		Quota: 128 * gibibyte, FreeReserve: 20 * gibibyte, RangeBytes: 4 << 20, Rate: 24 << 20,
 		FFmpeg: "/usr/bin/ffmpeg", FFprobe: "/usr/bin/ffprobe", DecodeLimitS: 4 * 60 * 60,
 	}
@@ -41,19 +49,36 @@ func readSettings(path string) (settings, error) {
 	if err := decodeLimited(f, &c); err != nil {
 		return c, fault("config_invalid")
 	}
+	if c.NodeProtocol != "" && c.NodeProtocol != "legacy" && c.NodeProtocol != "observe" && c.NodeProtocol != "managed" || c.Slots < 0 || c.Slots > 2 || c.Slots == 2 && c.Shared == nil || c.MemoryReserve < 0 || c.MemoryReserve > 1024*gibibyte {
+		return c, fault("config_invalid")
+	}
 	if c.Shared != nil {
 		if err := c.Shared.configure(&c); err != nil {
 			return c, err
 		}
 	}
+	if c.Container && c.ToolVersion == "image" {
+		versions := strings.Fields(kernelText("/usr/share/nfm-media/tool-versions"))
+		if len(versions) != 3 {
+			return c, fault("container_tools_invalid")
+		}
+		c.ToolVersion = versions[0]
+	}
+	if err := c.resolveCPU(localLimits()); err != nil {
+		return c, err
+	}
 	cpus, ok := cpuCount(c.CPUList)
 	if !filepath.IsAbs(c.Mount) || c.Mount == "/" || filepath.Clean(c.Mount) != c.Mount ||
 		!filepath.IsAbs(c.Directory) || filepath.Clean(c.Directory) != c.Directory ||
 		!strings.HasPrefix(c.Directory, c.Mount+"/") || !filepath.IsAbs(c.FFprobe) ||
+		c.HEIFFmpeg != "" && !filepath.IsAbs(c.HEIFFmpeg) ||
 		!filepath.IsAbs(c.FFmpeg) || len(c.ToolVersion) < 5 || len(c.ToolVersion) > 80 ||
 		!ok || c.Threads < 1 || c.Threads > cpus || c.DecodeLimitS < 30 || c.DecodeLimitS > 24*60*60 ||
 		c.RangeBytes < 256<<10 || c.RangeBytes > maxRange ||
 		c.Rate < 1<<20 || c.Rate > 256<<20 || c.Quota <= 0 || c.Quota > 4*1024*gibibyte || c.FreeReserve < gibibyte {
+		return c, fault("config_invalid")
+	}
+	if c.CacheHours < 0 || c.CacheHours > 8760 || c.GalleryWaitSeconds < 0 || c.GalleryWaitSeconds > 10 {
 		return c, fault("config_invalid")
 	}
 	if len(c.EncodingProfiles) > 16 {

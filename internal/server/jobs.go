@@ -14,36 +14,51 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
 	"github.com/a01lu01/nas-file-manager-server/internal/store"
 )
 
 type jobRequest struct {
-	RootID        string `json:"root_id"`
-	Source        string `json:"source_path"`
-	SourceVersion string `json:"source_version"`
-	TargetParent  string `json:"target_parent,omitempty"`
-	TargetName    string `json:"target_name,omitempty"`
+	CleanupEpoch       string         `json:"cleanup_epoch,omitempty"`
+	RootID             string         `json:"root_id"`
+	Source             string         `json:"source_path"`
+	SourceVersion      string         `json:"source_version"`
+	TargetParent       string         `json:"target_parent,omitempty"`
+	TargetName         string         `json:"target_name,omitempty"`
+	ACL                *aclJobRequest `json:"acl,omitempty"`
+	MediaID            string         `json:"media_id,omitempty"`
+	MediaVersion       string         `json:"media_version,omitempty"`
+	MediaWatchRevision string         `json:"media_watch_revision,omitempty"`
+	AutoSaveSource     bool           `json:"auto_save_source,omitempty"`
+	MediaPlacement     string         `json:"media_placement,omitempty"`
+	VideoID            string         `json:"video_id,omitempty"`
+	RetainHours        int            `json:"retain_hours,omitempty"`
+	NotBeforeMS        int64          `json:"not_before_ms,omitempty"`
 }
 
 var errRootMappingChanged = errors.New("root_mapping_changed")
 
 type jobResult struct {
-	Phase             string `json:"phase"`
-	TargetPath        string `json:"target_path,omitempty"`
-	TargetIdentity    string `json:"target_identity,omitempty"`
-	StagedPath        string `json:"staged_path,omitempty"`
-	SourceIdentity    string `json:"source_identity,omitempty"`
-	RemainingRestored bool   `json:"remaining_restored,omitempty"`
-	Integrity         string `json:"integrity,omitempty"`
-	ActiveBytes       int64  `json:"active_bytes"`
-	ActiveSize        int64  `json:"active_size"`
-	TemporaryPath     string `json:"temporary_path,omitempty"`
-	TemporaryIdentity string `json:"temporary_identity,omitempty"`
+	MappingNeedsReview bool   `json:"mapping_needs_review,omitempty"`
+	Phase              string `json:"phase"`
+	TargetPath         string `json:"target_path,omitempty"`
+	TargetIdentity     string `json:"target_identity,omitempty"`
+	TargetVersion      string `json:"target_version,omitempty"`
+	TargetModifiedMS   int64  `json:"target_modified_ms,omitempty"`
+	StagedPath         string `json:"staged_path,omitempty"`
+	SourceIdentity     string `json:"source_identity,omitempty"`
+	RemainingRestored  bool   `json:"remaining_restored,omitempty"`
+	Integrity          string `json:"integrity,omitempty"`
+	ActiveBytes        int64  `json:"active_bytes"`
+	ActiveSize         int64  `json:"active_size"`
+	TemporaryPath      string `json:"temporary_path,omitempty"`
+	TemporaryIdentity  string `json:"temporary_identity,omitempty"`
 }
 
 func (s *Server) submitDeletion(w http.ResponseWriter, r *http.Request) { s.submitJob(w, r, "delete") }
 func (s *Server) submitCopy(w http.ResponseWriter, r *http.Request)     { s.submitJob(w, r, "copy") }
+func (s *Server) submitMove(w http.ResponseWriter, r *http.Request)     { s.submitJob(w, r, "move") }
 
 func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) {
 	auth, ok := s.authenticate(w, r)
@@ -54,12 +69,20 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 	if !decode(w, r, &request) {
 		return
 	}
+	setCallRoot(r, request.RootID)
+	setCallStage(r, "authorize")
 	definition, exists := s.definition(request.RootID)
 	if auth.principal.Kind == "worker" || !exists || definition.ReadOnly || !permitted(auth.principal, request.RootID, kind) || !permitted(auth.principal, request.RootID, "jobs") {
+		perm := kind
+		if exists && !definition.ReadOnly && permitted(auth.principal, request.RootID, kind) && !permitted(auth.principal, request.RootID, "jobs") {
+			perm = "jobs"
+		}
+		cause, hint := s.classifyRootDeny(auth, request.RootID, perm)
+		setCallPermissionDeny(r, cause, hint)
 		fail(w, r, "permission_denied")
 		return
 	}
-	if _, err := files.Path(request.Source, false); err != nil {
+	if _, err := files.Path(request.Source, false); err != nil || s.invalidMountPath(request.RootID, request.Source) {
 		fail(w, r, "invalid_path")
 		return
 	}
@@ -68,7 +91,17 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		fail(w, r, "invalid_request")
 		return
 	}
-	if kind == "copy" {
+	if kind == "move" && definition.Backend != "nas_smb" && !s.isApplicationMount(request.RootID) {
+		fail(w, r, "capability_unavailable")
+		return
+	}
+	if request.CleanupEpoch != "" || request.ACL != nil || request.MediaID != "" || request.MediaVersion != "" ||
+		request.MediaWatchRevision != "" || request.AutoSaveSource || request.MediaPlacement != "" ||
+		request.VideoID != "" || request.RetainHours != 0 || request.NotBeforeMS != 0 {
+		fail(w, r, "invalid_request")
+		return
+	}
+	if kind == "copy" || kind == "move" {
 		parent, err := files.Path(request.TargetParent, true)
 		if err != nil {
 			fail(w, r, "invalid_path")
@@ -82,7 +115,11 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request, kind string) 
 		if request.TargetName == "" {
 			request.TargetName = path.Base(request.Source)
 		}
-		if _, err := files.Path(request.TargetName, false); err != nil || strings.Contains(request.TargetName, "/") {
+		if _, err := files.Path(request.TargetName, false); err != nil || strings.Contains(request.TargetName, "/") || s.invalidMountPath(request.RootID, path.Join(parent, request.TargetName)) {
+			fail(w, r, "invalid_path")
+			return
+		}
+		if kind == "move" && !validNativeMove(request) {
 			fail(w, r, "invalid_path")
 			return
 		}
@@ -171,11 +208,24 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startJobs() {
 	s.jobContext, s.stopJobs = context.WithCancel(context.Background())
+	if len(s.config.Galleries) > 0 {
+		s.galleryQueue.requests = make(chan galleryScan, 16)
+		s.galleryQueue.status = make(map[galleryQueueKey]galleryQueueState)
+		s.jobWorkers.Go(s.galleryScanLoop)
+	}
 	s.jobWake = make(chan struct{}, s.config.ConcurrentJobs)
 	s.activeJobs = map[string]context.CancelFunc{}
 	s.rootSlots = map[string]chan struct{}{}
+	s.publicationSlots = map[string]chan struct{}{}
 	for _, root := range s.config.Roots {
 		s.rootSlots[root.ID] = make(chan struct{}, 1)
+		s.publicationSlots[root.ID] = make(chan struct{}, 1)
+	}
+	for _, m := range s.applicationMounts {
+		if m.available {
+			s.rootSlots[m.id] = s.rootSlots[m.source]
+			s.publicationSlots[m.id] = s.publicationSlots[m.source]
+		}
 	}
 	for range s.config.ConcurrentJobs {
 		s.jobWorkers.Go(s.jobLoop)
@@ -249,24 +299,40 @@ func (s *Server) executeJob(job store.Job) {
 		x.finish(ctx.Err())
 		return
 	}
-	principal, ok := s.owner(job.Owner)
-	if !ok {
-		x.finish(os.ErrPermission)
-		return
+	if job.Kind == "media_cleanup" {
+		unlock, err := s.publicationSlot(ctx, x.request.RootID)
+		if err != nil {
+			x.finish(err)
+			return
+		}
+		defer unlock()
 	}
-	var release func()
-	x.root, release, err = s.openRoot(ctx, principal, x.request.RootID)
-	if err != nil {
-		x.finish(err)
-		return
+	if x.usesAutomaticPlacementRoot() {
+		x.root = s.automaticPlacementRoot(x.request.RootID)
+		if x.root == nil {
+			x.finish(os.ErrPermission)
+			return
+		}
+	} else {
+		principal, ok := s.owner(job.Owner)
+		if !ok {
+			x.finish(os.ErrPermission)
+			return
+		}
+		var release func()
+		x.root, release, err = s.openRoot(ctx, principal, x.request.RootID)
+		if err != nil {
+			x.finish(err)
+			return
+		}
+		defer release()
 	}
-	defer release()
 	if x.root.Revision != job.RootRevision {
 		x.finish(errRootMappingChanged)
 		return
 	}
 	if err = x.check(); err == nil {
-		active, checkErr := s.store.HasActiveUpload(ctx, x.request.RootID, x.request.Source)
+		active, checkErr := s.activeLocationUpload(ctx, x.request.RootID, x.request.Source)
 		if checkErr != nil {
 			err = checkErr
 		} else if active {
@@ -279,8 +345,23 @@ func (s *Server) executeJob(job store.Job) {
 			err = x.delete()
 		case "copy":
 			err = x.copy()
+		case "move":
+			err = x.move()
+		case "acl":
+			err = x.applyNASACL()
+		case "heif_export":
+			err = x.exportHEIF()
+		case "media_place":
+			err = x.placeVerifiedEncoding()
+		case "media_cleanup":
+			err = x.cleanupMediaSource()
 		default:
 			err = files.ErrUnsupported
+		}
+	}
+	if errors.Is(err, errMediaCleanupWaiting) {
+		if err := s.store.PostponeMediaCleanup(ctx, job.ID, time.Now().Add(time.Minute).UnixMilli()); err == nil {
+			return
 		}
 	}
 	x.finish(err)
@@ -290,8 +371,7 @@ func (x *execution) check() error {
 	if err := x.ctx.Err(); err != nil {
 		return err
 	}
-	principal, ok := x.server.owner(x.job.Owner)
-	if !ok || principal.Kind == "worker" || !permitted(principal, x.request.RootID, x.job.Kind) || x.root.Config.ReadOnly {
+	if !x.usesAutomaticPlacementRoot() && !x.ownerAllowed() {
 		return os.ErrPermission
 	}
 	if time.Since(x.lastPoll) >= time.Second {
@@ -305,6 +385,25 @@ func (x *execution) check() error {
 		}
 	}
 	return nil
+}
+
+func (x *execution) ownerAllowed() bool {
+	principal, ok := x.server.owner(x.job.Owner)
+	if !ok || principal.Kind == "worker" {
+		return false
+	}
+	allowed := !x.root.Config.ReadOnly && permitted(principal, x.request.RootID, "jobs") && permitted(principal, x.request.RootID, x.job.Kind)
+	switch x.job.Kind {
+	case "acl":
+		allowed = x.request.ACL != nil && x.server.aclAllowed(principal, x.request.ACL.Actor, x.request.RootID)
+	case "heif_export":
+		allowed = x.server.mediaOperation(x.request.RootID, x.request.Source, "heif") && x.server.mediaFileWriteAllowed(principal, x.request.RootID)
+	case "media_place":
+		allowed = x.server.mediaFileWriteAllowed(principal, x.request.RootID) && permitted(principal, x.request.RootID, config.VideoManage)
+	case "media_cleanup":
+		allowed = x.server.mediaFileWriteAllowed(principal, x.request.RootID) && permitted(principal, x.request.RootID, "delete") && permitted(principal, x.request.RootID, config.VideoManage)
+	}
+	return allowed
 }
 
 func (x *execution) save(force bool) error {
@@ -329,6 +428,9 @@ func (x *execution) finish(err error) {
 	x.job.State = "succeeded"
 	if err != nil {
 		x.job.ErrorCode = files.Code(err)
+		if errors.Is(err, errACLTargetLimit) {
+			x.job.ErrorCode = "too_large"
+		}
 		x.job.State = "failed"
 		if errors.Is(err, context.Canceled) {
 			x.job.State = "stopped"
@@ -342,7 +444,7 @@ func (x *execution) finish(err error) {
 		if x.result.StagedPath != "" && !x.result.RemainingRestored {
 			x.job.State = "needs_verification"
 		}
-		if x.result.Phase == "publish_pending" {
+		if x.result.Phase == "publish_pending" || x.result.Phase == "move_pending" || x.result.Phase == "acl_change_pending" {
 			x.job.State = "needs_verification"
 		}
 		if errors.Is(err, errRootMappingChanged) {
@@ -420,7 +522,7 @@ func (x *execution) delete() (err error) {
 	if err = x.save(true); err != nil {
 		return err
 	}
-	if err = x.deleteTree(staged, 0); err != nil {
+	if err = x.deleteTree(staged, 0, before); err != nil {
 		return err
 	}
 	if err = x.root.SyncDirectory(directory); err != nil {
@@ -431,7 +533,7 @@ func (x *execution) delete() (err error) {
 	return nil
 }
 
-func (x *execution) deleteTree(name string, depth int) error {
+func (x *execution) deleteTree(name string, depth int, expected files.Info) error {
 	if strings.HasPrefix(path.Base(name), files.UploadPrefix) {
 		return files.ErrBusy
 	}
@@ -444,6 +546,13 @@ func (x *execution) deleteTree(name string, depth int) error {
 	info, err := x.root.FS.Lstat(name)
 	if err != nil {
 		return err
+	}
+	// Never adopt a replacement as the expected deletion target. A child
+	// directory's reported size can differ between SMB enumeration and stat.
+	actual := files.Describe(info)
+	if expected.Identity == "" || actual.Identity != expected.Identity || actual.Directory != expected.Directory ||
+		(depth == 0 || !actual.Directory) && actual.Version != expected.Version {
+		return files.ErrChanged
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		if err := x.root.Check(name); err != nil {
@@ -459,10 +568,21 @@ func (x *execution) deleteTree(name string, depth int) error {
 			return err
 		}
 		defer dir.Close()
+		opened, err := dir.Stat()
+		if err != nil {
+			return err
+		}
+		if files.Describe(opened).Version != actual.Version {
+			return files.ErrChanged
+		}
 		for {
 			entries, readErr := dir.ReadDir(128)
 			for _, entry := range entries {
-				if err := x.deleteTree(path.Join(name, entry.Name()), depth+1); err != nil {
+				listed, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				if err := x.deleteTree(path.Join(name, entry.Name()), depth+1, files.Describe(listed)); err != nil {
 					return err
 				}
 			}
@@ -510,7 +630,14 @@ func (x *execution) copy() error {
 	if before.Version != x.request.SourceVersion {
 		return files.ErrChanged
 	}
-	parent, err := x.root.Stat(x.request.TargetParent)
+	excluded := ""
+	if before.Directory {
+		if before.Identity == "" {
+			return files.ErrChanged
+		}
+		excluded = before.Identity
+	}
+	parent, err := x.root.StatOutside(x.request.TargetParent, excluded)
 	if err != nil {
 		return err
 	}
@@ -556,7 +683,7 @@ func (x *execution) copy() error {
 			if err := x.save(true); err != nil {
 				return err
 			}
-			if err := x.copyDirectory(x.request.Source, target, directory, 0); err != nil {
+			if err := x.copyDirectory(x.request.Source, target, directory, 0, before); err != nil {
 				return err
 			}
 			if err := x.root.SyncDirectory(x.request.TargetParent); err != nil {
@@ -606,18 +733,14 @@ func (x *execution) copy() error {
 	return os.ErrExist
 }
 
-func (x *execution) copyDirectory(source, target, temporaryDirectory string, depth int) error {
+func (x *execution) copyDirectory(source, target, temporaryDirectory string, depth int, before files.Info) error {
 	if depth > 128 {
 		return files.ErrUnsupported
 	}
 	if err := x.check(); err != nil {
 		return err
 	}
-	before, err := x.root.Stat(source)
-	if err != nil {
-		return err
-	}
-	if !before.Directory {
+	if !before.Directory || before.Identity == "" || before.Identity == x.result.TargetIdentity {
 		return files.ErrChanged
 	}
 	dir, err := x.root.FS.Open(source)
@@ -625,6 +748,13 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 		return err
 	}
 	defer dir.Close()
+	opened, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	if files.Describe(opened).Version != before.Version {
+		return files.ErrChanged
+	}
 	for {
 		entries, readErr := dir.ReadDir(128)
 		for _, entry := range entries {
@@ -634,16 +764,22 @@ func (x *execution) copyDirectory(source, target, temporaryDirectory string, dep
 			if strings.HasPrefix(entry.Name(), files.UploadPrefix) {
 				return files.ErrBusy
 			}
+			if x.server.invalidMountPath(x.request.RootID, entry.Name()) {
+				continue
+			}
 			from, to := path.Join(source, entry.Name()), path.Join(target, entry.Name())
 			info, err := x.root.Stat(from)
 			if err != nil {
 				return err
 			}
 			if info.Directory {
+				if info.Identity == x.result.TargetIdentity {
+					return files.ErrInvalidPath
+				}
 				if err := x.root.FS.Mkdir(to, 0755); err != nil {
 					return err
 				}
-				if err := x.copyDirectory(from, to, temporaryDirectory, depth+1); err != nil {
+				if err := x.copyDirectory(from, to, temporaryDirectory, depth+1, info); err != nil {
 					return err
 				}
 			} else {
@@ -693,8 +829,12 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 	if before.Version != expectedVersion {
 		return files.ErrChanged
 	}
+	return x.copyToTemporary(input, target, before.Size, func() error { return files.Changed(before, input) })
+}
+
+func (x *execution) copyToTemporary(input io.Reader, target string, size int64, checkInput func() error) (err error) {
 	x.result.ActiveBytes = 0
-	x.result.ActiveSize = before.Size
+	x.result.ActiveSize = size
 	x.result.TemporaryPath = target
 	x.result.TemporaryIdentity = ""
 	output, err := x.root.FS.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -724,7 +864,7 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 		}
 		n, readErr := input.Read(buffer)
 		if n > 0 {
-			if copied+int64(n) > before.Size {
+			if copied+int64(n) > size {
 				return files.ErrChanged
 			}
 			written, writeErr := output.Write(buffer[:n])
@@ -747,10 +887,10 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 			return readErr
 		}
 	}
-	if copied != before.Size {
+	if copied != size {
 		return files.ErrChanged
 	}
-	if err = files.Changed(before, input); err != nil {
+	if err = checkInput(); err != nil {
 		return err
 	}
 	if err = output.Sync(); err != nil {
@@ -763,7 +903,7 @@ func (x *execution) copyFile(source, target, expectedVersion string) (err error)
 }
 
 func (x *execution) cleanupTemporary(name string) {
-	if !x.root.Remote {
+	if !x.root.Remote && !x.usesAutomaticPlacementRoot() {
 		x.root.FS.Remove(name)
 		return
 	}
@@ -796,7 +936,7 @@ func (x *execution) deleteRemote() error {
 	if err = x.save(true); err != nil {
 		return err
 	}
-	if err = x.deleteTree(x.request.Source, 0); err != nil {
+	if err = x.deleteTree(x.request.Source, 0, before); err != nil {
 		return err
 	}
 	x.result.Phase = "deleted"

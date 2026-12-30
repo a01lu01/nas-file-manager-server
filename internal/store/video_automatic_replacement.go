@@ -33,10 +33,13 @@ func scanAutomaticRemoval(row scanner) (AutomaticRemoval, error) {
 	return removal, err
 }
 
-func rememberAutomaticRemoval(ctx context.Context, tx *sql.Tx, change MonitorChange, rules *config.VideoRegistration) error {
-	removed := change.Kind == "removed" ||
+func isRemoval(change MonitorChange) bool {
+	return change.Kind == "removed" ||
 		(change.Kind == "path_changed" && change.Reason == "unpaired_move" && change.NewPath == "")
-	if !removed || change.Directory || change.OldPath == "" || change.OldParentIdentity == "" {
+}
+
+func rememberAutomaticRemoval(ctx context.Context, tx *sql.Tx, change MonitorChange, rules *config.VideoRegistration) error {
+	if !isRemoval(change) || change.Directory || change.OldPath == "" || change.OldParentIdentity == "" {
 		return nil
 	}
 	sameDirectory, mapped := rules.AutomaticOutputStems(change.OldPath)
@@ -138,6 +141,9 @@ func automaticReplacementCandidate(ctx context.Context, db automaticReplacementQ
 	rows.Close()
 	if err != nil {
 		return MonitorCandidate{}, err
+	}
+	if matching > 1 && rules.Managed(removal.Path) {
+		return MonitorCandidate{}, ErrConflict
 	}
 	if matching != 1 || target.State != "awaiting_verification" || target.Recording == nil ||
 		(!target.WriteClosed && target.Signal != "closed") {

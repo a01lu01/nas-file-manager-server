@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 16
+const schemaVersion = 28
 
 var ErrConflict = errors.New("idempotency_conflict")
 var ErrQueueFull = errors.New("queue_full")
@@ -37,6 +37,7 @@ type Store struct {
 }
 
 type Job struct {
+	TaskNumber      string          `json:"task_number,omitempty"`
 	ID              string          `json:"id"`
 	Owner           string          `json:"-"`
 	Kind            string          `json:"kind"`
@@ -98,6 +99,14 @@ func OpenWithUploadEvents(directory string, policy UploadEventPolicy) (*Store, e
 		s.Close()
 		return nil, err
 	}
+	if err = s.ensureMediaSchedule(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err = s.ensureAccountBatches(); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -138,6 +147,13 @@ func (s *Store) initialize() error {
 	 confirmed_bytes INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,idempotency_key));
 	CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_ms);
 	CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner,created_ms DESC);
+	CREATE INDEX IF NOT EXISTS media_place_task ON jobs(json_extract(request_json,'$.media_id'),state) WHERE kind='media_place';
+ CREATE INDEX IF NOT EXISTS media_place_receipt ON jobs(json_extract(request_json,'$.root_id'),json_extract(result_json,'$.target_identity'),json_extract(result_json,'$.target_version'))
+     WHERE kind='media_place' AND state='succeeded';
+    CREATE INDEX IF NOT EXISTS media_place_result ON jobs(root_revision,json_extract(request_json,'$.root_id'),json_extract(result_json,'$.target_path'))
+	 WHERE kind='media_place' AND state='succeeded';
+	CREATE INDEX IF NOT EXISTS media_auto_save_result ON jobs(json_extract(request_json,'$.root_id'),json_extract(result_json,'$.target_path'))
+	 WHERE kind='media_place' AND json_extract(request_json,'$.auto_save_source')=1;
 	CREATE TABLE IF NOT EXISTS uploads (
 	 id TEXT PRIMARY KEY,owner TEXT NOT NULL,root_id TEXT NOT NULL,root_revision TEXT NOT NULL,
 	 path TEXT NOT NULL,temp_path TEXT NOT NULL,identity TEXT NOT NULL,expected_size INTEGER NOT NULL,
@@ -315,13 +331,81 @@ func (s *Store) initialize() error {
 			return err
 		}
 	}
+	if schema < 17 {
+		if err := s.migrateShareLinks(); err != nil {
+			return err
+		}
+	}
+	if schema < 18 {
+		if err := s.migrateGalleryCatalog(); err != nil {
+			return err
+		}
+	}
+	if schema < 19 {
+		if err := s.migrateShareStatistics(); err != nil {
+			return err
+		}
+	}
+	if schema < 20 {
+		if err := s.migrateGalleryDerivatives(); err != nil {
+			return err
+		}
+	}
+	if schema < 21 {
+		if err := s.migrateMediaReviewMail(); err != nil {
+			return err
+		}
+	}
+	if schema < 22 {
+		if err := s.migrateTaskNumbers(); err != nil {
+			return err
+		}
+	}
+	if schema < 23 {
+		if err := s.migrateGalleryFreshness(); err != nil {
+			return err
+		}
+	}
+	if schema < 24 {
+		if err := s.migrateOAHistory(); err != nil {
+			return err
+		}
+	}
+	if schema < 25 {
+		if _, err := s.db.Exec(`BEGIN;
+          CREATE TABLE IF NOT EXISTS oa_intake(upload_id TEXT PRIMARY KEY,owner TEXT NOT NULL,batch_id TEXT NOT NULL,item_id TEXT NOT NULL,policy TEXT NOT NULL,UNIQUE(owner,batch_id,item_id));
+          PRAGMA user_version=25;COMMIT;`); err != nil {
+			return err
+		}
+	}
+	if schema < 26 {
+		if _, err := s.db.Exec(oaReferenceSchema); err != nil {
+			return err
+		}
+	}
+	if schema < 27 {
+		if _, err := s.db.Exec(oaAttachmentSchema); err != nil {
+			return err
+		}
+	}
+	if schema < 28 {
+		if _, err := s.db.Exec(oaGrantSchema); err != nil {
+			return err
+		}
+	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS video_asset_path ON video_assets(root_id,root_revision,path);
 	 CREATE INDEX IF NOT EXISTS video_asset_path_stem ON video_assets(root_id,root_revision,substr(path,1,length(path)-4))
 	  WHERE lower(substr(path,-4)) IN ('.mov','.mp4');
 	 CREATE INDEX IF NOT EXISTS monitor_recording_stems
 	 ON monitor_candidates(root_id,revision,substr(path,1,length(path)-4))
 	 WHERE lower(substr(path,-4)) IN ('.mov','.mp4');
-	 CREATE TABLE IF NOT EXISTS video_automatic_removals (
+	 CREATE TABLE IF NOT EXISTS watch_removals(
+      root_id TEXT NOT NULL, event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, gap INTEGER NOT NULL,
+      video_id TEXT NOT NULL, evidence TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+      UNIQUE(root_id,video_id));
+     CREATE INDEX IF NOT EXISTS watch_removals_run ON watch_removals(root_id,run_id,gap,event_id);
+     CREATE INDEX IF NOT EXISTS monitor_recording_paths ON monitor_candidates(root_id,revision,path);
+     CREATE TABLE IF NOT EXISTS video_automatic_removals (
 	  video_id TEXT PRIMARY KEY, root_id TEXT NOT NULL, root_revision TEXT NOT NULL,
 	  asset_id TEXT NOT NULL, publication_id TEXT NOT NULL, source_path TEXT NOT NULL,
 	  event_id TEXT NOT NULL, observed_ms INTEGER NOT NULL
@@ -342,7 +426,7 @@ func (s *Store) Close() error {
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 const jobColumns = `id,owner,kind,state,request_json,root_revision,result_json,error_code,
-created_ms,updated_ms,cancel_requested,confirmed_items,confirmed_bytes`
+created_ms,updated_ms,cancel_requested,confirmed_items,confirmed_bytes,task_number`
 
 type scanner interface{ Scan(...any) error }
 
@@ -350,7 +434,7 @@ func scanJob(row scanner) (Job, error) {
 	var j Job
 	var request, result string
 	err := row.Scan(&j.ID, &j.Owner, &j.Kind, &j.State, &request, &j.RootRevision, &result, &j.ErrorCode,
-		&j.CreatedMS, &j.UpdatedMS, &j.CancelRequested, &j.ConfirmedItems, &j.ConfirmedBytes)
+		&j.CreatedMS, &j.UpdatedMS, &j.CancelRequested, &j.ConfirmedItems, &j.ConfirmedBytes, &j.TaskNumber)
 	j.Request, j.Result = json.RawMessage(request), json.RawMessage(result)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -364,8 +448,16 @@ func (s *Store) Submit(ctx context.Context, j Job, key, fingerprint string, limi
 		return Job{}, false, err
 	}
 	defer tx.Rollback()
+	job, created, err := submitJob(ctx, tx, j, key, fingerprint, limit)
+	if err != nil || !created {
+		return job, created, err
+	}
+	return job, true, tx.Commit()
+}
+
+func submitJob(ctx context.Context, tx *sql.Tx, j Job, key, fingerprint string, limit int) (Job, bool, error) {
 	var previousID, previousFingerprint string
-	err = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM jobs WHERE owner=? AND idempotency_key=?", j.Owner, key).Scan(&previousID, &previousFingerprint)
+	err := tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM jobs WHERE owner=? AND idempotency_key=?", j.Owner, key).Scan(&previousID, &previousFingerprint)
 	if err == nil {
 		if previousFingerprint != fingerprint {
 			return Job{}, false, ErrConflict
@@ -377,21 +469,43 @@ func (s *Store) Submit(ctx context.Context, j Job, key, fingerprint string, limi
 		return Job{}, false, err
 	}
 	var queued int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE state IN ('queued','running','stopping')").Scan(&queued); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE state IN ('queued','running','stopping') AND (kind='media_cleanup')=?", j.Kind == "media_cleanup").Scan(&queued); err != nil {
 		return Job{}, false, err
 	}
 	if queued >= limit {
 		return Job{}, false, ErrQueueFull
 	}
-	j.ID, j.State = ID(), "queued"
+	return insertJob(ctx, tx, j, key, fingerprint, "queued", "")
+}
+
+func insertJob(ctx context.Context, tx *sql.Tx, j Job, key, fingerprint, state, code string) (Job, bool, error) {
+	j.ID, j.State, j.ErrorCode = ID(), state, code
 	j.CreatedMS, j.UpdatedMS = time.Now().UnixMilli(), time.Now().UnixMilli()
 	j.Result = json.RawMessage(`{}`)
-	_, err = tx.ExecContext(ctx, `INSERT INTO jobs(id,owner,idempotency_key,fingerprint,kind,state,request_json,root_revision,created_ms,updated_ms)
-	 VALUES(?,?,?,?,?,?,?,?,?,?)`, j.ID, j.Owner, key, fingerprint, j.Kind, j.State, string(j.Request), j.RootRevision, j.CreatedMS, j.UpdatedMS)
+	category := "F"
+	if j.Kind == "media_place" || j.Kind == "media_cleanup" || j.Kind == HEIFExport {
+		category = "M"
+	}
+	var err error
+	if j.Kind == "media_place" && strings.HasPrefix(key, "media-place-retry-") {
+		// SubmitMediaPlacement has checked the failed attempt and source binding.
+		// Only the internal job ID changes on this explicit retry.
+		err = tx.QueryRowContext(ctx, "SELECT task_number FROM jobs WHERE id=? AND kind='media_place'", strings.TrimPrefix(key, "media-place-retry-")).Scan(&j.TaskNumber)
+	} else if j.Kind == HEIFExport {
+		// The queued export and its write-back are two stages of one task.
+		err = tx.QueryRowContext(ctx, "SELECT task_number FROM gallery_derivatives WHERE id=? AND variant=? AND owner=?", fingerprint, HEIFExport, j.Owner).Scan(&j.TaskNumber)
+	} else {
+		j.TaskNumber, err = nextTaskNumber(ctx, tx, category, j.CreatedMS)
+	}
 	if err != nil {
 		return Job{}, false, err
 	}
-	return j, true, tx.Commit()
+	_, err = tx.ExecContext(ctx, `INSERT INTO jobs(task_number,id,owner,idempotency_key,fingerprint,kind,state,request_json,root_revision,created_ms,updated_ms,error_code)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, j.TaskNumber, j.ID, j.Owner, key, fingerprint, j.Kind, j.State, string(j.Request), j.RootRevision, j.CreatedMS, j.UpdatedMS, j.ErrorCode)
+	if err != nil {
+		return Job{}, false, err
+	}
+	return j, true, nil
 }
 
 func (s *Store) GetJob(ctx context.Context, id, owner string) (Job, error) {
@@ -417,14 +531,15 @@ func (s *Store) ListJobs(ctx context.Context, owner string) ([]Job, error) {
 
 func (s *Store) Claim(ctx context.Context) (Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated_ms=? WHERE id=(
-	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 ORDER BY created_ms,id LIMIT 1)
-	 RETURNING `+jobColumns, time.Now().UnixMilli()))
+	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND coalesce(json_extract(request_json,'$.not_before_ms'),0)<=? ORDER BY created_ms,id LIMIT 1)
+	 RETURNING `+jobColumns, time.Now().UnixMilli(), time.Now().UnixMilli()))
 }
 
 // ClaimWithNASOwners leaves NAS intents queued until the user has authenticated
 // again after restart. Credentials are deliberately absent from durable state.
 func (s *Store) ClaimWithNASOwners(ctx context.Context, owners []string) (Job, error) {
-	arguments := []any{time.Now().UnixMilli()}
+	now := time.Now().UnixMilli()
+	arguments := []any{now, now}
 	for _, owner := range owners {
 		arguments = append(arguments, owner)
 	}
@@ -433,7 +548,7 @@ func (s *Store) ClaimWithNASOwners(ctx context.Context, owners []string) (Job, e
 		placeholders = "NULL"
 	}
 	return scanJob(s.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',updated_ms=? WHERE id=(
-	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND (owner NOT LIKE 'nas-%' OR owner IN (`+placeholders+`)) ORDER BY created_ms,id LIMIT 1)
+	 SELECT id FROM jobs WHERE state='queued' AND cancel_requested=0 AND coalesce(json_extract(request_json,'$.not_before_ms'),0)<=? AND (owner NOT LIKE 'nas-%' OR owner IN (`+placeholders+`)) ORDER BY created_ms,id LIMIT 1)
 	 RETURNING `+jobColumns, arguments...))
 }
 

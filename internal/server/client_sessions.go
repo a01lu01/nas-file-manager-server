@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/a01lu01/nas-file-manager-server/internal/config"
 	"github.com/a01lu01/nas-file-manager-server/internal/files"
@@ -72,6 +73,7 @@ func (s *Server) createClientSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, code)
 		return
 	}
+	_ = s.store.RememberLogin(r.Context(), session.Principal.ID, "nfm_client", time.Now().UnixMilli())
 	s.wakeJobs()
 	s.wakeAutomaticVideoReplacements()
 	send(w, http.StatusOK, map[string]any{"access_token": "nfm-session." + token, "token_type": "Bearer", "instance_id": s.store.InstanceID, "client_id": session.ClientID, "username": session.Name, "expires_ms": session.Expires.UnixMilli()})

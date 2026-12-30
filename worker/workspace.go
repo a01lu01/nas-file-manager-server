@@ -8,15 +8,25 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
 type workArea struct {
-	root   *os.Root
-	lock   *os.File
-	mount  os.FileInfo
-	c      settings
-	shared *sharedScheduler
+	node      *nodeControl
+	samples   sampler
+	library   *profileLibrary
+	board     *activityBoard
+	imageMu   sync.Mutex
+	sweepMu   sync.Mutex
+	nextSweep time.Time
+	root      *os.Root
+	lock      *os.File
+	mount     os.FileInfo
+	c         settings
+	shared    *sharedScheduler
 }
 
 func openWorkArea(c settings) (*workArea, error) {
@@ -25,7 +35,7 @@ func openWorkArea(c settings) (*workArea, error) {
 		return nil, fault("work_mount_missing")
 	}
 	parent, err := os.Stat(filepath.Dir(c.Mount))
-	if err != nil || device(mount) == device(parent) {
+	if err != nil || (!c.Container && device(mount) == device(parent)) || (c.Container && !containerMount(c.Mount)) {
 		return nil, fault("work_mount_missing")
 	}
 	directory, err := filepath.EvalSymlinks(c.Directory)
@@ -56,7 +66,7 @@ func openWorkArea(c settings) (*workArea, error) {
 		root.Close()
 		return nil, fault("workspace_busy")
 	}
-	return &workArea{root: root, lock: lock, mount: mount, c: c}, nil
+	return &workArea{root: root, lock: lock, mount: mount, c: c, library: loadLibrary(root, c)}, nil
 }
 
 func (w *workArea) close() {
@@ -90,11 +100,17 @@ func (w *workArea) free() (int64, error) {
 func (w *workArea) used() (int64, error) {
 	var size int64
 	err := fs.WalkDir(w.root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		// A concurrent slot may finish and retire its temporary image directory.
+		if os.IsNotExist(err) && w.shared != nil && path != "." {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		info, err := entry.Info()
-		if os.IsNotExist(err) && w.shared != nil {
+		// A console flush or preset save can rename its root-level staging
+		// file between ReadDir and Info even with a single processing slot.
+		if os.IsNotExist(err) && (w.shared != nil || (strings.HasPrefix(path, ".write-") && hexToken(path[len(".write-"):], 24))) {
 			return nil
 		}
 		if err != nil {

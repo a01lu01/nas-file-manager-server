@@ -1,0 +1,139 @@
+--- a/docToText.cjs
++++ b/docToText.cjs
+@@ -91,7 +91,7 @@
+   // for that story: text runs wrapped in <span> with the run's character
+   // formatting (bold/italic/underline/strike/size/color/font), with \t between
+   // table cells and \n at row/paragraph breaks. Or null on failure.
+-  docToText.html = function (input) { var doc = parse(input); return doc ? doc.html : null; };
++  // E: HTML generation is deliberately unavailable.
+   docToText.model = function (input) { var doc = parse(input); return doc ? doc.model : null; };
+   // Internal list-marker helpers, exposed for unit tests (the numbered path isn't
+   // reachable through the bullet-only writer skeleton). Not part of the public API.
+@@ -396,10 +396,11 @@
+     add('footnotes', ccpFtn); add('headers', ccpHdd); add('annotations', ccpAtn);
+     add('endnotes', ccpEdn); add('textboxes', ccpTxbx); add('headerTextboxes', ccpHdrTxbx);
+ 
+-    var doc = { html: {}, model: {} };
++    var doc = { model: {} };
+     // Carved images, paired in document order with the body's picture chars so
+     // the model (and thus the writer) can round-trip them.
+     var modelImages = []; try { modelImages = carveImages(cfb) || []; } catch (e) { }
++    doc.images = modelImages; // E: one extraction, shared with model references.
+     var imgCtr = { n: 0 };
+     var dataEntry = cfb.byName['Data'], dataStream = null;
+     try { dataStream = dataEntry ? cfb.getStream(dataEntry) : null; } catch (e) { }
+@@ -451,11 +452,10 @@
+     // One PAPX lookup for a row-terminator 0x07: whether it ends the row (sprmPFTtp) plus
+     // that row's column boundaries (rgdxaCenter twips) / per-cell shading / merge flags;
+     // null off the table path. Folds what used to be four separate runAt() searches into one.
+-    function paraRow(fc) { var r = papx ? runAt(papx, fc) : null; return r ? { ttp: !!r.ttp, tblw: r.tblw || null, tblShd: r.tblShd || null, tblMerge: r.tblMerge || null } : null; }
++    function paraRow(fc) { var r = papx ? runAt(papx, fc) : null; return r ? { ttp: !!r.ttp, inTable: !!r.inTable || r.tableDepth > 0, tableDepth: r.tableDepth || 0, tblw: r.tblw || null, tblShd: r.tblShd || null, tblMerge: r.tblMerge || null } : null; }
+     for (var bi = 0; bi < bounds.length; bi++) {
+       var nm = bounds[bi][0], a = bounds[bi][1], b = bounds[bi][2];
+       doc[nm] = extractRange(wd, pieces, a, b, isDeleted, paraIsTtp, paraList, listDefs);
+-      doc.html[nm] = extractRangeStyled(wd, pieces, a, b, isDeleted, resolve);
+       doc.model[nm] = extractRangeModel(wd, pieces, a, b, isDeleted, resolve, nm === 'body' ? modelImages : null, imgCtr, paraAlign, nm === 'body' ? dataStream : null, paraList, paraPP, paraRow, listDefs, nm === 'body' ? footnoteRefCps : null, nm === 'body' ? endnoteRefCps : null, nm === 'body' ? commentRefCps : null, nm === 'body' ? textboxRefCps : null);
+     }
+     // Split the header document (PlcfHdd) into the real page header & footer for
+@@ -797,6 +797,8 @@
+       else if (sc === 0x2405) pp.keepL = buf[gp + 2];                    // sprmPFKeep (keep lines together)
+       else if (sc === 0x2406) pp.keepN = buf[gp + 2];                    // sprmPFKeepFollow (keep with next)
+       else if (sc === 0x2407) pp.pgBrk = buf[gp + 2];                    // sprmPFPageBreakBefore
++      else if (sc === 0x2416) pp.inTable = !!buf[gp + 2]; // sprmPFInTable
++      else if (sc === 0x6649) pp.tableDepth = dv.getUint32(gp + 2, true); // sprmPItap
+       else if (sc === 0x2417) pp.ttp = buf[gp + 2];                      // sprmPFTtp (table-terminating paragraph = row mark)
+       else if (sc === 0xC60D || sc === 0xC615) {                         // sprmPChgTabsPapx / sprmPChgTabs: custom tab stops
+         var tcb = buf[gp + 2], end2 = gp + 3 + tcb, p2 = gp + 3;         // operand: cb, then PChgTabsDel[Close], then PChgTabsAdd
+@@ -1256,64 +1258,6 @@
+   // Structural marks stay bare — \t between table cells, \n at row/paragraph
+   // breaks — so the caller can build <table>/<p>. resolve(fc) returns the
+   // resolved character props for the char at WordDocument offset fc.
+-  function extractRangeStyled(wd, pieces, lo, hi, isDeleted, resolve) {
+-    if (hi <= lo) return '';
+-    var out = [], buf = '', curCss = null, fieldStack = [], cells = 0;
+-    function flushRun() {
+-      if (!buf) return;
+-      out.push(curCss ? '<span style="' + curCss + '">' + escHtml(buf) + '</span>' : escHtml(buf));
+-      buf = '';
+-    }
+-    function flushCells() { if (!cells) return; flushRun(); out.push(cells === 1 ? '\t' : '\n'); cells = 0; }
+-    function feed(code, fc) {
+-      if (code === 0x13) { flushCells(); fieldStack.push(true); return; }
+-      if (code === 0x14) { flushCells(); if (fieldStack.length) fieldStack[fieldStack.length - 1] = false; return; }
+-      if (code === 0x15) { flushCells(); if (fieldStack.length) fieldStack.pop(); return; }
+-      for (var i = 0; i < fieldStack.length; i++) if (fieldStack[i]) return;
+-      if (code === 0x07) { cells++; return; }
+-      flushCells();
+-      var ch = mapChar(code);
+-      if (ch === '') return;
+-      if (ch === '\n' || ch === '\t') { flushRun(); out.push(ch); return; }
+-      var css = resolve ? styleCss(resolve(fc)) : '';
+-      if (css !== curCss) { flushRun(); curCss = css; }
+-      buf += ch;
+-    }
+-    for (var i = 0; i < pieces.length; i++) {
+-      var pc = pieces[i];
+-      var a = lo > pc.cpStart ? lo : pc.cpStart;
+-      var b = hi < pc.cpEnd ? hi : pc.cpEnd;
+-      if (a >= b) continue;
+-      var start = a - pc.cpStart, count = b - a;
+-      if (pc.compressed) {
+-        var base = pc.offset + start;
+-        for (var k = 0; k < count; k++) {
+-          var fc = base + k;
+-          if (isDeleted && isDeleted(fc)) continue;
+-          var byte = wd[fc]; if (byte === undefined) break;
+-          feed(byte < 0x80 ? byte : (byte <= 0x9F ? FC_COMPRESSED_MAP[byte - 0x80] : byte), fc);
+-        }
+-      } else {
+-        var u = pc.offset + start * 2;
+-        for (var m = 0; m < count; m++) {
+-          var fc2 = u + m * 2;
+-          if (isDeleted && isDeleted(fc2)) continue;
+-          var loB = wd[fc2]; if (loB === undefined) break;
+-          feed(loB | ((wd[fc2 + 1] || 0) << 8), fc2);
+-        }
+-      }
+-    }
+-    flushCells(); flushRun();
+-    return out.join('');
+-  }
+-
+-  // Structured model for the writer (textToDoc): the same styled runs the HTML
+-  // output is built from, but preserving the table cell/row marks the text and
+-  // HTML flatten. Returns an array of paragraphs:
+-  //   { runs: [{ text, b, i, u, strike, size, font, color }], kind }
+-  // where kind is 'p' (normal paragraph), 'cell' (table cell, more cells follow
+-  // in the row) or 'rowEnd' (last cell of a table row). size is in points;
+-  // color is a COLORREF int (0x00BBGGRR) or null.
+   function extractRangeModel(wd, pieces, lo, hi, isDeleted, resolve, images, imgCtr, paraAlign, data, paraList, paraPP, paraRow, listDefs, footnoteRefs, endnoteRefs, commentRefs, textboxRefs) {
+     var paras = [], runs = [], buf = '', curKey = null, curProps = null, fieldStack = [], lastCellPara = null;
+     var listNum = makeListNumberer(listDefs);   // per-range list counters (body item markers)
+@@ -1335,7 +1279,7 @@
+       var t = /(\S+)/.exec(m[1]); return t ? t[1] : null;
+     }
+     function flushRun() { if (buf) { var r = { text: buf, b: curProps.b, i: curProps.i, u: curProps.u, strike: curProps.strike, size: curProps.size, font: curProps.font, color: curProps.color }; if (curProps.va) r.va = curProps.va; if (curProps.highlight != null) r.highlight = curProps.highlight; if (curProps.uStyle) r.uStyle = curProps.uStyle; if (curProps.smallCaps) r.smallCaps = true; if (curProps.caps) r.caps = true; if (curProps.hidden) r.hidden = true; if (curProps.dstrike) r.dstrike = true; if (curProps.spacing != null) r.spacing = curProps.spacing; if (curProps.position != null) r.position = curProps.position; if (curUrl) r.url = curUrl; runs.push(r); buf = ''; } }
+-    function endPara(kind, fc, tblw, tblShd, tblMerge) { flushRun(); var pp = (paraPP && fc != null) ? paraPP(fc) : null; var par = { runs: runs, kind: kind, align: (paraAlign && fc != null) ? paraAlign(fc) : 0, list: (paraList && fc != null) ? paraList(fc) : null }; if (kind === 'p' && par.list) par.list.marker = listNum(par.list.ilfo, par.list.ilvl); if (pp) par.pp = pp; if (tblw) par.tblw = tblw; if (tblShd) par.tblShd = tblShd; if (tblMerge) par.tblMerge = tblMerge; paras.push(par); runs = []; curKey = null; curProps = null; }
++    function endPara(kind, fc, tblw, tblShd, tblMerge) { flushRun(); var pp = (paraPP && fc != null) ? paraPP(fc) : null; var par = { runs: runs, kind: kind, align: (paraAlign && fc != null) ? paraAlign(fc) : 0, list: (paraList && fc != null) ? paraList(fc) : null }; if (kind === 'p' && par.list) par.list.marker = listNum(par.list.ilfo, par.list.ilvl); var membership = paraRow && fc != null ? paraRow(fc) : null; if (membership) { par.inTable = membership.inTable; par.tableDepth = membership.tableDepth; } if (pp) par.pp = pp; if (tblw) par.tblw = tblw; if (tblShd) par.tblShd = tblShd; if (tblMerge) par.tblMerge = tblMerge; paras.push(par); runs = []; curKey = null; curProps = null; }
+     // Each cell mark (0x07) closes one cell; the row's terminator mark (sprmPFTtp)
+     // promotes that row's last cell to the rowEnd and attaches the column boundaries /
+     // shading / merge from the terminator's PAPX. Emitting per-mark (rather than counting
+@@ -1344,7 +1288,8 @@
+     function endCellMark(fc) {
+       var row = paraRow ? paraRow(fc) : null;         // one PAPX lookup per cell mark
+       if (row && row.ttp) {                           // row terminator: close the row
+-        buf = ''; runs = []; curKey = null; curProps = null;   // the terminator paragraph itself is empty
++        if (buf || runs.length) { endPara('cell', fc); lastCellPara = paras[paras.length - 1]; } // E: retain unexpected row-mark text
++        buf = ''; runs = []; curKey = null; curProps = null;
+         if (lastCellPara && lastCellPara.kind === 'cell') {
+           lastCellPara.kind = 'rowEnd';
+           if (row.tblw) lastCellPara.tblw = row.tblw; if (row.tblShd) lastCellPara.tblShd = row.tblShd; if (row.tblMerge) lastCellPara.tblMerge = row.tblMerge;
+@@ -1353,7 +1298,7 @@
+         }
+         lastCellPara = null;
+       } else {                                        // ordinary cell mark
+-        endPara('cell', null);
++        endPara('cell', fc);
+         lastCellPara = paras[paras.length - 1];
+       }
+     }

@@ -10,8 +10,10 @@ import (
 )
 
 type Administration struct {
-	Users         []string       `json:"users"`
-	MonitorMounts []MonitorMount `json:"monitor_mounts,omitempty"`
+	Users          []string           `json:"users"`
+	Accounts       *AccountManagement `json:"account_management,omitempty"`
+	StorageWatches *StoragePolicy     `json:"storage_watches,omitempty"`
+	MonitorMounts  []MonitorMount     `json:"monitor_mounts,omitempty"`
 }
 
 type MonitorMount struct {
@@ -28,18 +30,59 @@ type MonitorSelection struct {
 
 // Settings contains administrator choices over roots and mounts already
 // provisioned in the deployment configuration.
+type WatchBudgets struct {
+	Root  int `json:"root"`
+	Total int `json:"total"`
+}
 type Settings struct {
-	ShareBaseURL *string                      `json:"share_base_url,omitempty"`
-	Volumes      *[]Volume                    `json:"volumes,omitempty"`
-	Galleries    *[]Gallery                   `json:"galleries,omitempty"`
-	Watches      *[]MonitorSelection          `json:"watches,omitempty"`
-	Dispatch     map[string]string            `json:"dispatch,omitempty"`
-	Registration map[string]VideoRegistration `json:"registration,omitempty"`
+	WatchBudgets      *WatchBudgets                   `json:"watch_budgets,omitempty"`
+	MediaFilters      *MediaFilters                   `json:"media_filters,omitempty"`
+	MediaSince        map[string]int64                `json:"media_since,omitempty"`
+	RecordingSuffixes *[]string                       `json:"recording_suffixes,omitempty"`
+	MediaProfiles     map[string]MediaEncodingProfile `json:"media_profiles,omitempty"`
+	ShareBaseURL      *string                         `json:"share_base_url,omitempty"`
+	Volumes           *[]Volume                       `json:"volumes,omitempty"`
+	Galleries         *[]Gallery                      `json:"galleries,omitempty"`
+	StorageWatches    []StorageWatch                  `json:"storage_watches,omitempty"`
+	Watches           *[]MonitorSelection             `json:"watches,omitempty"`
+	Dispatch          map[string]string               `json:"dispatch,omitempty"`
+	Registration      map[string]VideoRegistration    `json:"registration,omitempty"`
 }
 
 func (c Config) validateAdministration(nasRoots map[string]bool) error {
 	if c.Administration == nil {
 		return nil
+	}
+	if err := c.validateStoragePolicy(); err != nil {
+		return err
+	}
+	if c.Administration.Accounts != nil {
+		if c.NAS == nil {
+			return errors.New("config_account_management_requires_nas")
+		}
+		accounts := c.Administration.Accounts
+		if err := accounts.Validate(); err != nil {
+			return err
+		}
+		if accounts.WelcomeMail != nil && c.SMTPSettings() == nil {
+			return errors.New("config_invalid_account_management")
+		}
+		for id, mount := range accounts.ACLRoots {
+			index := slices.IndexFunc(c.Roots, func(root Root) bool { return id == root.ID })
+			if index < 0 || !nasRoots[id] {
+				return errors.New("config_invalid_acl_root")
+			}
+			root := c.Roots[index]
+			parts := strings.Split(strings.TrimPrefix(mount, "/"), "/")
+			if root.ReadOnly || root.SMB == nil || len(parts) < 2 || !strings.HasPrefix(parts[0], "volume") ||
+				strings.Trim(parts[0][len("volume"):], "0123456789") != "" || parts[0] == "volume" ||
+				!strings.HasPrefix(mount, "/") || mount != path.Clean(mount) || strings.Contains(mount, "_SYNOFM_") ||
+				strings.ContainsAny(mount, "\\\x00\r\n") || parts[1] != root.SMB.Share ||
+				!slices.Contains(accounts.Shares, parts[1]) ||
+				path.Clean("/"+strings.Join(parts[2:], "/")) != path.Clean("/"+root.SMB.Prefix) {
+				return errors.New("config_invalid_acl_root")
+			}
+		}
 	}
 	seen := map[string]bool{}
 	for _, name := range c.Administration.Users {
@@ -80,6 +123,13 @@ func (c Config) ApplySettings(saved Settings) (Config, error) {
 			return Config{}, errors.New("invalid_recording_scope")
 		}
 		*rule = settings
+	}
+	for rootID, profile := range saved.MediaProfiles {
+		rule := next.FileMonitoring.AutomaticMediaFor(rootID)
+		if rule == nil || !profile.Valid() {
+			return Config{}, errors.New("invalid_media_dispatch")
+		}
+		rule.Profile = profile
 	}
 	for rootID, mode := range saved.Dispatch {
 		rule := next.FileMonitoring.AutomaticMediaFor(rootID)

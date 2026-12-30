@@ -25,3 +25,4 @@
 *.db-wal
 node_modules/
 web/.vite/
+web/packages/doc-preview/dist/

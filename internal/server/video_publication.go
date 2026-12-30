@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -15,9 +16,12 @@ import (
 const defaultVideoShareLifetime = 7 * 24 * time.Hour
 
 type videoShareView struct {
-	ID        string `json:"id"`
-	URL       string `json:"url"`
-	ExpiresMS int64  `json:"expires_ms"`
+	ID               string `json:"id"`
+	URL              string `json:"url"`
+	ExpiresMS        int64  `json:"expires_ms"`
+	AccessMode       string `json:"access_mode,omitempty"`
+	PasscodeRequired bool   `json:"passcode_required"`
+	AllowDownload    bool   `json:"allow_download"`
 }
 
 type publicationView struct {
@@ -30,12 +34,21 @@ type publicationView struct {
 }
 
 func (s *Server) videoSharingEnabled(root string) bool {
+	if strings.HasPrefix(root, mountPrefix) {
+		for _, m := range s.applicationMounts {
+			if m.id == root {
+				return m.sharing
+			}
+		}
+	}
 	return s.config.VideoSharing != nil && slices.Contains(s.config.VideoSharing.RootIDs, root)
 }
 
 func (s *Server) videoSharingActive(auth requestAuth, root string) bool {
-	return s.videoSharingEnabled(root) && s.active(auth, root, config.VideoShare) &&
-		s.active(auth, root, "list") && s.active(auth, root, "read")
+	if auth.principal.Kind == "worker" || !s.videoSharingEnabled(root) || !s.active(auth, root, "read") {
+		return false
+	}
+	return !auth.usesApplicationKey() || s.active(auth, root, config.VideoShare) && s.active(auth, root, "list")
 }
 
 func (s *Server) videoPublishingAccess(w http.ResponseWriter, r *http.Request, root string) (requestAuth, store.MonitorState, bool) {
@@ -55,11 +68,19 @@ func (s *Server) videoPublishingAccess(w http.ResponseWriter, r *http.Request, r
 	return auth, state, false
 }
 
-func (s *Server) shareView(share store.VideoShare) videoShareView {
-	return videoShareView{ID: share.ID, URL: strings.TrimRight(s.config.ShareEndpoint(), "/") + "/s/" + s.signVideoToken("share", share.ID), ExpiresMS: share.ExpiresMS}
+func (s *Server) shareView(ctx context.Context, share store.VideoShare) videoShareView {
+	return s.buildShareView(ctx, "share", share.ID, share.ExpiresMS)
 }
 
 func publicationFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrShareRulesConflict) {
+		failField(w, r, "share_rules_conflict", "rules", "new_link_required")
+		return
+	}
+	if errors.Is(err, store.ErrShareRequestConflict) {
+		fail(w, r, "idempotency_conflict")
+		return
+	}
 	if errors.Is(err, store.ErrVideoPublicationUnavailable) {
 		fail(w, r, "video_publication_unavailable")
 		return
@@ -109,7 +130,7 @@ func (s *Server) getVideoPublication(w http.ResponseWriter, r *http.Request) {
 	if view.CanShare {
 		share, err := s.store.ActiveVideoShare(ctx, auth.principal.ID, state.RootID, v.ID, time.Now().UnixMilli())
 		if err == nil {
-			link := s.shareView(share)
+			link := s.shareView(ctx, share)
 			view.Share = &link
 		} else if !errors.Is(err, store.ErrNotFound) {
 			publicationFailure(w, r, err)
@@ -145,6 +166,12 @@ func (s *Server) publishVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := files.Deadline(r.Context())
 	defer cancel()
+	unlock, err := s.publicationSlot(ctx, input.Root)
+	if err != nil {
+		fail(w, r, files.Code(err))
+		return
+	}
+	defer unlock()
 	source, release, code := s.loadReplacementContext(ctx, auth, state, r.PathValue("id"), input.Revision)
 	if code != "" {
 		fail(w, r, code)
@@ -235,7 +262,7 @@ func (s *Server) createVideoShare(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	send(w, status, s.shareView(share))
+	send(w, status, s.shareView(ctx, share))
 }
 
 func (s *Server) revokeVideoShare(w http.ResponseWriter, r *http.Request) {

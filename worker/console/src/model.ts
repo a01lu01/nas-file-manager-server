@@ -1,0 +1,257 @@
+export type Page = 'tasks' | 'history' | 'profiles' | 'node'
+export interface Info {
+  version: string
+  build: string
+  ssh: boolean
+  linux?: boolean
+}
+export interface Ref {
+  name: string
+  revision: string
+}
+export interface Settings {
+  encoder: string
+  preset: string
+  crf: number
+  threads: number
+  max_short_edge?: number
+  max_fps?: number
+  keyframe_interval_seconds?: number
+}
+export interface Preset extends Ref {
+  settings: Settings
+}
+export interface Library {
+  remote?: boolean
+  items: Preset[]
+  baseCount: number
+  encoders: string[]
+  maxThreads: number
+  limit: number
+  broken: boolean
+}
+export interface Task {
+  key: string
+  id: string
+  kind: string
+  node: string
+  started: number
+  ended?: number
+  state: string
+  reason?: string
+  phase: string
+  spent: Record<string, number>
+  done: number
+  total: number
+  source: number
+  output?: number
+  profile?: Ref
+  readback: boolean
+  reusedBytes?: number
+  execution: {
+    encode_backend?: string
+    encode_backend_version?: string
+    encode_fallback?: string
+    encode_preset?: string
+    gpu_cq?: number
+  }
+}
+export interface Adapter {
+  index: number
+  name: string
+  load: number | null
+  used: number | null
+  total: number | null
+  encode: number | null
+  decode: number | null
+}
+
+export type IntakeMode = 'auto' | 'manual' | 'paused'
+export interface Intake {
+  mode: IntakeMode
+  revision: number
+  state: 'ready' | 'waiting' | 'expired' | 'disabled' | 'paused' | 'legacy'
+  protocol: 'managed' | 'observe' | 'legacy'
+  lastReport?: number
+  interval?: number
+  rejected: number
+  reason?: string
+}
+
+interface Resources {
+  cpus?: string
+  rate?: number
+  container?: boolean
+  memoryReserve?: number
+  node: string
+  running: Task[]
+  used: number
+  capacity: number
+  quota: number
+  free: number
+  reserve: number
+  tool: string
+  threads: number
+  encoders: string[]
+  gpu?: string
+  gpuCQ?: number
+  heif: boolean
+  system: {
+    limits?: { cpus?: string; milliCpu?: number; memoryBytes?: number; remainingBytes?: number }
+    sampledAt?: number
+    cpu: number | null
+    ram: number
+    available: number
+    adapters?: Adapter[]
+  }
+}
+
+export interface NodeSnapshot extends Resources {
+  id: string
+  online: boolean
+  validUntil?: number
+}
+
+export interface View extends Resources {
+  intake?: Intake
+  now: number
+  history: Task[]
+  warnings: string[]
+  lastNAS: number
+  home: string
+  nodes?: NodeSnapshot[]
+}
+
+export function createSession(info: Info, fields: FormData) {
+  if (info.linux) {
+    return call<{ token: string }>('session', '', 'POST', {
+      username: String(fields.get('username') || '').trim(),
+      password: String(fields.get('password') || ''),
+    })
+  }
+  const key = info.ssh ? '' : String(fields.get('key') || '').trim()
+  return call<{ token: string }>('session', key, 'POST')
+}
+
+export async function call<T>(
+  route: string,
+  token = '',
+  method = 'GET',
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch('/api/' + route, {
+    method,
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+    redirect: 'error',
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: {
+      'X-NFM-Console': '1',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (response.status === 204) return undefined as T
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'offline')
+  return data as T
+}
+
+export function bytes(size?: number) {
+  if (size == null || size < 0) return '—'
+  let unit = 0
+  while (size >= 1024 && unit < 4) {
+    size /= 1024
+    unit++
+  }
+  return Number(size.toFixed(2)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
+}
+
+export function elapsed(ms: number) {
+  const value = Math.max(0, Math.floor(ms / 1000))
+  return [Math.floor(value / 3600), Math.floor(value / 60) % 60, value % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+}
+export function stamp(ms: number, language: string) {
+  return ms
+    ? new Date(ms).toLocaleString(language, {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+    : '—'
+}
+export function savings(row: Task) {
+  if (row.kind !== 'encoding' || !row.readback || !row.output || row.source <= 0) return null
+  return ((row.source - row.output) / row.source) * 100
+}
+export function percent(row: Task) {
+  return row.total > 0 ? Math.max(0, Math.min(100, Math.floor((100 * row.done) / row.total))) : null
+}
+export function phases(row: Task) {
+  const route =
+    row.kind === 'encoding'
+      ? ['source', 'encode', 'verify', 'upload', 'readback', 'report']
+      : row.kind === 'assessment'
+        ? ['source', 'assess', 'report']
+        : row.kind === 'verification'
+          ? ['source', 'candidate', 'verify', 'report']
+          : ['source', 'convert', 'upload']
+  return route
+}
+export function filterHistory(
+  items: Task[],
+  q: string,
+  status: string,
+  node: string,
+  days: number,
+  now: number,
+) {
+  const needle = q.trim().toLowerCase()
+  return items.filter(
+    (r) =>
+      (!status || r.state === status) &&
+      (!node || r.node === node) &&
+      (!days || (r.ended ?? 0) >= now - days * 86400000) &&
+      [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)),
+  )
+}
+export function latest(items: Preset[], name: string) {
+  return [...items].reverse().find((p) => p.name === name)
+}
+export const speeds = [
+  'ultrafast',
+  'superfast',
+  'veryfast',
+  'faster',
+  'fast',
+  'medium',
+  'slow',
+  'slower',
+  'veryslow',
+  'placebo',
+]
+export function canSave(name: string, s: Settings, lib: Library) {
+  const bounds = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max
+  return (
+    !lib.remote &&
+    !lib.broken &&
+    lib.items.length < lib.limit &&
+    /^[a-z0-9][a-z0-9-]{0,35}$/.test(name) &&
+    !name.endsWith('-') &&
+    speeds.includes(s.preset) &&
+    lib.encoders.includes(s.encoder) &&
+    bounds(s.crf, 0, 51) &&
+    bounds(s.threads, 1, lib.maxThreads) &&
+    bounds(s.max_short_edge ?? 0, 0, 8192) &&
+    (s.max_short_edge ?? 0) % 2 === 0 &&
+    bounds(s.max_fps ?? 0, 0, 240) &&
+    bounds(s.keyframe_interval_seconds ?? 0, 0, 60)
+  )
+}

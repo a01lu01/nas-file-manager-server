@@ -1,0 +1,23 @@
+# Use a dedicated build context containing only this recipe and the verified
+# linux/amd64 Worker 0.3.1 build 4 R1 binary. No secrets or NAS mounts.
+FROM ubuntu:24.04 AS runtime
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates ffmpeg util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/share/nfm-media \
+    && ffmpeg -version | awk 'NR == 1 {print $3}' > /usr/share/nfm-media/tool-versions \
+    && ffprobe -version | awk 'NR == 1 {print $3}' >> /usr/share/nfm-media/tool-versions \
+    && taskset --version | awk '{print $NF}' >> /usr/share/nfm-media/tool-versions \
+    && test "$(wc -l < /usr/share/nfm-media/tool-versions)" = 3 \
+    && dpkg-query -W ffmpeg util-linux > /usr/share/nfm-media/packages \
+    && ffmpeg -L > /usr/share/nfm-media/ffmpeg-license 2>&1
+COPY --chmod=0555 nfm-media-worker /usr/local/bin/nfm-media-worker
+RUN test "$(dpkg --print-architecture)" = amd64 \
+    && echo "40391972e8e8c1acbed322a4dd7b4bcca711fdf01c7ebb88f0ea1d530473c7bc  /usr/local/bin/nfm-media-worker" | sha256sum --check -
+LABEL org.opencontainers.image.version="0.3.1-build4-r1" \
+      org.opencontainers.image.revision="0c42229b861c8dcf2aaba78f603c59d6cb1de6a4" \
+      cc.skyloong.nfm.worker.sha256="40391972e8e8c1acbed322a4dd7b4bcca711fdf01c7ebb88f0ea1d530473c7bc"
+USER 10001:10001
+ENV NFM_API_KEY_FILE=/run/secrets/nfm-node
+ENTRYPOINT ["/usr/local/bin/nfm-media-worker"]
+CMD ["run", "-config", "/etc/nfm-media/config.json"]

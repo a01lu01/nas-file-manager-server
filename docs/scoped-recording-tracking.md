@@ -61,7 +61,7 @@ services:
 在 NFM App 新增 SMB 连接，用具备验收目录权限的 NAS 账号登录。地址直接指向验收目录。
 
 ```text
-smb://<NAS 局域网地址>/docker/nfm-server-dev-20261113/files/recording-acceptance-20261124
+smb://<NAS 局域网地址>/docker/nfm-example/files/recording-acceptance-20261124
 ```
 
 测试源文件上传到「原片」，跨目录测试成品上传到「成品」。「未监测」用于确认普通浏览和后台监听各自的范围。网页端从「文件 → 录像监测验收」发起分享。
@@ -77,10 +77,12 @@ smb://<NAS 局域网地址>/docker/nfm-server-dev-20261113/files/recording-accep
 在对应根的 `video_registration` 中增加下列配置，可自动处理原片目录及单独成品目录。路径相对于该 SMB 根。
 
 ```json
-"automatic_replacements": [
-  { "source_directory": "原片", "output_directory": "原片" },
-  { "source_directory": "原片", "output_directory": "成品" }
-]
+{
+  "automatic_replacements": [
+    { "source_directory": "原片", "output_directory": "原片" },
+    { "source_directory": "原片", "output_directory": "成品" }
+  ]
+}
 ```
 
 - 监听到文件删除，或记录移出监听范围且原路径已缺失后，服务核对当前发布原片的路径与父目录身份。能配对的改名和移动沿用同一文件的位置记录。

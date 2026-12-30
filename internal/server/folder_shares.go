@@ -36,9 +36,8 @@ func (s *Server) bindSharedFolder(root *files.Root, state store.MonitorState, na
 		ReadRevision: root.Revision, ReadIdentity: readable.Identity, Path: name}, ""
 }
 
-func (s *Server) folderShareView(share store.FolderShare) videoShareView {
-	link := strings.TrimRight(s.config.ShareEndpoint(), "/") + "/s/" + s.signVideoToken("folder-share", share.ID)
-	return videoShareView{ID: share.ID, URL: link, ExpiresMS: share.ExpiresMS}
+func (s *Server) folderShareView(ctx context.Context, share store.FolderShare) videoShareView {
+	return s.buildShareView(ctx, "folder-share", share.ID, share.ExpiresMS)
 }
 
 func (s *Server) folderShareOptions(w http.ResponseWriter, r *http.Request, ctx context.Context, auth requestAuth, state store.MonitorState, root *files.Root, name, version string) {
@@ -50,7 +49,7 @@ func (s *Server) folderShareOptions(w http.ResponseWriter, r *http.Request, ctx 
 	options := fileShareOptions{Kind: "folder"}
 	share, err := s.store.ActiveFolderShare(ctx, auth.principal.ID, target, time.Now().UnixMilli())
 	if err == nil {
-		view := s.folderShareView(share)
+		view := s.folderShareView(ctx, share)
 		options.Share = &view
 	} else if !errors.Is(err, store.ErrNotFound) {
 		fail(w, r, "storage_failure")
@@ -59,7 +58,7 @@ func (s *Server) folderShareOptions(w http.ResponseWriter, r *http.Request, ctx 
 	send(w, http.StatusOK, options)
 }
 
-func (s *Server) shareFolder(w http.ResponseWriter, r *http.Request, ctx context.Context, auth requestAuth, state store.MonitorState, root *files.Root, name, version string) {
+func (s *Server) shareFolder(w http.ResponseWriter, r *http.Request, ctx context.Context, auth requestAuth, state store.MonitorState, root *files.Root, name, version string, now time.Time, expires int64, creation store.ShareCreation) {
 	target, code := s.bindSharedFolder(root, state, name, version)
 	if code != "" {
 		fail(w, r, code)
@@ -69,17 +68,16 @@ func (s *Server) shareFolder(w http.ResponseWriter, r *http.Request, ctx context
 		fail(w, r, "permission_denied")
 		return
 	}
-	now := time.Now()
-	folder, created, err := s.store.CreateFolderShare(ctx, auth.principal.ID, target, now.UnixMilli(), now.Add(defaultVideoShareLifetime).UnixMilli())
+	folder, created, err := s.store.CreateFolderShare(ctx, auth.principal.ID, target, now.UnixMilli(), expires, creation)
 	if err != nil {
-		fail(w, r, "storage_failure")
+		shareCreationFailure(w, r, err, creation)
 		return
 	}
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
 	}
-	send(w, status, fileShareResult{videoShareView: s.folderShareView(folder), Kind: "folder"})
+	s.sendFileShare(w, r, status, fileShareResult{videoShareView: s.folderShareView(ctx, folder), Kind: "folder", Reused: !created}, creation)
 }
 
 func (s *Server) revokeFolderShare(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +92,7 @@ func (s *Server) revokeFolderShare(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, "invalid_request")
 		return
 	}
-	auth, _, ok := s.fileSharingAccess(w, r, input.Root, "folder")
+	auth, _, ok := s.fileSharingAccess(w, r, input.Root)
 	if !ok {
 		return
 	}

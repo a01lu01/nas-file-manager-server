@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const source = await readFile(new URL('../src/i18n.ts', import.meta.url), 'utf8');
@@ -29,7 +30,7 @@ export function replacement(language, state, output_path, stale_mapping, source_
 }
 export { translator };
 `;
-const built = await build({ stdin: { contents: entry, resolveDir: new URL('..', import.meta.url).pathname, loader: 'tsx' }, bundle:true, write:false, format:'esm', platform:'browser', define:{'process.env.NODE_ENV':'"production"'} });
+const built = await build({ stdin: { contents: entry, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'tsx' }, bundle:true, write:false, format:'esm', platform:'browser', define:{'process.env.NODE_ENV':'"production"'} });
 const { registration, catalog, replacement, translator } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
 test('video states, recovery reasons and parameters have three-language text', () => {

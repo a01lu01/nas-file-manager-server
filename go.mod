@@ -5,6 +5,9 @@ go 1.27.0
 require (
 	github.com/cloudsoda/go-smb2 v0.0.0-20261105190815-95be04a983b8
 	github.com/cloudsoda/sddl v0.0.0-20261105185302-1c8f96799263
+	github.com/flynn/noise v1.1.0
+	github.com/richardlehane/mscfb v1.0.4
+	golang.org/x/image v0.32.0
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.62.0
 )
@@ -23,6 +26,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/richardlehane/msoleps v1.0.1 // indirect
 	golang.org/x/crypto v0.9.0 // indirect
 	golang.org/x/net v0.10.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

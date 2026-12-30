@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,7 +152,7 @@ func TestVerifiedEncodingShareKeepsLinkAfterSourceRemoval(t *testing.T) {
 	const prefix = "/nfm-dev"
 	route := link.Path[len(prefix):]
 	srcPattern := regexp.MustCompile(`<video[^>]+ src="([^"]+)"`)
-	open := func() string {
+	openShare := func(route string) string {
 		t.Helper()
 		body, fields := request("GET", route, "", nil, 200, map[string]string{"Accept-Language": "zh-HK"})
 		match := srcPattern.FindSubmatch(body)
@@ -161,6 +162,7 @@ func TestVerifiedEncodingShareKeepsLinkAfterSourceRemoval(t *testing.T) {
 		}
 		return string(match[1][len(prefix):])
 	}
+	open := func() string { return openShare(route) }
 	byteRange := func(route string, source []byte, header string, start, end int) string {
 		t.Helper()
 		data, fields := request("GET", route, "", nil, 206, map[string]string{"Range": header})
@@ -188,6 +190,31 @@ func TestVerifiedEncodingShareKeepsLinkAfterSourceRemoval(t *testing.T) {
 	if err := json.Unmarshal(payload, &lease); err != nil || lease.Check.ID != check.ID {
 		t.Fatal(lease, err)
 	}
+	// A second owner can create and reuse a link while the encoding lease is active.
+	owners := cfg.Snapshot()
+	owners.Principals[0].Grants[0].Permissions = []string{"list", "read", config.VideoShare}
+	app.setCredentials(owners.Principals)
+	createOther := func(want int) videoShareView {
+		t.Helper()
+		data, _ := request("POST", base+"/share", f.key, shareInput, want, nil)
+		var view videoShareView
+		if err := json.Unmarshal(data, &view); err != nil || view.ID == "" || view.URL == "" {
+			t.Fatal("missing second owner's share", err)
+		}
+		return view
+	}
+	other := createOther(201)
+	if other.ID == shared.ID || other.URL == shared.URL || createOther(200) != other {
+		t.Fatal("second owner's link was not independent and reusable")
+	}
+	otherLink, err := url.Parse(other.URL)
+	if err != nil || !strings.HasPrefix(otherLink.Path, prefix+"/s/") {
+		t.Fatal("invalid second share URL", err)
+	}
+	otherRoute := strings.TrimPrefix(otherLink.Path, prefix)
+	otherOld := openShare(otherRoute)
+	byteRange(otherOld, src, "bytes=18-30", 18, 31)
+
 	sum := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 	headers := map[string]string{"X-NFM-Media-Attempt": lease.AttemptID}
 	output := "/api/v1/media-checks/" + check.ID + "/output"
@@ -228,6 +255,9 @@ func TestVerifiedEncodingShareKeepsLinkAfterSourceRemoval(t *testing.T) {
 		t.Fatal("publication switch must issue a fresh playback URL")
 	}
 	request("GET", old, "", nil, 412, map[string]string{"Range": "bytes=-12"})
+	request("GET", otherOld, "", nil, 412, map[string]string{"Range": "bytes=-12"})
+	otherFresh := openShare(otherRoute)
+	byteRange(otherFresh, out, "bytes=21-25", 21, 26)
 	newETag := byteRange(fresh, out, "bytes=22-", 22, len(out))
 	if newETag == oldETag {
 		t.Fatal("published versions share an ETag")
@@ -253,6 +283,24 @@ func TestVerifiedEncodingShareKeepsLinkAfterSourceRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An administrator's link follows read permission, independent of video management.
+	reader := owners.Snapshot()
+	reader.Principals[1].Grants[0].Permissions = []string{"read"}
+	app.setCredentials(reader.Principals)
+	byteRange(fresh, out, "bytes=21-25", 21, 26)
+	revoked := owners.Snapshot()
+	revoked.Principals[1].Grants[0].Permissions = []string{"list"}
+	app.setCredentials(revoked.Principals)
+	request("GET", fresh, "", nil, 404, nil)
+	byteRange(openShare(otherRoute), out, "bytes=21-25", 21, 26)
+	app.setCredentials(owners.Principals)
+	byteRange(fresh, out, "bytes=18-30", 18, 31)
+	// Application keys still need the explicit sharing grant, even with read access.
+	app.setCredentials(cfg.Principals)
+	request("GET", otherRoute, "", nil, 404, nil)
+	request("GET", otherFresh, "", nil, 404, nil)
+	app.setCredentials(owners.Principals)
+	byteRange(otherFresh, out, "bytes=21-25", 21, 26)
 	if err := os.Rename(original, filepath.Join(t.TempDir(), "original.mp4")); err != nil {
 		t.Fatal(err)
 	}
@@ -261,12 +309,10 @@ func TestVerifiedEncodingShareKeepsLinkAfterSourceRemoval(t *testing.T) {
 	}
 	byteRange(open(), out, "bytes=21-25", 21, 26)
 	byteRange(fresh, out, "bytes=21-25", 21, 26)
-	revoked := cfg.Snapshot()
-	revoked.Principals[1].Grants[0].Permissions = []string{"list", "read", config.VideoManage}
-	app.setCredentials(revoked.Principals)
-	request("GET", fresh, "", nil, 404, nil)
-	app.setCredentials(cfg.Principals)
-	byteRange(fresh, out, "bytes=18-30", 18, 31)
+	// This fixture publishes a private output without placing a new file in the share.
+	// Only the publishing actor has a private-output grant after source removal.
+	request("GET", otherRoute, "", nil, 404, nil)
+	request("GET", otherFresh, "", nil, 404, nil)
 	request("POST", base+"/share/revoke", f.adminKey, map[string]string{"root_id": "test", "share_id": shared.ID}, 200, nil)
 	request("GET", route, "", nil, 404, nil)
 	request("GET", fresh, "", nil, 404, nil)

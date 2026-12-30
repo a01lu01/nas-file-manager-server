@@ -118,7 +118,7 @@ func TestSchemaTenMediaReportsPreserveLeaseAndReportAfterRestart(t *testing.T) {
 	if err := fixture.db.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&filename); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.db.db.Exec("ALTER TABLE media_checks DROP COLUMN report_json; PRAGMA user_version=10"); err != nil {
+	if _, err := fixture.db.db.Exec("ALTER TABLE media_checks DROP COLUMN task_number; ALTER TABLE media_checks DROP COLUMN report_json; PRAGMA user_version=10"); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.Close(); err != nil {
@@ -128,6 +128,7 @@ func TestSchemaTenMediaReportsPreserveLeaseAndReportAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lease.TaskNumber = "" // v10 had no daily display numbers.
 	got, err := offline.MediaCheckLease(ctx, lease.ID, "worker", lease.AttemptID, 120)
 	if err != nil || got != lease || offline.InstanceID != fixture.db.InstanceID {
 		offline.Close()

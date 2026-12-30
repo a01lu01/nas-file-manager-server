@@ -8,6 +8,11 @@ import (
 )
 
 func TestEncodingOutputBoundToAttemptAndConfirmedVersion(t *testing.T) {
+	for _, backend := range []string{"nvdec-nvenc", "videotoolbox"} {
+		t.Run(backend, func(t *testing.T) { testEncodingOutput(t, backend) })
+	}
+}
+func testEncodingOutput(t *testing.T, backend string) {
 	f, video, pending, inputs := mediaCheckFixture(t)
 	ctx := t.Context()
 	profile := MediaEncodingProfile{Name: "test-avc", Revision: strings.Repeat("a", 64)}
@@ -65,11 +70,28 @@ func TestEncodingOutputBoundToAttemptAndConfirmedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	report.Candidate.TransferSHA, report.Candidate.DiskSHA = digest, digest
+	report.Backend = "unsupported"
+	if _, err := f.db.SaveMediaReport(ctx, lease.ID, lease.WorkerID, lease.AttemptID, report, 140); !errors.Is(err, ErrMediaReportInvalid) {
+		t.Fatal("invalid execution metadata", err)
+	}
+	report.Backend = backend
 	report.LayoutDiffers = true
 	saved, err := f.db.SaveMediaReport(ctx, lease.ID, lease.WorkerID, lease.AttemptID, report, 141)
 	if err != nil || saved.State != "reported" || saved.Report == nil || saved.Report.Outcome != "needs_review" ||
 		!strings.Contains(strings.Join(saved.Report.Observations, ","), "media_layout_differs") {
 		t.Fatal(saved, err)
+	}
+	report.Backend = ""
+	if _, err := f.db.SaveMediaReport(ctx, lease.ID, lease.WorkerID, lease.AttemptID, report, 142); err != nil {
+		t.Fatal("legacy receipt replay", err)
+	}
+	report.Backend = "cpu"
+	if _, err := f.db.SaveMediaReport(ctx, lease.ID, lease.WorkerID, lease.AttemptID, report, 143); !errors.Is(err, ErrMediaReportConflict) {
+		t.Fatal("changed execution metadata", err)
+	}
+	queue, err := f.db.MediaQueue(ctx, lease.ID)
+	if err != nil || len(queue) != 1 || queue[0].Backend != backend || queue[0].TaskNumber != queued.TaskNumber || !strings.HasPrefix(queued.TaskNumber, "M") {
+		t.Fatal(queue, err)
 	}
 	verified, err := f.db.GetMediaOutput(ctx, lease)
 	if err != nil || verified.State != "verified" || verified.Identity != ready.Identity {

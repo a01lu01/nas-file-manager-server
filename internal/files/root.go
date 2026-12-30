@@ -43,6 +43,7 @@ type Info struct {
 	Directory  bool   `json:"directory"`
 	Size       int64  `json:"size"`
 	ModifiedMS int64  `json:"modified_ms"`
+	ModTimeNS  int64  `json:"-"`
 	Version    string `json:"version"`
 	Identity   string `json:"-"`
 }
@@ -85,6 +86,12 @@ func Path(input string, allowRoot bool) (string, error) {
 }
 
 func (r *Root) Check(name string) error {
+	return r.checkPath(name, "")
+}
+
+// Use the identities already read during the component walk. On SMB, two
+// different spellings can refer to the same directory.
+func (r *Root) checkPath(name, excluded string) error {
 	if name == "." {
 		return nil
 	}
@@ -100,6 +107,9 @@ func (r *Root) Check(name string) error {
 		}
 		if !r.sameDevice(info) {
 			return ErrUnsupported
+		}
+		if excluded != "" && identity(info) == excluded {
+			return ErrInvalidPath
 		}
 	}
 	return nil
@@ -127,11 +137,69 @@ func (r *Root) sameDevice(info os.FileInfo) bool {
 func Describe(info os.FileInfo) Info {
 	version := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%d", identity(info), info.Size(), info.ModTime().UnixNano(), info.Mode())))
 	return Info{Name: info.Name(), Directory: info.IsDir(), Size: info.Size(), ModifiedMS: info.ModTime().UnixMilli(),
-		Version: hex.EncodeToString(version[:]), Identity: identity(info)}
+		ModTimeNS: info.ModTime().UnixNano(), Version: hex.EncodeToString(version[:]), Identity: identity(info)}
+}
+
+// OpenDirectoryNoFollow opens a local directory inside the root without repeating
+// component-wise checkPath traversal, relying on os.Root and O_NOFOLLOW.
+func (r *Root) OpenDirectoryNoFollow(name string) (File, Info, error) {
+	clean, err := Path(name, true)
+	if err != nil {
+		return nil, Info{}, err
+	}
+	if r.Remote {
+		if err := r.Check(clean); err != nil {
+			return nil, Info{}, err
+		}
+	}
+	file, err := r.FS.OpenFile(clean, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, Info{}, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.IsDir() || !r.sameDevice(info) {
+		file.Close()
+		if err != nil {
+			return nil, Info{}, err
+		}
+		return nil, Info{}, ErrUnsupported
+	}
+	return file, Describe(info), nil
+}
+
+// LstatDirectoryIdentity verifies a local directory's identity in a single Lstat call.
+func (r *Root) LstatDirectoryIdentity(name string) (string, error) {
+	clean, err := Path(name, true)
+	if err != nil {
+		return "", err
+	}
+	if r.Remote {
+		info, err := r.Stat(clean)
+		if err != nil {
+			return "", err
+		}
+		if !info.Directory {
+			return "", ErrUnsupported
+		}
+		return info.Identity, nil
+	}
+	info, err := r.FS.Lstat(clean)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !r.sameDevice(info) {
+		return "", ErrUnsupported
+	}
+	return identity(info), nil
 }
 
 func (r *Root) Stat(name string) (Info, error) {
-	if err := r.Check(name); err != nil {
+	return r.StatOutside(name, "")
+}
+
+// StatOutside also rejects a destination at or below the excluded directory.
+func (r *Root) StatOutside(name, excluded string) (Info, error) {
+	if err := r.checkPath(name, excluded); err != nil {
 		return Info{}, err
 	}
 	info, err := r.FS.Lstat(name)
@@ -140,6 +208,9 @@ func (r *Root) Stat(name string) (Info, error) {
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return Info{}, ErrUnsupported
+	}
+	if excluded != "" && identity(info) == excluded {
+		return Info{}, ErrInvalidPath
 	}
 	return Describe(info), nil
 }
@@ -174,57 +245,66 @@ func (r *Root) List(ctx context.Context, name, after string, limit int) ([]Info,
 
 func (r *Root) ListMatching(ctx context.Context, name, after string, limit int,
 	include func(string, bool) bool, compare func(string, string) int) ([]Info, bool, error) {
-	if err := r.Check(name); err != nil {
-		return nil, false, err
-	}
-	dir, err := r.FS.Open(name)
-	if err != nil {
-		return nil, false, err
-	}
-	defer dir.Close()
-	// Keep only the smallest page candidates while incrementally enumerating the directory.
 	items := []Info{}
 	more := false
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		entries, readErr := dir.ReadDir(128)
-		for _, entry := range entries {
-			if after != "" && compare(entry.Name(), after) <= 0 || strings.HasPrefix(entry.Name(), UploadPrefix) || generatedPrivateName(entry.Name()) || (name == "." && entry.Name() == InternalDirectory) {
-				continue
-			}
-			if entry.Type()&os.ModeSymlink != 0 || include != nil && !include(entry.Name(), entry.IsDir()) {
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return nil, false, err
-			}
-			if !info.Mode().IsRegular() && !info.IsDir() {
-				continue
-			}
-			if !r.sameDevice(info) {
-				continue
-			}
-			items = append(items, Describe(info))
-		}
+	err := r.VisitDirectory(ctx, name, func(name string, directory bool) bool {
+		return (after == "" || compare(name, after) > 0) && (include == nil || include(name, directory))
+	}, func(batch []Info) {
+		items = append(items, batch...)
 		sort.Slice(items, func(i, j int) bool { return compare(items[i].Name, items[j].Name) < 0 })
 		if len(items) > limit {
 			items = items[:limit]
 			more = true
 		}
-		if readErr != nil {
-			if errors.Is(readErr, fs.ErrNotExist) {
-				return nil, false, readErr
-			}
-			if !errors.Is(readErr, io.EOF) {
-				return nil, false, readErr
-			}
-			break
-		}
+	})
+	if err != nil {
+		return nil, false, err
 	}
 	return items, more, nil
+}
+
+// VisitDirectory visits one directory in bounded batches without imposing an order.
+func (r *Root) VisitDirectory(ctx context.Context, name string,
+	include func(string, bool) bool, visit func([]Info)) error {
+	if err := r.Check(name); err != nil {
+		return err
+	}
+	dir, err := r.FS.Open(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, readErr := dir.ReadDir(128)
+		batch := make([]Info, 0, len(entries))
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), UploadPrefix) || generatedPrivateName(entry.Name()) ||
+				(name == "." && entry.Name() == InternalDirectory) || entry.Type()&os.ModeSymlink != 0 ||
+				(include != nil && !include(entry.Name(), entry.IsDir())) {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if (!info.Mode().IsRegular() && !info.IsDir()) || !r.sameDevice(info) {
+				continue
+			}
+			batch = append(batch, Describe(info))
+		}
+		if len(batch) > 0 {
+			visit(batch)
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
 }
 
 func (r *Root) PrepareInternal(kind, id string, parent ...string) (string, error) {

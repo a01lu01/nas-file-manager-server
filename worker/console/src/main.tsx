@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Empty, ErrorMessage } from '../../../web/src/components'
+import { applyTheme, initialTheme, type Theme } from '../../../web/src/theme'
+import { Login, Shell, Refresh } from './shell'
+import { call, createSession, type Info, type Page, type View, type Library } from './model'
+import { languageOf, translator } from './text'
+import { TaskPage } from './tasks'
+import { Profiles } from './profiles'
+import { Node } from './node'
+// Keep Server's cascade order for the shared shell and controls.
+import '../../../web/src/tasks/tasks.css'
+import '../../../web/src/settings.css'
+import '../../../web/src/styles.css'
+import '../../../web/src/theme.css'
+import './node.css'
+
+const prefix = 'nfm.media.'
+const session = prefix + 'session'
+
+function Console() {
+  const [lang, language] = useState(() => {
+    try {
+      return languageOf(localStorage.getItem(prefix + 'lang') || navigator.language)
+    } catch {
+      return languageOf(navigator.language)
+    }
+  })
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      const saved = localStorage.getItem(prefix + 'theme')
+      if (saved === 'dark' || saved === 'light') return saved
+    } catch {
+      /* Optional preference */
+    }
+    return initialTheme()
+  })
+  const [token, setToken] = useState(() => sessionStorage.getItem(session) ?? '')
+  const [info, setInfo] = useState<Info>()
+  const [page, navigate] = useState<Page>('tasks')
+  const [node, setNode] = useState('')
+  const [view, show] = useState<View>()
+  const [lib, setLibrary] = useState<Library>()
+  const [notice, message] = useState('')
+  const [pending, sending] = useState(false)
+  const [loading, reading] = useState(false)
+  const [stamp, update] = useState(0)
+  const refresh = () => update((n) => n + 1)
+  const t = translator(lang)
+  useEffect(() => {
+    document.documentElement.lang = lang
+    applyTheme(theme)
+    document.title = token ? t(page) + ' · NFM Media' : 'NFM Media'
+    try {
+      localStorage.setItem(prefix + 'lang', lang)
+      localStorage.setItem(prefix + 'theme', theme)
+    } catch {
+      /* Keep the active theme if preferences cannot be stored. */
+    }
+  }, [theme, lang, page, token])
+  const logout = useCallback(
+    (expired: boolean) => {
+      if (!expired) void call('session', token, 'DELETE').catch(() => {})
+      sessionStorage.removeItem(session)
+      show(undefined)
+      setNode('')
+      setLibrary(undefined)
+      navigate('tasks')
+      setToken('')
+      message(expired ? 'session_expired' : '')
+    },
+    [token],
+  )
+  useEffect(() => {
+    let timer: number | undefined, active: AbortController | undefined
+    async function fetchPage() {
+      if (document.hidden || active) return
+      const current = (active = new AbortController())
+      const signal = current.signal
+      let delay = 12000
+      reading(true)
+      try {
+        if (!info) {
+          const result = await call<Info>('info', '', 'GET', undefined, signal)
+          if (signal.aborted) return
+          setInfo(result)
+        }
+        if (!token) {
+          if (!signal.aborted) message((n) => (n === 'offline' ? '' : n))
+          return
+        }
+        const query = page === 'history' ? '?history=all' : page === 'node' ? '?node=1' : ''
+        const [v, p] = await Promise.all([
+          call<View>('overview' + query, token, 'GET', undefined, signal),
+          page === 'profiles' ? call<Library>('profiles', token, 'GET', undefined, signal) : undefined,
+        ])
+        if (signal.aborted) return
+        show(v)
+        setNode(v.node)
+        if (p) setLibrary(p)
+        message('')
+        delay =
+          page === 'history'
+            ? 30000
+            : page === 'profiles'
+              ? 60000
+              : page === 'node'
+                ? 5000
+                : v.running.length
+                  ? 2500
+                  : 10000
+      } catch (e) {
+        if (signal.aborted) return
+        if ((e as Error).message === 'session_expired') logout(true)
+        else message('offline')
+      } finally {
+        if (!signal.aborted) {
+          reading(false)
+          active = undefined
+          if (token) timer = window.setTimeout(fetchPage, delay)
+        }
+      }
+    }
+    function stop() {
+      window.clearTimeout(timer)
+      active?.abort()
+      active = undefined
+    }
+    function visibility() {
+      stop()
+      if (!document.hidden) void fetchPage()
+    }
+    void fetchPage()
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [token, page, stamp, logout, info])
+  async function login(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (pending || !info) return
+    const form = e.currentTarget
+    const fields = new FormData(form)
+    sending(true)
+    message('')
+    try {
+      const res = await createSession(info, fields)
+      sessionStorage.setItem(session, res.token)
+      setToken(res.token)
+    } catch (err) {
+      const why = (err as Error).message
+      const loginErrors = ['invalid_key', 'invalid_credentials', 'login_busy', 'login_unavailable', 'sessions_full']
+      message(loginErrors.includes(why) ? why : 'offline')
+    } finally {
+      const secret = form.elements.namedItem(info.linux ? 'password' : 'key')
+      if (secret instanceof HTMLInputElement) secret.value = ''
+      sending(false)
+    }
+  }
+  function go(next: Page) {
+    if (page === next) return
+    navigate(next)
+    show(undefined)
+    message('')
+    window.scrollTo(0, 0)
+  }
+  const common = {
+    info,
+    lang,
+    t,
+    theme,
+    language,
+    toggleTheme: () => setTheme((current) => (current === 'dark' ? 'light' : 'dark')),
+  }
+  const controls = { loading, refresh, t }
+  if (!info && !notice)
+    return (
+      <main className="startup">
+        <Empty loading>{t('loading')}</Empty>
+      </main>
+    )
+  if (!token) return <Login {...common} onSubmit={login} pending={pending} notice={notice} refresh={refresh} />
+  return (
+    <Shell {...common} node={node} page={page} go={go} signOut={() => logout(false)}>
+      {notice && (
+        <div className="settings-error-bar">
+          <ErrorMessage code={notice} t={t} />
+          {!view && <Refresh {...controls} />}
+        </div>
+      )}
+      {view?.warnings.map((code) => (
+        <ErrorMessage key={code} t={t} code={code} />
+      ))}
+      {!view && !notice && <Empty loading>{t('loading')}</Empty>}
+      {view && (page === 'tasks' || page === 'history') && (
+        <TaskPage
+          key={page}
+          {...controls}
+          view={view}
+          lang={lang}
+          online={!notice}
+          all={page === 'tasks' ? () => go('history') : undefined}
+        />
+      )}
+      {view && page === 'node' && (
+        <Node
+          {...controls}
+          view={view}
+          lang={lang}
+          online={!notice}
+          token={token}
+          expire={() => logout(true)}
+        />
+      )}
+      {view && page === 'profiles' && lib && (
+        <Profiles {...controls} token={token} lib={lib} expire={() => logout(true)} />
+      )}
+    </Shell>
+  )
+}
+createRoot(document.getElementById('root')!).render(<Console />)

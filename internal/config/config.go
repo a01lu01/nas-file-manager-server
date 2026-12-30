@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 )
 
 type Config struct {
+	Webhooks          []Webhook          `json:"webhooks,omitempty"`
 	ClientDiscovery   *ClientDiscovery   `json:"client_discovery,omitempty"`
 	ListenAddress     string             `json:"listen_address"`
 	DataDirectory     string             `json:"data_directory"`
@@ -31,15 +33,19 @@ type Config struct {
 	NAS               *NAS               `json:"nas,omitempty"`
 	ShareBaseURL      string             `json:"share_base_url,omitempty"`
 	PublicURL         string             `json:"public_url,omitempty"`
+	TrustedOrigins    []string           `json:"trusted_origins,omitempty"`
 	UploadDelegations []UploadDelegation `json:"upload_delegations,omitempty"`
 	UploadEvents      *UploadEvents      `json:"upload_events,omitempty"`
 	FileMonitoring    *FileMonitoring    `json:"file_monitoring,omitempty"`
 	MediaVerification *MediaVerification `json:"media_verification,omitempty"`
 	VideoSharing      *VideoSharing      `json:"video_sharing,omitempty"`
+	ShareUnfurl       *ShareUnfurl       `json:"share_unfurl,omitempty"`
 	Administration    *Administration    `json:"administration,omitempty"`
+	SMTP              *SMTP              `json:"smtp,omitempty"`
 }
 
 type MonitorRoot struct {
+	ManagedWatch      bool               `json:"-"`
 	RootID            string             `json:"root_id"`
 	Path              string             `json:"path"`
 	OnDemand          bool               `json:"on_demand,omitempty"`
@@ -50,12 +56,22 @@ type MonitorRoot struct {
 
 // WatchDirectory maps a read-only container mount to a relative SMB directory.
 type WatchDirectory struct {
+	Within bool   `json:"-"` // Prefix starts inside the managed bind.
 	Prefix string `json:"prefix"`
 	Path   string `json:"path"`
 }
 
+const (
+	DefaultWatchDirectories      = 16384
+	DefaultTotalWatchDirectories = 65536
+	MaxWatchDirectories          = 32768
+	MaxTotalWatchDirectories     = 98304
+	RecommendedSystemWatches     = 131072
+)
+
 type FileMonitoring struct {
 	Roots               []MonitorRoot `json:"roots"`
+	MaxTotalDirectories int           `json:"max_total_directories,omitempty"`
 	MaxDirectories      int           `json:"max_directories"`
 	MaxPending          int           `json:"max_pending"`
 	MaxCandidates       int           `json:"max_candidates"`
@@ -66,8 +82,11 @@ type FileMonitoring struct {
 }
 
 func (p *FileMonitoring) Defaults() {
+	if p.MaxTotalDirectories == 0 {
+		p.MaxTotalDirectories = DefaultTotalWatchDirectories
+	}
 	if p.MaxDirectories == 0 {
-		p.MaxDirectories = 2048
+		p.MaxDirectories = DefaultWatchDirectories
 	}
 	if p.MaxPending == 0 {
 		p.MaxPending = 512
@@ -101,6 +120,7 @@ type UploadDelegation struct {
 }
 
 type NAS struct {
+	Platform          string    `json:"platform,omitempty"`
 	Server            string    `json:"server"`
 	IdentityDirectory string    `json:"identity_directory"`
 	SessionMinutes    int       `json:"session_minutes"`
@@ -121,12 +141,13 @@ type SMBRoot struct {
 }
 
 type Root struct {
-	ID       string   `json:"id"`
-	Label    string   `json:"label,omitempty"`
-	Path     string   `json:"path"`
-	Backend  string   `json:"backend"`
-	ReadOnly bool     `json:"read_only"`
-	SMB      *SMBRoot `json:"smb,omitempty"`
+	ID          string   `json:"id"`
+	Label       string   `json:"label,omitempty"`
+	Path        string   `json:"path"`
+	Backend     string   `json:"backend"`
+	ReadOnly    bool     `json:"read_only"`
+	WatchParent string   `json:"-"`
+	SMB         *SMBRoot `json:"smb,omitempty"`
 }
 
 type Grant struct {
@@ -135,15 +156,27 @@ type Grant struct {
 }
 
 type Principal struct {
-	ID        string  `json:"id"`
-	Kind      string  `json:"kind"`
-	KeySHA256 string  `json:"key_sha256"`
-	Enabled   bool    `json:"enabled"`
-	Grants    []Grant `json:"grants"`
+	ShowMounts        bool     `json:"-"` // Runtime-only visibility for managed application keys.
+	AccountOperations []string `json:"-"` // 运行时注入的受管应用账号管理权限。
+	NASStatusRead     bool     `json:"nas_status_read,omitempty"`
+	ID                string   `json:"id"`
+	Kind              string   `json:"kind"`
+	KeySHA256         string   `json:"key_sha256"`
+	Enabled           bool     `json:"enabled"`
+	Grants            []Grant  `json:"grants"`
 }
 
 func (c Config) Snapshot() Config {
 	copy := c
+	if c.SMTP != nil {
+		copy.SMTP = new(*c.SMTP)
+	}
+	copy.Webhooks = slices.Clone(c.Webhooks)
+	for i, w := range c.Webhooks {
+		copy.Webhooks[i].Roots = slices.Clone(w.Roots)
+		copy.Webhooks[i].Events = slices.Clone(w.Events)
+	}
+	copy.TrustedOrigins = slices.Clone(c.TrustedOrigins)
 	copy.ClientDiscovery = c.ClientDiscovery.snapshot()
 	copy.Roots = slices.Clone(c.Roots)
 	for i := range copy.Roots {
@@ -155,7 +188,30 @@ func (c Config) Snapshot() Config {
 	if c.Administration != nil {
 		policy := *c.Administration
 		policy.Users = slices.Clone(policy.Users)
+		if policy.StorageWatches != nil {
+			scope := *policy.StorageWatches
+			scope.Groups = slices.Clone(scope.Groups)
+			scope.Roots = slices.Clone(scope.Roots)
+			policy.StorageWatches = &scope
+		}
 		policy.MonitorMounts = slices.Clone(policy.MonitorMounts)
+		if manager := policy.Accounts; manager != nil {
+			accounts := *manager
+			accounts.ProtectedUsers = slices.Clone(accounts.ProtectedUsers)
+			accounts.Groups = slices.Clone(accounts.Groups)
+			accounts.ExcludedGroups = slices.Clone(accounts.ExcludedGroups)
+			accounts.Shares = slices.Clone(accounts.Shares)
+			accounts.ACLRoots = maps.Clone(accounts.ACLRoots)
+			accounts.Applications = make(map[string][]string, len(manager.Applications))
+			for id, rights := range manager.Applications {
+				accounts.Applications[id] = slices.Clone(rights)
+			}
+			if manager.WelcomeMail != nil {
+				welcome := *manager.WelcomeMail
+				accounts.WelcomeMail = &welcome
+			}
+			policy.Accounts = &accounts
+		}
 		copy.Administration = &policy
 	}
 	copy.Galleries = slices.Clone(c.Galleries)
@@ -196,6 +252,18 @@ func (c Config) Snapshot() Config {
 		}
 		copy.MediaVerification = &policy
 	}
+	if c.ShareUnfurl != nil {
+		policy := *c.ShareUnfurl
+		if policy.Slack != nil {
+			slack := *policy.Slack
+			policy.Slack = &slack
+		}
+		if policy.Teams != nil {
+			teams := *policy.Teams
+			policy.Teams = &teams
+		}
+		copy.ShareUnfurl = &policy
+	}
 	if c.VideoSharing != nil {
 		policy := *c.VideoSharing
 		policy.RootIDs = slices.Clone(policy.RootIDs)
@@ -207,6 +275,7 @@ func (c Config) Snapshot() Config {
 		copy.UploadEvents = &events
 	}
 	for i := range copy.Principals {
+		copy.Principals[i].AccountOperations = slices.Clone(c.Principals[i].AccountOperations)
 		copy.Principals[i].Grants = slices.Clone(c.Principals[i].Grants)
 		for j := range copy.Principals[i].Grants {
 			copy.Principals[i].Grants[j].Permissions = slices.Clone(c.Principals[i].Grants[j].Permissions)
@@ -235,7 +304,7 @@ var validID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 const VideoManage = "video_manage"
 
 var rootPermissions = []string{
-	"list", "read", "upload", "copy", "delete", "jobs", "upload_finalize", "upload_cleanup", VideoManage, VideoShare,
+	"list", "read", "upload", "copy", "move", "delete", "jobs", "upload_finalize", "upload_cleanup", VideoManage, VideoShare, TrainingRead, TrainingProgress, "oa_direct", "oa_files",
 }
 
 func OrderedRootPermissions(granted map[string]bool) []string {
@@ -290,10 +359,23 @@ func Decode(r io.Reader) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if !validHooks(c.Webhooks) {
+		return errors.New("config_invalid_webhooks")
+	}
+	if c.SMTP != nil {
+		if err := c.SMTP.validate(); err != nil {
+			return err
+		}
+	}
 	if c.PublicURL != "" {
 		u, err := url.Parse(c.PublicURL)
 		if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || u.Path != "" && !validBasePath.MatchString(u.Path) || u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
 			return errors.New("config_invalid_public_url")
+		}
+	}
+	for _, origin := range c.TrustedOrigins {
+		if !validTrustedOrigin(origin) {
+			return errors.New("config_invalid_trusted_origins")
 		}
 	}
 	if err := c.validateShareBaseURL(); err != nil {
@@ -308,7 +390,7 @@ func (c Config) Validate() error {
 	}
 	rootIDs := map[string]bool{}
 	nasRoots := map[string]bool{}
-	var smbRoots []SMBRoot
+	var smbRoots []Root
 	paths := map[string]bool{}
 	for _, root := range c.Roots {
 		if root.Backend == "nas_smb" {
@@ -318,11 +400,16 @@ func (c Config) Validate() error {
 			rootIDs[root.ID] = true
 			nasRoots[root.ID] = true
 			for _, previous := range smbRoots {
-				if strings.EqualFold(previous.Share, root.SMB.Share) && (withinPrefix(previous.Prefix, root.SMB.Prefix) || withinPrefix(root.SMB.Prefix, previous.Prefix)) {
+				if previous.ID == root.WatchParent && previous.ReadOnly && root.WatchParent != "" &&
+					strings.EqualFold(previous.SMB.Share, root.SMB.Share) && withinPrefix(previous.SMB.Prefix, root.SMB.Prefix) &&
+					!strings.EqualFold(previous.SMB.Prefix, root.SMB.Prefix) {
+					continue // Only a runtime-generated narrower watch may sit below a read-only view.
+				}
+				if strings.EqualFold(previous.SMB.Share, root.SMB.Share) && (withinPrefix(previous.SMB.Prefix, root.SMB.Prefix) || withinPrefix(root.SMB.Prefix, previous.SMB.Prefix)) {
 					return errors.New("config_overlapping_roots")
 				}
 			}
-			smbRoots = append(smbRoots, *root.SMB)
+			smbRoots = append(smbRoots, root)
 			continue
 		}
 		path := filepath.Clean(root.Path)
@@ -353,6 +440,12 @@ func (c Config) Validate() error {
 		return err
 	}
 	if c.NAS != nil {
+		if c.NAS.Platform != "" && c.NAS.Platform != "dsm" && c.NAS.Platform != "ugos" {
+			return errors.New("config_invalid_nas_platform")
+		}
+		if c.NAS.Platform == "ugos" && c.Administration != nil && c.Administration.Accounts != nil {
+			return errors.New("config_ugos_dsm_accounts_unsupported")
+		}
 		if _, _, err := net.SplitHostPort(c.NAS.Server); err != nil || c.PublicURL == "" || !filepath.IsAbs(c.NAS.IdentityDirectory) || c.NAS.SessionMinutes < 5 || c.NAS.SessionMinutes > 480 || c.NAS.MaxSessions < 1 || c.NAS.MaxSessions > 128 || c.NAS.MaxConnections < 1 || c.NAS.MaxConnections > 16 {
 			return errors.New("config_invalid_nas_limits")
 		}
@@ -370,7 +463,7 @@ func (c Config) Validate() error {
 					return errors.New("config_invalid_nas_rule")
 				}
 				for _, permission := range grant.Permissions {
-					if !slices.Contains(rootPermissions, permission) {
+					if !slices.Contains(rootPermissions, permission) || permission == TrainingRead || permission == TrainingProgress || permission == "oa_direct" || permission == "oa_files" {
 						return errors.New("config_invalid_nas_rule")
 					}
 				}
@@ -398,7 +491,7 @@ func (c Config) Validate() error {
 	principalIDs := map[string]bool{}
 	if c.FileMonitoring != nil {
 		policy := c.FileMonitoring
-		if len(policy.Roots) == 0 || policy.MaxDirectories < 1 || policy.MaxDirectories > 10000 || policy.MaxPending < 1 || policy.MaxPending > 10000 || policy.MaxCandidates < 1 || policy.MaxCandidates > 100000 || policy.MaxChanges < 1 || policy.MaxChanges > 100000 || policy.ChangeRetentionDays < 1 || policy.ChangeRetentionDays > 365 || policy.ScanEntryBudget < 1 || policy.ScanEntryBudget > 100000 || policy.QuietSeconds < 1 || policy.QuietSeconds > 300 {
+		if policy.MaxTotalDirectories < 0 || policy.MaxTotalDirectories > MaxTotalWatchDirectories || len(policy.Roots) == 0 || policy.MaxDirectories < 1 || policy.MaxDirectories > MaxWatchDirectories || policy.MaxPending < 1 || policy.MaxPending > 10000 || policy.MaxCandidates < 1 || policy.MaxCandidates > 100000 || policy.MaxChanges < 1 || policy.MaxChanges > 100000 || policy.ChangeRetentionDays < 1 || policy.ChangeRetentionDays > 365 || policy.ScanEntryBudget < 1 || policy.ScanEntryBudget > 100000 || policy.QuietSeconds < 1 || policy.QuietSeconds > 300 {
 			return errors.New("config_invalid_file_monitoring")
 		}
 		seen := map[string]bool{}
@@ -421,7 +514,7 @@ func (c Config) Validate() error {
 				}
 				var prefixes []string
 				for _, watch := range item.WatchDirectories {
-					if !validVideoDirectory(watch.Prefix) || watch.Prefix == "." {
+					if !validVideoDirectory(watch.Prefix) || watch.Prefix == "." && (!item.ManagedWatch || len(item.WatchDirectories) != 1) {
 						return errors.New("config_invalid_file_monitoring")
 					}
 					for _, previous := range prefixes {
@@ -484,6 +577,7 @@ func (c Config) Validate() error {
 	for _, principal := range c.Principals {
 		key, err := hex.DecodeString(principal.KeySHA256)
 		if !ValidID(principal.ID) || c.NAS != nil && strings.HasPrefix(principal.ID, "nas-") || principalIDs[principal.ID] || err != nil || len(key) != 32 ||
+			(principal.NASStatusRead && principal.Kind != "application") ||
 			(principal.Kind != "administrator" && principal.Kind != "application" && principal.Kind != "worker") {
 			return errors.New("config_invalid_principal")
 		}
@@ -501,9 +595,18 @@ func (c Config) Validate() error {
 				}
 				seen[permission] = true
 			}
+			if (seen["oa_direct"] || seen["oa_files"]) && principal.Kind != "application" {
+				return errors.New("config_invalid_application_grant")
+			}
+			if (seen[TrainingRead] || seen[TrainingProgress]) && (principal.Kind != "application" || !seen["list"] || !seen["read"] || !seen[TrainingRead]) {
+				return errors.New("config_invalid_permission")
+			}
 		}
 	}
 	if err := c.validateVideoSharing(); err != nil {
+		return err
+	}
+	if err := c.validateShareUnfurl(); err != nil {
 		return err
 	}
 	return c.validateMediaVerification()
@@ -529,6 +632,18 @@ func withinPrefix(parent, child string) bool {
 
 func validPrefix(value string) bool {
 	return value == "" || fs.ValidPath(value) && value != "." && len(value) <= 4096 && !strings.ContainsAny(value, "\\\x00")
+}
+
+// validTrustedOrigin 校验受信任来源是否为不含路径、查询串、凭据或通配符的合法 HTTP(S) Origin。
+func validTrustedOrigin(origin string) bool {
+	if origin == "" || strings.Contains(origin, "*") {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" || u.Hostname() == "" || u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	return origin == u.Scheme+"://"+u.Host
 }
 
 func within(parent, child string) bool {

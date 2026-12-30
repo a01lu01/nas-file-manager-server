@@ -17,7 +17,26 @@ type MediaReview struct {
 }
 
 func (s *Store) AutomaticMediaChecks(ctx context.Context, root string, limit int) ([]MediaCheck, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND root_id=? ORDER BY sequence DESC LIMIT ?", assessmentOwner, root, limit)
+	return s.AutomaticMediaPage(ctx, root, limit, 0)
+}
+
+func (s *Store) AutomaticMediaPage(ctx context.Context, root string, limit, offset int) ([]MediaCheck, error) {
+	return s.mediaReviewPage(ctx, root, "", limit, offset)
+}
+
+// MediaReviewPage includes the requesting owner's reported encoding results
+// alongside the automatic workflow. Other owners' manual jobs stay private.
+func (s *Store) MediaReviewPage(ctx context.Context, root, owner string, limit, offset int) ([]MediaCheck, error) {
+	return s.mediaReviewPage(ctx, root, owner, limit, offset)
+}
+
+func (s *Store) mediaReviewPage(ctx context.Context, root, owner string, limit, offset int) ([]MediaCheck, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+mediaCheckColumns+` FROM media_checks
+	 WHERE root_id=? AND NOT EXISTS(SELECT 1 FROM metadata WHERE key='media_release/'||media_checks.id||'/'||media_checks.attempt_id)
+ AND (owner=? OR (?!='' AND owner=? AND kind='encoding' AND state='reported'
+	 AND json_extract(nullif(report_json,''),'$.outcome') IN ('decoded','needs_review')
+	 AND EXISTS(SELECT 1 FROM media_outputs WHERE task_id=media_checks.id AND attempt_id=media_checks.attempt_id AND state='verified')))
+	 ORDER BY sequence DESC LIMIT ? OFFSET ?`, root, assessmentOwner, owner, owner, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -32,6 +51,14 @@ func (s *Store) AutomaticMediaChecks(ctx context.Context, root string, limit int
 	}
 	return checks, rows.Err()
 }
+
+func (s *Store) MediaReviewCheck(ctx context.Context, root, id, owner string) (MediaCheck, error) {
+	return scanMediaCheck(s.db.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+` FROM media_checks
+	 WHERE root_id=? AND id=? AND (owner=? OR (?!='' AND owner=? AND kind='encoding'))`,
+		root, id, assessmentOwner, owner, owner))
+}
+
+func (c MediaCheck) AutomaticReview() bool { return c.Owner == assessmentOwner }
 
 func (s *Store) AutomaticMediaCheck(ctx context.Context, root, id string) (MediaCheck, error) {
 	return scanMediaCheck(s.db.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND root_id=? AND id=?", assessmentOwner, root, id))
@@ -51,12 +78,15 @@ func (s *Store) ReadMediaReview(ctx context.Context, id string) (MediaReview, er
 }
 
 func (s *Store) SaveMediaReview(ctx context.Context, check MediaCheck, review MediaReview) error {
+	if !check.AutomaticReview() && check.Owner != review.Actor {
+		return ErrNotFound
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMediaCheck(tx.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE id=? AND owner=? AND state='reported' AND "+mediaCheckCurrent, check.ID, assessmentOwner))
+	current, err := scanMediaCheck(tx.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE id=? AND owner=? AND root_id=? AND state='reported' AND "+mediaCheckCurrent, check.ID, check.Owner, check.RootID))
 	if err != nil {
 		return err
 	}
@@ -117,4 +147,8 @@ func reviewedEncoding(ctx context.Context, db publicationQuery, owner string, vi
 	}
 	output, err := checkedEncodingOutput(ctx, db, check)
 	return check, output, err
+}
+
+func (s *Store) NoticeCheck(ctx context.Context, id string) (MediaCheck, error) {
+	return scanMediaCheck(s.db.QueryRowContext(ctx, "SELECT "+mediaCheckColumns+" FROM media_checks WHERE owner=? AND id=?", assessmentOwner, id))
 }

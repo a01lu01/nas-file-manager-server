@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -64,5 +65,61 @@ func TestVolumeSettingsRequireAdminAndRespectOldGrants(t *testing.T) {
 	}
 	if omitted := rootRequest(f.workerKey); !strings.Contains(omitted, `"volumes":[]`) {
 		t.Fatal(omitted)
+	}
+}
+
+func TestRecordingSuffixesClearSurvivesSettingsRoundTrip(t *testing.T) {
+	f := newFixture(t)
+	const uri = "/api/v1/admin/settings"
+	read := func() (string, config.Settings) {
+		t.Helper()
+		status, body, _ := f.request(http.MethodGet, uri, f.adminKey, "", nil)
+		var current struct {
+			Revision string
+			Settings config.Settings
+		}
+		if status != http.StatusOK || json.Unmarshal(body, &current) != nil || current.Revision == "" {
+			t.Fatal(status, string(body))
+		}
+		return current.Revision, current.Settings
+	}
+	revision, _ := read()
+	for _, values := range [][]string{{"_done"}, {}, nil} {
+		var settings config.Settings
+		if values != nil {
+			settings.RecordingSuffixes = &values
+		}
+		input, err := json.Marshal(map[string]any{"revision": revision, "settings": settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, body, _ := f.request(http.MethodPost, uri, f.adminKey, string(input), map[string]string{"Content-Type": "application/json"})
+		if status != http.StatusOK {
+			t.Fatal(status, string(body))
+		}
+		revision, settings = read()
+		if settings.RecordingSuffixes == nil || !slices.Equal(*settings.RecordingSuffixes, values) {
+			t.Fatal("clearing or omitting suffixes must not restore the default list", settings.RecordingSuffixes)
+		}
+	}
+}
+
+func TestShellReflectsRunningServerBuild(t *testing.T) {
+	f := newFixture(t)
+	response := func(url string) string {
+		t.Helper()
+		r := httptest.NewRecorder()
+		f.app.ServeHTTP(r, httptest.NewRequest(http.MethodGet, url, nil))
+		if r.Code != http.StatusOK || r.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal(url, r.Code, r.Header().Get("Cache-Control"))
+		}
+		return r.Body.String()
+	}
+	var active struct{ Version, Build string }
+	if err := json.Unmarshal([]byte(response("/healthz")), &active); err != nil || active.Version != Version || active.Build != BuildNumber {
+		t.Fatal(err, active)
+	}
+	if !strings.Contains(response("/"), `name="nfm-server-version" content="`+active.Version+"+build."+active.Build+".") {
+		t.Fatal("embedded web shell and public health check disagree on the server build")
 	}
 }

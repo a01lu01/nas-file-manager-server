@@ -1,0 +1,16 @@
+{
+  "src/doc-parser.ts": "474946d0140f09b8935d422d15d09168b619ca72d6d9a67a609ba27e990df108",
+  "src/doc-types.ts": "c11fc3b352d3b0a8f11351df9c942183aa292b80cee4f95461065f4ee1868c55",
+  "src/doc-cfb.ts": "806c5e567a46d2711ded2442867adc45d5fc04f13a3d4ebf65dea6736a082521",
+  "src/doc-layout.ts": "857f979217f3aa02ff012f4a1cf2182d6c4a40a43593c64280ba3b2bd68f8683",
+  "src/doc-view.ts": "42260c54b625376bdd3cefc062ae64f9e8fcf012ee0ed056537ab33cc95c3684",
+  "src/doc-session.ts": "c708f395768246ab278d42b05543fc5497a593cd7f6ef485643d685bb5b10dbc",
+  "src/doc.worker.ts": "76ee716e16f4ce1089bc042c2c96f3257db8323fec0e931ae0601d97db3d5c4a",
+  "src/vendor/jsdoc/docToText.cjs": "1480cd409c36b0e8890509516ff6909dffd73a825211e821e1e09b880fc635db",
+  "src/vendor/jsdoc/LICENSE": "45e4bda455be803c96d102e3c7bba71f785e7dc518f474af3dd5426aeca69a0d",
+  "src/style.css": "92c1ad4f00364fce402e58ae459b8c876f44e6815e3155b7a49396ff09af7222",
+  "src/baseline/legacy-doc.ts": "c6af611514a2dc6e5ce75a65fa31c9c70792ef81d3834c4dab396067c321a354",
+  "src/renderer.ts": "eed093bae85a92bea569fa1b979995581f47dceb3d2dd48f0751c73d1328113f",
+  "src/renderer.css": "7a446e39eccc3dc52c06843e64f548ee4f6a60812a497e9dcbb488e27c15c2ed"
+}
+

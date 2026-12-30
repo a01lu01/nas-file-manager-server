@@ -3,31 +3,35 @@ package server
 import "net/http"
 
 type playerText struct {
-	Play, Pause, Speed, Volume, Seek, Zoom, Fullscreen, Continuous string
+	Play, Pause, Speed, Volume, Seek, Zoom, Fullscreen, Continuous, Mute string
 }
 
 func playerLabels(lang string) playerText {
 	switch lang {
 	case "zh-CN":
-		return playerText{"播放", "暂停", "倍速", "音量", "播放进度", "缩放", "全屏", "连续播放"}
+		return playerText{"播放", "暂停", "倍速", "音量", "播放进度", "缩放", "全屏", "连续播放", "静音"}
 	case "zh-HK":
-		return playerText{"播放", "暫停", "倍速", "音量", "播放進度", "縮放", "全螢幕", "連續播放"}
+		return playerText{"播放", "暫停", "倍速", "音量", "播放進度", "縮放", "全螢幕", "連續播放", "靜音"}
 	default:
-		return playerText{"Play", "Pause", "Speed", "Volume", "Playback position", "Zoom", "Full screen", "Play continuously"}
+		return playerText{"Play", "Pause", "Speed", "Volume", "Playback position", "Zoom", "Full screen", "Play continuously", "Mute"}
 	}
 }
 
 const playbackControlsHTML = `
-<div class="playback-controls" hidden>
+<div class="playback-controls" hidden role="group">
 <div class="playback-actions">
-<button type="button" class="share-button" data-play="{{.Player.Play}}" data-pause="{{.Player.Pause}}">{{.Player.Play}}</button>
+<button type="button" class="media-icon" data-play="{{.Player.Play}}" data-pause="{{.Player.Pause}}" aria-label="{{.Player.Play}}">
+<svg class="icon-play" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4l14 8-14 8z"/></svg>
+<svg class="icon-pause" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></svg></button>
 <span data-time>0:00 / 0:00</span>
-<input data-volume type="range" aria-label="{{.Player.Volume}}" min="0" max="1" step="0.05" value="1">
+<details class="playback-volume"><summary class="media-icon" aria-label="{{.Player.Volume}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12 0a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/></svg></summary>
+<div class="volume-popover"><button class="media-icon" type="button" data-mute aria-label="{{.Player.Mute}}" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12 2l4 4m0-4l-4 4"/></svg></button>
+<input data-volume type="range" aria-label="{{.Player.Volume}}" min="0" max="1" step="0.05" value="1"></div></details>
 <select data-rate aria-label="{{.Player.Speed}}">
 <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
 </select>
-<button type="button" class="share-button" data-zoom aria-label="{{.Player.Zoom}}">1×</button>
-<button type="button" class="share-button" data-fullscreen>{{.Player.Fullscreen}}</button>
+<button type="button" class="media-icon" data-zoom aria-label="{{.Player.Zoom}}">1×</button>
+<button type="button" class="media-icon" data-fullscreen aria-label="{{.Player.Fullscreen}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
 </div>
 <input data-seek type="range" aria-label="{{.Player.Seek}}" min="0" step="0.1" value="0">
 </div>`
@@ -39,23 +43,37 @@ const playbackControlsJS = `(() => {
   const panel = document.querySelector(".playback-controls");
   if (!video || !panel) return;
   const toggle = panel.querySelector("[data-play]");
+  const shell = panel.parentElement;
+  const native = new URLSearchParams(location.search).get("controls") === "native";
   const seek = panel.querySelector("[data-seek]");
   const time = panel.querySelector("[data-time]");
   const rate = panel.querySelector("[data-rate]");
   const volume = panel.querySelector("[data-volume]");
+  const mute = panel.querySelector("[data-mute]");
+  const menu = panel.querySelector(".playback-volume");
   const zoom = panel.querySelector("[data-zoom]");
   const fullscreen = panel.querySelector("[data-fullscreen]");
   const next = document.querySelector("[data-next-video]");
   const continuous = document.querySelector("[data-continuous]");
   const resumeKey = video.dataset.resume ? "nfm-share-progress-v1:" + video.dataset.resume : "";
-  let lastSaved = 0, scale = 1, origin, hold, savedRate;
+  let lastSaved = 0, scale = 1, origin, hold, savedRate, hideTimer;
+  function reveal() {
+    if (native) return;
+    clearTimeout(hideTimer);
+    panel.classList.remove("controls-idle");
+    if (!video.paused && !menu.open && !panel.contains(document.activeElement)) {
+      hideTimer = setTimeout(() => panel.classList.add("controls-idle"), 2200);
+    }
+  }
   function seconds(value) {
     value = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
     const minutes = Math.floor(value / 60), remainder = String(value % 60).padStart(2, "0");
     return minutes + ":" + remainder;
   }
   function render() {
-    toggle.textContent = video.paused ? toggle.dataset.play : toggle.dataset.pause;
+    toggle.setAttribute("aria-label", video.paused ? toggle.dataset.play : toggle.dataset.pause);
+    toggle.classList.toggle("playing", !video.paused);
+    mute.setAttribute("aria-pressed", String(video.muted));
     seek.disabled = !Number.isFinite(video.duration);
     if (!seek.disabled) {
       seek.max = String(video.duration);
@@ -98,13 +116,28 @@ const playbackControlsJS = `(() => {
   volume.addEventListener("input", () => {
     video.volume = Number(volume.value);
     video.muted = video.volume === 0;
+    render();
   });
+  mute.addEventListener("click", () => { video.muted = !video.muted; render(); });
+  function expandPage(open) {
+    shell.classList.toggle("playback-window", open);
+    document.documentElement.classList.toggle("playback-expanded", open);
+    fullscreen.setAttribute("aria-pressed", String(open));
+    reveal();
+  }
   fullscreen.addEventListener("click", async () => {
+    if (shell.classList.contains("playback-window")) { expandPage(false); return; }
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else if (panel.parentElement.requestFullscreen) await panel.parentElement.requestFullscreen();
-      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+      if (document.fullscreenEnabled && shell.requestFullscreen) { await shell.requestFullscreen(); return; }
+      if (video.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
     } catch {}
+    expandPage(true);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    if (menu.open) { menu.open = false; menu.querySelector("summary").focus(); }
+    else if (shell.classList.contains("playback-window")) expandPage(false);
   });
   zoom.addEventListener("click", () => {
     scale = scale === 1 ? 1.5 : scale === 1.5 ? 2 : 1;
@@ -112,7 +145,7 @@ const playbackControlsJS = `(() => {
     zoom.textContent = String(scale) + "×";
   });
   video.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || video.paused) return;
+    if (native || event.button !== 0 || video.paused) return;
     release();
     origin = [event.clientX, event.clientY, event.pointerId];
     hold = setTimeout(() => {
@@ -147,8 +180,17 @@ const playbackControlsJS = `(() => {
       }
     }
   });
-  video.controls = false;
-  panel.hidden = false;
+  if (!native) {
+    video.controls = false;
+    panel.hidden = false;
+    for (const event of ["pointermove", "pointerdown", "focusin", "focusout"]) shell.addEventListener(event, reveal);
+    for (const event of ["play", "pause", "ended"]) video.addEventListener(event, reveal);
+    menu.addEventListener("toggle", reveal);
+    document.addEventListener("fullscreenchange", () => {
+      fullscreen.setAttribute("aria-pressed", String(document.fullscreenElement === shell));
+      reveal();
+    });
+  }
   render();
   if (video.readyState > 0) restore();
   if (new URLSearchParams(location.search).get("autoplay") === "1" && continuous && continuous.checked) video.play().catch(() => {});
@@ -178,6 +220,15 @@ const sharePlayerJS = `(() => {
         if (resume) player.play().catch(() => {});
       }, {once:true});
       player.src = source.href;
+      const download = document.querySelector("[data-playback-download]");
+      if (download) {
+        const allowed = response.headers.get("X-NFM-Download");
+        download.hidden = !allowed;
+        if (allowed) {
+          const url = new URL(allowed, location.href);
+          if (url.origin === location.origin) download.href = url.href;
+        }
+      }
       const filename = response.headers.get("X-NFM-Filename");
       if (filename) {
         const name = decodeURIComponent(filename);

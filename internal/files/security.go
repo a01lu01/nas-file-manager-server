@@ -49,6 +49,14 @@ func SecurityProtected(value []byte) (bool, error) {
 	return binary.LittleEndian.Uint16(value[2:4])&0x1000 != 0, nil
 }
 
+func VerifyUnchangedACL(expected, actual []byte) error {
+	protected, err := SecurityProtected(expected)
+	if err != nil {
+		return err
+	}
+	return verifyRestoredACL(expected, actual, protected)
+}
+
 func LocalOwnership(info os.FileInfo) (uint32, uint64, bool) {
 	value, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

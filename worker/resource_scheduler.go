@@ -68,6 +68,7 @@ func (w *workArea) cpuTools(ctx context.Context) (settings, func(), error) {
 	if w.shared == nil {
 		return c, func() {}, nil
 	}
+	stage(ctx, "wait_cpu")
 	c.toolGroup = w.shared.cpuGroup
 	for {
 		release, err := takeSlot(ctx, w.shared.cpu)
@@ -82,6 +83,7 @@ func (w *workArea) cpuTools(ctx context.Context) (settings, func(), error) {
 		} else if !state.NUMA0Busy {
 			c.CPUList = c.Shared.NUMA0
 		} else {
+			stage(ctx, "wait_yunlong")
 			release()
 			if err := pause(ctx, 5*time.Second); err != nil {
 				return c, nil, err

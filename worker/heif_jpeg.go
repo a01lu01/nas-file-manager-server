@@ -132,9 +132,13 @@ func (c settings) convertHEIF(ctx context.Context, input, destination string, qu
 	}
 	attempt, cancel := context.WithTimeout(ctx, time.Duration(c.DecodeLimitS)*time.Second)
 	defer cancel()
-	decoded, err := c.runTool(attempt, c.Directory, c.FFmpeg, 256<<20,
+	decoder := c.FFmpeg
+	if c.HEIFFmpeg != "" {
+		decoder = c.HEIFFmpeg
+	}
+	decoded, err := c.runTool(attempt, c.Directory, decoder, 256<<20,
 		"-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
-		"-threads", strconv.Itoa(c.Threads), "-i", input, "-map", "0:i:"+strconv.FormatUint(uint64(id), 10),
+		"-threads", strconv.Itoa(c.Threads), "-max_pixels", "64000000", "-i", input, "-map", "0:i:"+strconv.FormatUint(uint64(id), 10),
 		"-frames:v", "1", "-map_metadata", "-1", "-map_chapters", "-1",
 		"-c:v", "png", "-threads:v", "1", "-f", "image2pipe", "pipe:1")
 	if err != nil {

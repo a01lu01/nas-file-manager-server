@@ -13,7 +13,14 @@ type VideoShare struct {
 }
 
 func (s *Store) VideoShareKey(ctx context.Context) ([]byte, error) {
-	const key = "video_share_key"
+	return s.persistentSecret(ctx, "video_share_key")
+}
+
+func (s *Store) DeferredUploadKey(ctx context.Context) ([]byte, error) {
+	return s.persistentSecret(ctx, "deferred_upload_key")
+}
+
+func (s *Store) persistentSecret(ctx context.Context, key string) ([]byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -28,7 +35,7 @@ func (s *Store) VideoShareKey(ctx context.Context) ([]byte, error) {
 	}
 	secret, err := hex.DecodeString(text)
 	if err != nil || len(secret) != 32 {
-		return nil, errors.New("video_share_key_invalid")
+		return nil, errors.New("signing_key_invalid")
 	}
 	return secret, tx.Commit()
 }
@@ -68,25 +75,31 @@ func (s *Store) CreateVideoShare(ctx context.Context, expected Video, owner stri
 	if v.PublishedAssetID == "" || expires <= now {
 		return VideoShare{}, false, ErrVideoPublicationUnavailable
 	}
-	share, created, err := createVideoShare(ctx, tx, v, owner, now, expires)
+	share, created, err := createVideoShare(ctx, tx, v, owner, now, expires, ShareCreation{})
 	if err != nil {
 		return VideoShare{}, false, err
 	}
 	return share, created, tx.Commit()
 }
 
-func createVideoShare(ctx context.Context, tx *sql.Tx, v Video, owner string, now, expires int64) (VideoShare, bool, error) {
-	share, err := scanVideoShare(tx.QueryRowContext(ctx, activeShare, owner, v.Asset.RootID, v.ID, now))
-	if err == nil {
-		return share, false, nil
+func createVideoShare(ctx context.Context, tx *sql.Tx, v Video, owner string, now, expires int64, creation ShareCreation) (VideoShare, bool, error) {
+	if creation.Key == "" || creation.ReuseExisting {
+		share, err := scanVideoShare(tx.QueryRowContext(ctx, activeShare, owner, v.Asset.RootID, v.ID, now))
+		if err == nil {
+			creation.Policy = ""
+			return share, false, recordShareCreation(ctx, tx, owner, "video", share.ID, share.ExpiresMS, creation)
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return VideoShare{}, false, err
+		}
 	}
-	if !errors.Is(err, ErrNotFound) {
-		return VideoShare{}, false, err
-	}
-	share = VideoShare{ID: ID(), Owner: owner, RootID: v.Asset.RootID, VideoID: v.ID, CreatedMS: now, ExpiresMS: expires}
-	_, err = tx.ExecContext(ctx, "INSERT INTO video_shares("+shareColumns+") VALUES(?,?,?,?,?,?,0)",
+	share := VideoShare{ID: ID(), Owner: owner, RootID: v.Asset.RootID, VideoID: v.ID, CreatedMS: now, ExpiresMS: expires}
+	_, err := tx.ExecContext(ctx, "INSERT INTO video_shares("+shareColumns+") VALUES(?,?,?,?,?,?,0)",
 		share.ID, share.Owner, share.RootID, share.VideoID, share.CreatedMS, share.ExpiresMS)
 	if err != nil {
+		return VideoShare{}, false, err
+	}
+	if err := recordShareCreation(ctx, tx, owner, "video", share.ID, expires, creation); err != nil {
 		return VideoShare{}, false, err
 	}
 	return share, true, nil

@@ -10,6 +10,9 @@ import (
 
 // VideoRegistration enables metadata-only discovery for one monitored root.
 type VideoRegistration struct {
+	// Derived only from a successfully mounted administrative media watch.
+	ManagedPrefix         string                 `json:"-"`
+	InheritSuffixes       bool                   `json:"inherit_suffixes,omitempty"`
 	OutputSuffixes        []string               `json:"output_suffixes,omitempty"`
 	OutputDirectories     []VideoOutputDirectory `json:"output_directories,omitempty"`
 	AutomaticReplacements []VideoOutputDirectory `json:"automatic_replacements,omitempty"`
@@ -31,17 +34,37 @@ func (p *FileMonitoring) VideoRegistrationFor(root string) *VideoRegistration {
 	return nil
 }
 
+func (p *VideoRegistration) Managed(name string) bool {
+	if p == nil || p.ManagedPrefix == "" || path.Clean(name) != name || !validVideoDirectory(path.Dir(name)) {
+		return false
+	}
+	return p.ManagedPrefix == "." || strings.HasPrefix(name, p.ManagedPrefix+"/")
+}
+
+func (p *VideoRegistration) Automatic() bool {
+	return p != nil && (len(p.AutomaticReplacements) > 0 || p.ManagedPrefix != "")
+}
+
+func DefaultRecordingSuffixes() []string { return []string{"_压缩", "-压缩", "-1", "_1"} }
+
+func ValidateRecordingSuffixes(values []string) error {
+	if len(values) > 16 {
+		return errors.New("config_invalid_video_output_suffix")
+	}
+	return (&VideoRegistration{OutputSuffixes: values}).validate()
+}
+
 func (p *VideoRegistration) validate() error {
 	if p == nil {
 		return nil
 	}
 	if len(p.OutputDirectories) > 16 || len(p.AutomaticReplacements) > 16 ||
-		len(p.AutomaticReplacements) != 0 && len(p.OutputSuffixes) > 16 {
+		p.Automatic() && len(p.OutputSuffixes) > 16 {
 		return errors.New("config_invalid_video_registration")
 	}
 	seen := make(map[string]bool, len(p.OutputSuffixes))
 	for _, suffix := range p.OutputSuffixes {
-		if strings.TrimSpace(suffix) == "" || strings.ContainsAny(suffix, "/\\") || strings.ContainsFunc(suffix, unicode.IsControl) || seen[suffix] {
+		if len(suffix) > 128 || strings.TrimSpace(suffix) == "" || strings.ContainsAny(suffix, "/\\") || strings.ContainsFunc(suffix, unicode.IsControl) || seen[suffix] {
 			return errors.New("config_invalid_video_output_suffix")
 		}
 		seen[suffix] = true
@@ -113,9 +136,12 @@ func (p *VideoRegistration) SourceStems(output string) []string {
 	base := path.Base(output)
 	stem := strings.TrimSuffix(base, path.Ext(base))
 	outputDir := path.Dir(output)
+	if p.ManagedPrefix != "" && !p.Managed(output) {
+		return nil
+	}
 	sourceDirs := []string{outputDir}
 	for _, rule := range p.OutputDirectories {
-		if rule.OutputDirectory == outputDir {
+		if rule.OutputDirectory == outputDir && (p.ManagedPrefix == "" || p.Managed(path.Join(rule.SourceDirectory, "probe"))) {
 			sourceDirs = append(sourceDirs, rule.SourceDirectory)
 			break
 		}
@@ -149,6 +175,16 @@ func (p *VideoRegistration) AutomaticOutputStems(source string) (sameDirectory, 
 		return nil, nil
 	}
 	stem := strings.TrimSuffix(path.Base(source), path.Ext(source))
+	if p.ManagedPrefix != "" {
+		if !p.Managed(source) {
+			return nil, nil
+		}
+		base := recordingStem(path.Dir(source), stem)
+		sameDirectory = []string{base}
+		for _, suffix := range p.OutputSuffixes {
+			sameDirectory = append(sameDirectory, base+suffix)
+		}
+	}
 	for _, rule := range p.AutomaticReplacements {
 		if rule.SourceDirectory != path.Dir(source) {
 			continue
@@ -171,12 +207,20 @@ func (p *VideoRegistration) AutomaticSourceStems(output string) []string {
 	if p == nil || RecordingExtension(output) != ".mp4" {
 		return nil
 	}
+	var stems []string
+	stem := strings.TrimSuffix(path.Base(output), path.Ext(output))
+	if p.ManagedPrefix != "" {
+		if !p.Managed(output) {
+			return nil
+		}
+		stems = p.sourceStems(path.Dir(output), stem)
+	}
 	for _, rule := range p.AutomaticReplacements {
-		if rule.OutputDirectory == path.Dir(output) {
-			return p.sourceStems(rule.SourceDirectory, strings.TrimSuffix(path.Base(output), path.Ext(output)))
+		if rule.OutputDirectory == path.Dir(output) && (len(stems) == 0 || rule.SourceDirectory != rule.OutputDirectory) {
+			stems = append(stems, p.sourceStems(rule.SourceDirectory, stem)...)
 		}
 	}
-	return nil
+	return stems
 }
 
 func (c Config) validateAutomaticReplacements(root MonitorRoot) error {
@@ -189,7 +233,7 @@ func (c Config) validateAutomaticReplacements(root MonitorRoot) error {
 	}
 	watched := func(directory string) bool {
 		return slices.ContainsFunc(root.WatchDirectories, func(watch WatchDirectory) bool {
-			return directory == watch.Prefix || strings.HasPrefix(directory, watch.Prefix+"/")
+			return watch.Prefix == "." || directory == watch.Prefix || strings.HasPrefix(directory, watch.Prefix+"/")
 		})
 	}
 	for _, rule := range root.VideoRegistration.AutomaticReplacements {

@@ -1,0 +1,190 @@
+{
+  "settings_response": {
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "needs_restart": false,
+    "output_storage": {
+      "capacity_bytes": 21474836480,
+      "reserve_bytes": 1073741824
+    },
+    "settings": {
+      "media_filters": {
+        "default": {},
+        "capacity_bytes": 10737418240,
+        "retain_hours": 24,
+        "auto_reclaim": false,
+        "compressed_suffixes": "_压缩,-压缩,_compressed,-compressed",
+        "plan": {
+          "global": {
+            "mode": "manual",
+            "size": {
+              "min_bytes": 100000000,
+              "max_bytes": 0
+            },
+            "exclude_terms": "样片,草稿",
+            "early": true,
+            "save_mode": "stage",
+            "saving": true,
+            "minimum": 15
+          },
+          "folders": [
+            {
+              "root": "training",
+              "directory": "课程",
+              "options": {
+                "save_mode": "directory",
+                "save_directory": "成品",
+                "suffix": "_压缩",
+                "naming": true,
+                "size": {
+                  "min_bytes": 104857600
+                }
+              }
+            },
+            {
+              "root": "training",
+              "directory": "课程/公开课",
+              "options": {
+                "save_mode": "source",
+                "exclude_terms": ""
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "legacy_options": {
+    "naming": true,
+    "auto_save_source": false,
+    "destination": "原有建议目录",
+    "suffix": "_压缩",
+    "exclude": "-样例",
+    "size": {
+      "min_bytes": 1,
+      "max_bytes": 0
+    }
+  },
+  "history_preview": {
+    "count": 1,
+    "small": 0,
+    "large": 0,
+    "unconfirmed": 0,
+    "excluded": 3,
+    "excluded_output": 2,
+    "excluded_term": 1,
+    "bytes": 335544320,
+    "largest": 335544320,
+    "truncated": false,
+    "page": 0
+  },
+  "manual_review": {
+    "id": "11111111111111111111111111111111",
+    "root_id": "training",
+    "path": "课程/样本.mov",
+    "state": "reported",
+    "manual": true,
+    "source_bytes": 335544320,
+    "output_bytes": 104857600,
+    "report": {
+      "outcome": "decoded",
+      "observations": []
+    },
+    "can_approve": true,
+    "proposed_name": "样本_压缩.mp4",
+    "proposed_parent": "成品",
+    "discard": {
+      "attempt": "22222222222222222222222222222222",
+      "placed": false,
+      "reason": "ready",
+      "proof": "3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  },
+  "discard_request": {
+    "root_id": "training",
+    "attempt": "22222222222222222222222222222222",
+    "proof": "3333333333333333333333333333333333333333333333333333333333333333",
+    "confirm": true
+  },
+  "discard_success": {
+    "discarded": true,
+    "released": 104857600
+  },
+  "center": {
+    "revision": "44444444444444444444444444444444",
+    "nodes": [
+      {
+        "principal": "node-555555555555555555",
+        "policy": {
+          "label": "示例媒体机",
+          "state": "ready",
+          "mode": "managed",
+          "roots": [
+            "training"
+          ],
+          "allow": [
+            "encoding"
+          ],
+          "gpu": false
+        },
+        "allowed_roots": [
+          "training"
+        ],
+        "rotatable": true,
+        "online": true,
+        "available": false,
+        "active_tasks": 1,
+        "draining": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "11111111111111111111111111111111",
+        "root": "training",
+        "output": "discarded",
+        "state": "reported",
+        "kind": "encoding",
+        "reviewable": false
+      }
+    ],
+    "effective_rules": {
+      "training": [
+        {
+          "manual": true,
+          "history": true,
+          "early": true,
+          "rule": {
+            "directory": "课程",
+            "min_bytes": 104857600
+          },
+          "save_mode": "directory",
+          "save_directory": "成品",
+          "exclude_terms": "样片,草稿"
+        }
+      ]
+    }
+  },
+  "remove_request": {
+    "op": "remove",
+    "id": "node-555555555555555555",
+    "revision": "44444444444444444444444444444444",
+    "confirm": true
+  },
+  "remove_wait": {
+    "id": "node-555555555555555555",
+    "revision": "66666666666666666666666666666666",
+    "state": "draining",
+    "active_tasks": 1
+  },
+  "remove_success": {
+    "id": "node-555555555555555555",
+    "revision": "77777777777777777777777777777777",
+    "state": "removed",
+    "active_tasks": 0
+  },
+  "stale_error": {
+    "error": {
+      "code": "precondition_failed"
+    },
+    "request_id": "88888888888888888888888888888888"
+  }
+}

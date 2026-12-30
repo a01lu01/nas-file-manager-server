@@ -1,0 +1,4 @@
+# Retired. Do not include this layer in a deployment.
+# Set NFM_UID and NFM_GID to a dedicated non-admin DSM account instead.
+# See docs/synology-access.md for migration and verification.
+services: {}

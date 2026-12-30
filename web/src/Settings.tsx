@@ -1,199 +1,517 @@
-import { useEffect, useState } from 'react';
-import { Plus, Save, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Film,
+  HardDrive,
+  Images,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Server,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import { post, reason, request, type Volume } from './api';
 import { Empty, ErrorMessage } from './components';
 import type { Translate } from './i18n';
+import { GalleriesSection } from './settings/GalleriesSection';
+import type { PendingSizeEntry } from './settings/media-plan';
+import { MediaSection } from './settings/MediaSection';
+import { MonitoringVideoSection } from './settings/MonitoringVideoSection';
+import { NasStatusSection } from './settings/NasStatusSection';
+import { ShareAddressHero } from './settings/ShareAddressHero';
+import { RestartButton } from './settings/RestartButton';
+import { StorageSection } from './settings/StorageSection';
+import {
+  availableSections,
+  buildSavePayload,
+  dirtySummary,
+  effectiveSettings,
+  isShareAddressDirty,
+  isVolumesDirty,
+  validateSettings,
+  type ConfigSectionId,
+  type Gallery,
+  type Registration,
+  type SettingsResponse,
+  type SettingsSectionId,
+  type SettingsValues,
+  type ValidationIssue,
+  type Watch,
+} from './settings/settings-model';
 
-interface Watch { mount_id: string; directory: string }
-interface Gallery { id:string; label:string; root_id:string; directory:string }
-interface DirectoryRule { source_directory: string; output_directory: string }
-interface Registration {
-  output_suffixes?: string[];
-  output_directories?: DirectoryRule[];
-  automatic_replacements?: DirectoryRule[];
-}
-interface SettingsValues { share_base_url?: string; registration?: Record<string, Registration>; galleries?: Gallery[]; volumes?: Volume[]; watches?: Watch[]; dispatch?: Record<string, string> }
-interface SettingsResponse {
-  revision: string;
-  needs_restart: boolean;
-  settings: SettingsValues;
-  share_address?: { candidate: string; active: string };
-  volumes: Volume[] | null;
-  galleries: Gallery[] | null;
-  watches: Watch[];
-  roots: { id: string; label: string }[];
-  monitor_mounts: { id: string; root_id: string; prefix: string }[];
-  media_defaults: Record<string, string>;
-  registration_defaults: Record<string, Registration>;
+const NasAccounts = lazy(() => import('./NasAccounts'));
+
+interface SectionMeta {
+  id: SettingsSectionId;
+  icon: LucideIcon;
+  titleKey: string;
+  descKey: string;
+  immediate?: boolean;
 }
 
-export function Settings({ t }: { t: Translate }) {
+const SECTION_META: Record<SettingsSectionId, SectionMeta> = {
+  storage: {
+    id: 'storage',
+    icon: HardDrive,
+    titleKey: 'settingsNavStorage',
+    descKey: 'settingsNavStorageDesc',
+  },
+  galleries: {
+    id: 'galleries',
+    icon: Images,
+    titleKey: 'settingsNavGalleries',
+    descKey: 'settingsNavGalleriesDesc',
+  },
+  monitoring: {
+    id: 'monitoring',
+    icon: Activity,
+    titleKey: 'settingsNavMonitoring',
+    descKey: 'settingsNavMonitoringDesc',
+  },
+  media: {
+    id: 'media',
+    icon: Film,
+    titleKey: 'settingsNavMedia',
+    descKey: 'settingsNavMediaDesc',
+  },
+  status: {
+    id: 'status',
+    icon: Server,
+    titleKey: 'settingsNavStatus',
+    descKey: 'settingsNavStatusDesc',
+    immediate: true,
+  },
+  accounts: {
+    id: 'accounts',
+    icon: Users,
+    titleKey: 'settingsNavAccounts',
+    descKey: 'settingsNavAccountsDesc',
+    immediate: true,
+  },
+};
+
+export function Settings({ t, mediaRules = false }: { t: Translate;mediaRules?:boolean }) {
   const [config, setConfig] = useState<SettingsResponse>();
   const [edited, setEdited] = useState<SettingsValues>({});
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(mediaRules?'media':'storage');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [scanningId, setScanningId] = useState('');
+  const [scanFeedback, setScanFeedback] = useState<{ id: string; code: string } | null>(null);
+  const [validationIssue, setValidationIssue] = useState<ValidationIssue | null>(null);
+  // Drafts belong to the settings form. Changing tabs unmounts the editor.
+  const [pendingSizes, setPendingSizes] = useState<Record<string, PendingSizeEntry>>({});
+  const [mediaEditor, setMediaEditor] = useState({ key: 0, scope: 'global' });
+
+  function resetMediaEditor(scope = 'global') {
+    setMediaEditor(prev => ({ key: prev.key + 1, scope }));
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     request<SettingsResponse>('admin/settings', { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) { setConfig(result); setEdited({}); } })
-      .catch(error => { if (!controller.signal.aborted) setError(reason(error)); });
+      .then(result => {
+        if (!controller.signal.aborted) {
+          setConfig(result);
+          setPendingSizes({});
+          resetMediaEditor();
+          setEdited({});
+          setValidationIssue(null);
+        }
+      })
+      .catch(failure => {
+        if (!controller.signal.aborted) setError(reason(failure));
+      });
     return () => controller.abort();
   }, [refresh]);
 
-  if (!config) return error ? <ErrorMessage code={error} t={t} /> : <Empty loading>{t('loading')}</Empty>;
-  const volumes = edited.volumes ?? config.volumes ?? [];
-  const galleries = edited.galleries ?? config.galleries ?? [];
-  const watches = edited.watches ?? config.watches ?? [];
-  const registration = { ...config.settings.registration, ...edited.registration };
-  const dispatch = { ...config.settings.dispatch, ...edited.dispatch };
+  useEffect(() => {
+    if (!validationIssue) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(`[data-field-id="${validationIssue.fieldId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [validationIssue, activeSection]);
 
-  function change(values: SettingsValues) {
+  const watchPanel = activeSection === 'monitoring' && !!config?.storage_policy;
+  useEffect(() => {
+    if (!watchPanel) return;
+    const controller = new AbortController();
+    let timer: number;
+    let active=false;
+    async function tick() {
+      if(document.hidden || active || controller.signal.aborted) return;
+      active=true;
+      let delay=15000;
+      try {
+        const policy = await request<NonNullable<SettingsResponse['storage_policy']>>('admin/settings?section=watch_status',{signal:controller.signal});
+        if(policy.active?.some(w=>w.media_state==='initializing'||w.media_state==='reconciling'))delay=2000;
+        if(!controller.signal.aborted)setConfig(old=>old?{...old,storage_policy:policy}:old);
+      } catch {
+        // Preserve unsaved edits on a missed sample.
+      } finally {
+        active=false;
+        if(!document.hidden&&!controller.signal.aborted)timer=window.setTimeout(tick,delay);
+      }
+    }
+    function visibility(){window.clearTimeout(timer);void tick()}
+    document.addEventListener('visibilitychange',visibility);
+    void tick();
+    return ()=>{controller.abort();window.clearTimeout(timer);document.removeEventListener('visibilitychange',visibility)};
+  }, [watchPanel]);
+
+  if (!config) {
+    return error ? <ErrorMessage code={error} t={t} /> : <Empty loading>{t('loading')}</Empty>;
+  }
+
+  const sections = availableSections(config);
+  const currentSection = sections.includes(activeSection) ? activeSection : sections[0];
+  const currentMeta = SECTION_META[currentSection];
+  const values = effectiveSettings(config, edited);
+  const dirty = dirtySummary(config, edited, pendingSizes);
+  const shareDirty = isShareAddressDirty(config, edited);
+  const volumesDirty = isVolumesDirty(config, edited);
+  const pendingRestart = config.needs_restart || !!config.mount_sync_needed;
+  const restartButton = <RestartButton t={t} config={config} busy={busy} dirty={dirty.hasChanges} pending={pendingRestart} />;
+  const scanDisabled = dirty.galleryEdited || config.needs_restart;
+  const shareInvalid = validationIssue?.fieldId === 'share-base-url';
+  const activeFieldError =
+    !shareInvalid && validationIssue?.section === currentSection ? validationIssue.fieldId : undefined;
+
+  function change(patch: SettingsValues) {
     setSaved(false);
-    setEdited(previous => ({ ...previous, ...values }));
+    setValidationIssue(null);
+    setEdited(previous => ({ ...previous, ...patch }));
   }
-  function updateVolume(index: number, update: Partial<Volume>) {
-    change({ volumes: volumes.map((volume, current) => current === index ? { ...volume, ...update } : volume) });
+
+  function discardChanges() {
+    setEdited({});
+    setValidationIssue(null);
+    setPendingSizes({});
+    resetMediaEditor();
+    setError('');
+    setSaved(false);
   }
-  function rootLabel(id: string) {
-    return config?.roots.find(root => root.id === id)?.label || id;
+
+  async function scanGallery(id: string) {
+    if (busy || !id.trim()) return;
+    setBusy(true);
+    setScanningId(id);
+    setError('');
+    setScanFeedback(null);
+    try {
+      const result = await post<{ state: string }>('galleries/' + encodeURIComponent(id) + '/scan', {});
+      setScanFeedback({
+        id,
+        code: result.state === 'waiting' ? 'galleryScanWaiting' : 'galleryScanQueued',
+      });
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+      setScanningId('');
+    }
   }
+
   async function save() {
     if (busy || !config) return;
+    const issue = validateSettings(config, edited, pendingSizes);
+    if (issue) {
+      if (issue.scopeKey) resetMediaEditor(issue.scopeKey);
+      if (issue.fieldId !== 'share-base-url') {
+        setActiveSection(issue.section);
+      }
+      setValidationIssue(issue);
+      return;
+    }
+
     setBusy(true);
     setError('');
     setSaved(false);
+    setValidationIssue(null);
+
+    const payload = buildSavePayload(config, edited);
     try {
-      const result = await post<{revision: string; needs_restart: boolean}>('admin/settings',
-        { revision: config.revision, settings: { ...config.settings, ...edited, dispatch, registration } });
-      setConfig({ ...config, ...result, settings: { ...config.settings, ...edited, dispatch, registration }, volumes, watches, galleries });
+      const result = await post<{ revision: string; needs_restart: boolean }>('admin/settings', {
+        revision: config.revision,
+        settings: payload,
+      });
+      setConfig({
+        ...config,
+        ...result,
+        settings: payload,
+        volumes: payload.volumes ?? config.volumes,
+        watches: payload.watches ?? config.watches,
+        galleries: payload.galleries ?? config.galleries,
+      });
       setEdited({});
+      setPendingSizes({});
       setSaved(true);
-    } catch (failure) { setError(reason(failure)); }
-    finally { setBusy(false); }
+    } catch (failure) {
+      setError(reason(failure));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return <form className="settings-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-    {error ? <><ErrorMessage code={error} t={t} /><button type="button" className="button" disabled={busy} onClick={() => { setError(''); setRefresh(value => value + 1); }}>{t('refresh')}</button></> : null}
-    {config.needs_restart || saved ? <p className="notice" role="status">{t(config.needs_restart ? 'settingsRestart' : 'settingsSaved')}</p> : null}
-    {config.share_address ? <fieldset disabled={busy}>
-      <legend>{t('settingsShareAddress')}</legend>
-      <p className="muted">{t('settingsShareAddressHint')}</p>
-      <label>{t('settingsShareAddressURL')}
-        <input type="url" autoCapitalize="none" spellCheck={false} maxLength={512}
-          placeholder={config.share_address.candidate}
-          value={edited.share_base_url ?? config.settings.share_base_url ?? config.share_address.candidate}
-          onChange={event => change({ share_base_url: event.target.value.trim() })} />
-      </label>
-      <p className="muted">{t('settingsShareAddressActive')} <bdi>{config.share_address.active}</bdi></p>
-      <button type="button" className="button" onClick={() => change({ share_base_url: '' })}>{t('settingsShareAddressReset')}</button>
-    </fieldset> : null}
-    <fieldset disabled={busy}>
-      <legend>{t('settingsVolumes')}</legend>
-      {volumes.map((volume, index) => <div className="settings-group" key={index}>
-        <div className="settings-row">
-          <label>{t('settingsID')}<input required value={volume.id} maxLength={48} onChange={event => updateVolume(index, { id: event.target.value })} /></label>
-          <label>{t('settingsLabel')}<input required value={volume.label} maxLength={256} onChange={event => updateVolume(index, { label: event.target.value })} placeholder="/volume1" /></label>
-          <button type="button" className="icon-button" aria-label={t('delete')} onClick={() => change({ volumes: volumes.filter((_, current) => current !== index) })}><Trash2 size={17} /></button>
-        </div>
-        {volume.locations.map((location, row) => <div className="settings-row" key={row}>
-          <label>{t('locations')}<select required value={location.root_id} onChange={event =>
-            updateVolume(index, { locations: volume.locations.map((item, current) => current === row ? { ...item, root_id: event.target.value } : item) })}>
-            <option value="">{t('settingsChoose')}</option>{config.roots.map(root => <option key={root.id} value={root.id}>{root.label || root.id}</option>)}
-          </select></label>
-          <label>{t('settingsVolumePath')}<input value={location.path} maxLength={4096} onChange={event =>
-            updateVolume(index, { locations: volume.locations.map((item, current) => current === row ? { ...item, path: event.target.value } : item) })} /></label>
-          <button type="button" className="icon-button" aria-label={t('delete')} onClick={() => updateVolume(index, { locations: volume.locations.filter((_, current) => current !== row) })}><Trash2 size={17} /></button>
-        </div>)}
-        <button type="button" className="button" onClick={() => updateVolume(index, { locations: [...volume.locations, { root_id: '', path: '' }] })}><Plus size={16} />{t('settingsAddLocation')}</button>
-      </div>)}
-      <button type="button" className="button" onClick={() => change({ volumes: [...volumes, { id: '', label: '', locations: [{ root_id: '', path: '' }] }] })}><Plus size={16} />{t('settingsAddVolume')}</button>
-    </fieldset>
-    <fieldset disabled={busy}>
-      <legend>{t('settingsWatches')}</legend>
-      <p className="muted">{t('settingsWatchHint')}</p>
-      {watches.map((watch, index) => <div className="settings-row" key={index}>
-        <label>{t('locations')}<select required value={watch.mount_id} onChange={event =>
-          change({ watches: watches.map((item, row) => row === index ? { ...item, mount_id: event.target.value } : item) })}>
-          <option value="">{t('settingsChoose')}</option>{config.monitor_mounts.map(mount => <option key={mount.id} value={mount.id}>{rootLabel(mount.root_id)}{mount.prefix ? ' / ' + mount.prefix : ''}</option>)}
-        </select></label>
-        <label>{t('recordDirectory')}<input value={watch.directory} maxLength={4096} onChange={event =>
-          change({ watches: watches.map((item, row) => row === index ? { ...item, directory: event.target.value } : item) })} /></label>
-        <button type="button" className="icon-button" aria-label={t('delete')} onClick={() => change({ watches: watches.filter((_, row) => row !== index) })}><Trash2 size={17} /></button>
-      </div>)}
-      {config.monitor_mounts.length ? <button type="button" className="button" onClick={() => change({ watches: [...watches, { mount_id: '', directory: '' }] })}><Plus size={16} />{t('settingsAddWatch')}</button> :
-        <p className="muted">{t('settingsNoWatches')}</p>}
-    </fieldset>
-    <fieldset disabled={busy}>
-      <legend>{t('settingsGalleries')}</legend>
-      {galleries.map((gallery, index) => {
-        function update(fields: Partial<Gallery>) {
-          change({ galleries: galleries.map((item, row) => row === index ? { ...item, ...fields } : item) });
-        }
-        return <div className="settings-row" key={index}>
-          <label>{t('settingsID')}<input required value={gallery.id} onChange={event => update({id:event.target.value})} /></label>
-          <label>{t('settingsLabel')}<input required value={gallery.label} onChange={event => update({label:event.target.value})} /></label>
-          <label>{t('locations')}<select required value={gallery.root_id} onChange={event => update({root_id:event.target.value})}>
-            <option value="">{t('settingsChoose')}</option>{config.roots.map(root => <option key={root.id} value={root.id}>{root.label || root.id}</option>)}
-          </select></label>
-          <label>{t('recordDirectory')}<input value={gallery.directory} onChange={event => update({directory:event.target.value})} /></label>
-          <button type="button" className="icon-button" aria-label={t('delete')} onClick={() => change({galleries:galleries.filter((_,row) => row !== index)})}><Trash2 size={17}/></button>
-        </div>;
-      })}
-      <button type="button" className="button" onClick={() => change({galleries:[...galleries,{id:'',label:'',root_id:'',directory:''}]})}><Plus size={16}/>{t('settingsGalleryAdd')}</button>
-    </fieldset>
-    {Object.keys(config.registration_defaults).length ? <fieldset disabled={busy}>
-      <legend>{t('settingsRegistration')}</legend>
-      <p className="muted">{t('settingsRegistrationHint')}</p>
-      {Object.entries(config.registration_defaults).map(([root, defaults]) => {
-        const rule = registration[root] ?? defaults;
-        function update(values: Partial<Registration>) {
-          change({ registration: { ...registration, [root]: { ...rule, ...values } } });
-        }
-        return <details className="settings-group" key={root}>
-          <summary>{rootLabel(root)}</summary>
-          <fieldset><legend>{t('settingsSuffixes')}</legend>
-            {(rule.output_suffixes ?? []).map((suffix, index, values) => <div className="settings-row" key={index}>
-              <label>{t('settingsSuffix')}<input required value={suffix} maxLength={64} onChange={event =>
-                update({ output_suffixes: values.map((value, row) => row === index ? event.target.value : value) })} /></label>
-              <button type="button" className="icon-button" aria-label={t('delete')} onClick={() =>
-                update({ output_suffixes: values.filter((_, row) => row !== index) })}><Trash2 size={17} /></button>
-            </div>)}
-            <button type="button" className="button" onClick={() =>
-              update({ output_suffixes: [...(rule.output_suffixes ?? []), ''] })}><Plus size={16} />{t('settingsSuffixAdd')}</button>
-          </fieldset>
-          {(['output_directories', 'automatic_replacements'] as const).map(key => {
-            const rules = rule[key] ?? [];
-            return <fieldset key={key}><legend>{t('settingsRule_' + key)}</legend>
-              {rules.map((entry, index) => {
-                function changeDirectory(fields: Partial<DirectoryRule>) {
-                  update({ [key]: rules.map((item, row) => row === index ? { ...item, ...fields } : item) });
-                }
-                return <div className="settings-row" key={index}>
-                  <label>{t('settingsSourceDir')}<input required value={entry.source_directory} onChange={event =>
-                    changeDirectory({ source_directory: event.target.value })} /></label>
-                  <label>{t('settingsOutputDir')}<input required value={entry.output_directory} onChange={event =>
-                    changeDirectory({ output_directory: event.target.value })} /></label>
-                  <button type="button" className="icon-button" aria-label={t('delete')} onClick={() =>
-                    update({ [key]: rules.filter((_, row) => row !== index) })}><Trash2 size={17} /></button>
-                </div>;
-              })}
-              <button type="button" className="button" disabled={rules.length >= 16} onClick={() =>
-                update({ [key]: [...rules, { source_directory: '', output_directory: '' }] })}><Plus size={16} />{t('settingsRuleAdd')}</button>
-            </fieldset>;
+  const configSections = sections.filter((id): id is ConfigSectionId => id !== 'accounts' && id !== 'status');
+  const hasStatus = sections.includes('status');
+  const hasAccounts = sections.includes('accounts');
+  const dirtyLabels: string[] = [];
+  if (shareDirty) dirtyLabels.push(t('settingsShareAddress'));
+  for (const id of dirty.sections) {
+    if (id === 'storage') {
+      if (volumesDirty) dirtyLabels.push(t(SECTION_META.storage.titleKey));
+    } else {
+      dirtyLabels.push(t(SECTION_META[id].titleKey));
+    }
+  }
+  const dirtySectionLabels = dirtyLabels.join(' · ');
+
+  return (
+    <div className="settings-page">
+      {config.share_address ? (
+        <ShareAddressHero
+          t={t}
+          activeAddress={config.share_address.active}
+          ddnsAvailable={config.share_ddns_available}
+          candidateAddress={config.share_address.candidate}
+          value={values.shareBaseUrl}
+          busy={busy}
+          invalid={shareInvalid}
+          onChange={value => change({ share_base_url: value })}
+          onReset={() => change({ share_base_url: '' })}
+          onSubmit={() => void save()}
+        />
+      ) : null}
+
+      <nav className="settings-tabs" aria-label={t('settings')}>
+        <div className="settings-tabs-group" role="tablist">
+          {configSections.map(id => {
+            const meta = SECTION_META[id];
+            const Icon = meta.icon;
+            const isDirty = id === 'storage' ? volumesDirty : dirty.sections.includes(id);
+            const isCurrent = currentSection === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={isCurrent}
+                className={`settings-tab${isCurrent ? ' active' : ''}`}
+                onClick={() => setActiveSection(id)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span className="settings-tab-label">{t(meta.titleKey)}</span>
+                {isDirty ? <span className="settings-nav-dot" aria-hidden="true" /> : null}
+              </button>
+            );
           })}
-        </details>;
-      })}
-    </fieldset> : null}
-    {Object.keys(config.media_defaults).length ? <fieldset disabled={busy}>
-      <legend>{t('settingsMedia')}</legend>
-      {Object.entries(config.media_defaults).map(([root, mode]) => <label className="settings-check" key={root}>
-        <input type="checkbox" checked={(dispatch[root] ?? mode) === 'automatic'} onChange={event =>
-          change({ dispatch: { ...dispatch, [root]: event.target.checked ? 'automatic' : 'manual' } })} />
-        <span>{rootLabel(root)} · {t('settingsAutoDispatch')}</span>
-      </label>)}
-    </fieldset> : null}
-    <button type="submit" className="primary" disabled={busy || Object.keys(edited).length === 0}><Save size={17} />{t('settingsSave')}</button>
-  </form>;
+        </div>
+
+        {hasStatus || hasAccounts ? (
+          <div className="settings-tabs-group settings-tabs-divider" role="tablist">
+            {hasStatus ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={currentSection === 'status'}
+                className={`settings-tab${currentSection === 'status' ? ' active' : ''}`}
+                onClick={() => setActiveSection('status')}
+              >
+                <Server size={16} aria-hidden="true" />
+                <span className="settings-tab-label">{t(SECTION_META.status.titleKey)}</span>
+              </button>
+            ) : null}
+            {hasAccounts ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={currentSection === 'accounts'}
+                className={`settings-tab${currentSection === 'accounts' ? ' active' : ''}`}
+                onClick={() => setActiveSection('accounts')}
+              >
+                <Users size={16} aria-hidden="true" />
+                <span className="settings-tab-label">{t(SECTION_META.accounts.titleKey)}</span>
+                <span className="settings-nav-tag">{t('settingsAppliesImmediate')}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </nav>
+
+      {error ? (
+        <div className="settings-error-bar">
+          <ErrorMessage code={error} t={t} />
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setRefresh(value => value + 1);
+            }}
+          >
+            <RefreshCw size={15} aria-hidden="true" />
+            {t('refresh')}
+          </button>
+        </div>
+      ) : null}
+
+      {pendingRestart ? (
+        <div className="settings-banner settings-banner-warning settings-restart-banner" role="status">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{t(config.needs_restart ? 'settingsRestart' : 'restartMountsPending')}</span>
+          {restartButton}
+        </div>
+      ) : saved ? (
+        <div className="settings-banner settings-banner-success" role="status">
+          <CheckCircle2 size={18} aria-hidden="true" />
+          <span>{t('settingsSaved')}</span>
+        </div>
+      ) : null}
+
+      {validationIssue ? (
+        <div className="error" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{t(validationIssue.messageKey)}</span>
+        </div>
+      ) : null}
+
+      <div className="settings-content" role="tabpanel">
+        <div className="settings-section-header">
+          <div>
+            <h2>{t(currentMeta.titleKey)}</h2>
+            <p>{t(currentMeta.descKey)}</p>
+          </div>
+          <div className="settings-section-actions">
+            <span className={`settings-apply-badge${currentMeta.immediate ? ' is-immediate' : ''}`}>
+              {t(currentMeta.immediate ? 'settingsAppliesImmediate' : 'settingsAppliesRestart')}
+            </span>
+            {!pendingRestart && currentSection === 'storage' && restartButton}
+          </div>
+        </div>
+
+          {currentSection === 'status' ? (
+            <NasStatusSection t={t} />
+          ) : currentSection === 'accounts' ? (
+            <Suspense fallback={<Empty loading>{t('loading')}</Empty>}>
+              <NasAccounts t={t} />
+            </Suspense>
+          ) : (
+            <form
+              noValidate
+              onSubmit={event => {
+                event.preventDefault();
+                void save();
+              }}
+            >
+              {currentSection === 'storage' ? (
+                <StorageSection
+                  t={t}
+                  config={config}
+                  volumes={values.volumes}
+                  busy={busy}
+                  invalidFieldId={activeFieldError}
+                  watches={values.storageWatches}
+                  onWatches={storage_watches=>{change({storage_watches});setActiveSection('monitoring')}}
+                  onChangeVolumes={(volumes: Volume[]) => change({ volumes })}
+                />
+              ) : null}
+
+              {currentSection === 'galleries' ? (
+                <GalleriesSection
+                  t={t}
+                  config={config}
+                  galleries={values.galleries}
+                  busy={busy}
+                  scanDisabled={scanDisabled}
+                  scanningId={scanningId}
+                  scanFeedback={scanFeedback}
+                  invalidFieldId={activeFieldError}
+                  onChangeGalleries={(galleries: Gallery[]) => change({ galleries })}
+                  onScanGallery={id => void scanGallery(id)}
+                />
+              ) : null}
+
+              {currentSection === 'monitoring' ? (
+                <MonitoringVideoSection
+                  budgets={edited.watch_budgets??config.settings.watch_budgets} onBudget={watch_budgets=>change({watch_budgets})}
+                  t={t}
+                  config={config}
+                  watches={values.watches}
+                  volumes={values.volumes}
+                  onMount={()=>setActiveSection('storage')}
+                  storageWatches={values.storageWatches}
+                  dirty={dirty.hasChanges}
+                  onChangeStorageWatches={storage_watches => change({ storage_watches })}
+                  registration={values.registration}
+                  recordingSuffixes={values.recordingSuffixes}
+                  onChangeSuffixes={recording_suffixes => change({ recording_suffixes })}
+                  busy={busy}
+                  invalidFieldId={activeFieldError}
+                  onChangeWatches={(watches: Watch[]) => change({ watches })}
+                  onChangeRegistration={(root: string, rule: Registration) =>
+                    change({ registration: { ...edited.registration, [root]: rule } })
+                  }
+                />
+              ) : null}
+
+              {currentSection === 'media' ? (
+                <MediaSection
+                  t={t}
+                  config={config}
+                  dispatch={values.dispatch}
+                  filters={edited.media_filters}
+                  onFilters={(media_filters) => change({ media_filters })}
+                  profiles={edited.media_profiles}
+                  onProfile={(root,profile)=>change({media_profiles:{...edited.media_profiles,[root]:profile}})}
+                  busy={busy}
+                  dirty={dirty.hasChanges}
+                  key={mediaEditor.key}
+                  initialScopeKey={mediaEditor.scope}
+                  pendingSizes={pendingSizes}
+                  onPendingSizesChange={update => {
+                    setSaved(false);
+                    setValidationIssue(null);
+                    setPendingSizes(update);
+                  }}
+                  onChangeDispatch={(root: string, mode: 'automatic' | 'manual') =>
+                    change({ dispatch: { ...values.dispatch, [root]: mode } })
+                  }
+                />
+              ) : null}
+            </form>
+          )}
+
+          {dirty.hasChanges ? (
+            <div className="settings-save-bar" role="region" aria-label={t('settingsSave')}>
+              <div className="settings-save-info">
+                <strong>{t('settingsUnsavedCount', { count: dirty.count })}</strong>
+                {dirtySectionLabels ? <span>{dirtySectionLabels}</span> : null}
+              </div>
+              <div className="settings-save-actions">
+                <button type="button" className="button" disabled={busy} onClick={discardChanges}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  {t('settingsDiscard')}
+                </button>
+                <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
+                  <Save size={16} aria-hidden="true" />
+                  {t(busy ? 'busy' : 'settingsSave')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+      </div>
+    </div>
+  );
 }

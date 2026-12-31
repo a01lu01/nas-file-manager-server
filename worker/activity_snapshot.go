@@ -177,12 +177,13 @@ func (b *activityBoard) snapshot(limit int) activitySnapshot {
 		switch {
 		case row.State == "running":
 			summary.Running++
-		case isAttentionState(row.State):
+		case row.Reviewed == 0 && isAttentionState(row.State):
 			summary.Attention++
 		default:
 			summary.Completed++
 		}
 		if len(view.History) < limit {
+			row.Protected = b.protected[row.Key]
 			view.History = append(view.History, row)
 		}
 	}

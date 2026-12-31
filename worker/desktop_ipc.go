@@ -218,6 +218,9 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		}
 	}
 
+	mux.HandleFunc("POST /api/desktop/history", auth(func(rw http.ResponseWriter, r *http.Request) {
+		w.currentArea().board.editHistory(rw, r)
+	}))
 	mux.HandleFunc("/api/desktop/status", auth(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			deny(rw, http.StatusMethodNotAllowed, "method_not_allowed")

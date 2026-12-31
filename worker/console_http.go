@@ -175,6 +175,8 @@ func (c *mediaConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, info)
+	case "POST /api/history":
+		c.work.currentArea().board.editHistory(w, r)
 	case "GET /api/overview":
 		c.overview(w, r)
 	case "POST /api/pair":

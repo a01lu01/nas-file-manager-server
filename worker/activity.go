@@ -45,6 +45,8 @@ func (n *taskNumber) UnmarshalJSON(raw []byte) error {
 // This view is deliberately independent of the wire protocol. No lease
 // identifiers, credentials, names, URLs or file-system paths belong in it.
 type activity struct {
+	Reviewed   int64             `json:"reviewed,omitempty"`
+	Protected  bool              `json:"protected,omitempty"`
 	TaskNumber taskNumber        `json:"taskNumber,omitempty"`
 	Reused     int64             `json:"reusedBytes,omitempty"`
 	Key        string            `json:"key"`
@@ -66,6 +68,8 @@ type activity struct {
 	Readback   bool              `json:"readback"`
 }
 type activityBoard struct {
+	diskMu    sync.Mutex
+	protected map[string]bool
 	mu        sync.Mutex
 	root      *os.Root
 	node      string
@@ -115,6 +119,7 @@ func loadBoard(root *os.Root, node string) *activityBoard {
 		}
 	}
 	b.history = append(b.history, items...)
+	b.protected, _ = b.pendingKeys()
 	return b
 }
 
@@ -141,6 +146,8 @@ func (b *activityBoard) persist(ctx context.Context) {
 	}
 }
 func (b *activityBoard) flush() {
+	b.diskMu.Lock()
+	defer b.diskMu.Unlock()
 	b.mu.Lock()
 	if b.diskError {
 		b.mu.Unlock()
@@ -154,6 +161,11 @@ func (b *activityBoard) flush() {
 		b.mu.Unlock()
 	}
 }
+func historyKey(id, attempt string) string {
+	key := sha256.Sum256([]byte(id + "/" + attempt))
+	return hex.EncodeToString(key[:16])
+}
+
 func (t *attemptTrace) start(id, attempt, kind string, source int64, p profileReference) {
 	t.startNumbered(id, attempt, kind, source, p, "")
 }
@@ -166,8 +178,7 @@ func (t *attemptTrace) startNumbered(id, attempt, kind string, source int64, p p
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t.since = time.Now()
-	key := sha256.Sum256([]byte(id + "/" + attempt))
-	t.row = activity{Key: hex.EncodeToString(key[:16]), ID: id, Kind: kind, Node: b.node, Started: t.since.UnixMilli(), State: "running", Phase: "prepare", Spent: map[string]int64{}, Source: source}
+	t.row = activity{Key: historyKey(id, attempt), ID: id, Kind: kind, Node: b.node, Started: t.since.UnixMilli(), State: "running", Phase: "prepare", Spent: map[string]int64{}, Source: source}
 	t.row.TaskNumber = number
 	if number == "" {
 		for _, row := range b.history {
@@ -303,6 +314,7 @@ func (t *attemptTrace) complete(result runResult, err error) {
 		}
 	}
 	b.history = rows
+	b.protected, _ = b.pendingKeys()
 	select {
 	case b.dirty <- struct{}{}:
 	default:

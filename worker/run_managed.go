@@ -26,6 +26,9 @@ func (w *workArea) runManaged(ctx context.Context, api *apiClient) (runResult, e
 				// After opting out, drain any second checkpoint serially.
 				if a := w.currentArea(); w.shared == nil && a.capacity() == 1 && w.node.managed() {
 					if checkpoint == "active-2.json" {
+						if w.c.dualTrial {
+							w.setSecondWait("dualPolicy")
+						}
 						_ = pause(ctx, 3*time.Second)
 						continue
 					}

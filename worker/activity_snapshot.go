@@ -139,14 +139,15 @@ func isAttentionState(state string) bool {
 }
 
 type activitySnapshot struct {
-	Now      int64            `json:"now"`
-	Node     string           `json:"node"`
-	Running  []activity       `json:"running"`
-	History  []activity       `json:"history"`
-	Summary  *activitySummary `json:"summary,omitempty"`
-	Warnings []string         `json:"warnings"`
-	Used     int64            `json:"used"`
-	LastNAS  int64            `json:"lastNAS"`
+	SecondWait string           `json:"secondWait,omitempty"`
+	Now        int64            `json:"now"`
+	Node       string           `json:"node"`
+	Running    []activity       `json:"running"`
+	History    []activity       `json:"history"`
+	Summary    *activitySummary `json:"summary,omitempty"`
+	Warnings   []string         `json:"warnings"`
+	Used       int64            `json:"used"`
+	LastNAS    int64            `json:"lastNAS"`
 }
 
 func (b *activityBoard) snapshot(limit int) activitySnapshot {
@@ -163,6 +164,7 @@ func (b *activityBoard) snapshot(limit int) activitySnapshot {
 			a := t.row
 			a.Spent = maps.Clone(a.Spent)
 			a.Spent[a.Phase] += max(0, now.Sub(t.since).Milliseconds())
+			a.ETA = estimate(b.history, a)
 			view.Running = append(view.Running, a)
 			summary.Running++
 		}
@@ -186,6 +188,9 @@ func (b *activityBoard) snapshot(limit int) activitySnapshot {
 			row.Protected = b.protected[row.Key]
 			view.History = append(view.History, row)
 		}
+	}
+	if len(view.Running) < 2 {
+		view.SecondWait = b.secondWait
 	}
 	summary.Total = summary.Running + summary.Attention + summary.Completed
 	return view

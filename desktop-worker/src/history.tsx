@@ -120,6 +120,7 @@ export function Running({
         </div>
       )}
 
+      {status?.worker?.activity.secondWait && <p className="muted">{t(status?.worker?.activity.secondWait)}</p>}
       {rows.map((row) => {
         const Icon = kindIcon(row);
         const pct = percent(row);
@@ -150,6 +151,7 @@ export function Running({
                   </span>
                 ) : null}
               </div>
+              {row.eta && <span className="tasks-time-cell">{t("remainingTime")} {shortDuration(row.eta.low*1000)} – {shortDuration(row.eta.high*1000)}</span>}
               <p className="task-path">
                 {[row.node, row.source && row.source > 0 ? bytes(row.source) : null, row.profile?.name, modeText]
                   .filter(Boolean)

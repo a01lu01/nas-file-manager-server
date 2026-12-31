@@ -42,6 +42,7 @@ export interface Task {
   kind: string
   node: string
   started: number
+  eta?: {low:number; high:number}
   protected?: boolean
   reviewed?: number
   ended?: number
@@ -135,6 +136,7 @@ export interface NodeSnapshot extends Resources {
 }
 
 export interface View extends Resources {
+  secondWait?: string
   policy?: import('./policy-model').Policy
   intake?: Intake
   now: number

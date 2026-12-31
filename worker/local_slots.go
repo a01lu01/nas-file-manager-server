@@ -41,16 +41,38 @@ func (w *workArea) dualNVENC() bool {
 func (w *workArea) parallelSlots() bool { return w.shared != nil || w.dualNVENC() }
 
 func (w *workArea) canAddEncode(cards []adapterSample, ram int64, filter bool) bool {
-	if !w.dualNVENC() || !w.owner().slots.primaryGPU.Load() || !w.accepts("encoding") ||
-		!filter && w.node.canStart("verification") || ram < w.c.MemoryReserve+2*gibibyte ||
-		w.c.local.GPUHours.remaining(time.Now(), time.Minute) <= 0 {
-		return false
+	return w.secondBlock(cards, ram, filter) == ""
+}
+
+func (w *workArea) secondBlock(cards []adapterSample, ram int64, filter bool) string {
+	switch {
+	case !w.dualNVENC():
+		return "dualPolicy"
+	case !w.owner().slots.primaryGPU.Load():
+		return "dualPrimary"
+	case !w.accepts("encoding") || !filter && w.node.canStart("verification"):
+		return "dualPermission"
+	case ram < w.c.MemoryReserve+2*gibibyte:
+		return "dualMemory"
+	case w.c.local.GPUHours.remaining(time.Now(), time.Minute) <= 0:
+		return "dualHours"
 	}
 	if l := localLimits(); l.Remaining != nil && *l.Remaining < w.c.MemoryReserve+2*gibibyte {
-		return false
+		return "dualMemory"
 	}
 	device, minimum := w.nvDevice()
-	return hasVRAM(cards, device, minimum+2048)
+	if !hasVRAM(cards, device, minimum+2048) {
+		return "dualVRAM"
+	}
+	return ""
+}
+
+func (w *workArea) setSecondWait(code string) {
+	if w.board != nil {
+		w.board.mu.Lock()
+		w.board.secondWait = code
+		w.board.mu.Unlock()
+	}
 }
 
 func (w *workArea) nvDevice() (int, int) {

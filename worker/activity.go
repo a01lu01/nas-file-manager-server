@@ -45,6 +45,7 @@ func (n *taskNumber) UnmarshalJSON(raw []byte) error {
 // This view is deliberately independent of the wire protocol. No lease
 // identifiers, credentials, names, URLs or file-system paths belong in it.
 type activity struct {
+	ETA        *timeRange        `json:"eta,omitempty"`
 	Reviewed   int64             `json:"reviewed,omitempty"`
 	Protected  bool              `json:"protected,omitempty"`
 	TaskNumber taskNumber        `json:"taskNumber,omitempty"`
@@ -68,18 +69,19 @@ type activity struct {
 	Readback   bool              `json:"readback"`
 }
 type activityBoard struct {
-	diskMu    sync.Mutex
-	protected map[string]bool
-	mu        sync.Mutex
-	root      *os.Root
-	node      string
-	running   map[string]*attemptTrace
-	history   []activity
-	problems  map[string]string
-	used      int64
-	lastNAS   int64
-	dirty     chan struct{}
-	diskError bool
+	secondWait string
+	diskMu     sync.Mutex
+	protected  map[string]bool
+	mu         sync.Mutex
+	root       *os.Root
+	node       string
+	running    map[string]*attemptTrace
+	history    []activity
+	problems   map[string]string
+	used       int64
+	lastNAS    int64
+	dirty      chan struct{}
+	diskError  bool
 }
 type attemptTrace struct {
 	b     *activityBoard

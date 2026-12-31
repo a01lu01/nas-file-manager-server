@@ -352,10 +352,18 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	if !found && checkpoint == "active-2.json" && w.shared == nil {
 		// Without an active, explicitly authorized first GPU job the extra
 		// consumer stays dormant. No second preview or assessment polls.
-		if !api.reportBackend || !w.dualNVENC() || !w.owner().slots.primaryGPU.Load() ||
-			!w.canAddEncode(readAdapters(ctx), availableRAM(), api.filter) {
+		reason := "dualPermission"
+		if api.reportBackend {
+			reason = "dualPrimary"
+			if w.dualNVENC() && w.owner().slots.primaryGPU.Load() {
+				reason = w.secondBlock(readAdapters(ctx), availableRAM(), api.filter)
+			}
+		}
+		if reason != "" {
+			w.setSecondWait(reason)
 			return runResult{Status: "waiting", RetryAfter: 5}, nil
 		}
+		w.setSecondWait("dualQueue")
 		ctx = context.WithValue(ctx, additionalSlot{}, true)
 	}
 	if !found && w.node != nil {
@@ -368,6 +376,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			cpu = w.owner().samples.sample(ctx).CPU
 		}
 		if w.newWorkBlock(time.Now(), cpu) != "" {
+			if secondEncode(ctx) {
+				w.setSecondWait("dualPolicy")
+			}
 			return runResult{Status: "waiting", RetryAfter: 5}, nil
 		}
 		if err := w.checkLocalBudget(); err != nil {
@@ -391,6 +402,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			return runResult{}, err
 		}
 		if budget == 0 {
+			if secondEncode(ctx) {
+				w.setSecondWait("dualDisk")
+			}
 			if err := w.reserve(taskOverhead+1, used); err != nil {
 				return runResult{}, err
 			}
@@ -399,6 +413,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		}
 		task, deadline, retry, err := w.claim(ctx, api, budget)
 		if err != nil {
+			if secondEncode(ctx) {
+				w.setSecondWait("dualServer")
+			}
 			return runResult{}, err
 		}
 		if task.Check.ID == "" {

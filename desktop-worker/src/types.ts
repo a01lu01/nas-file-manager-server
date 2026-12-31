@@ -176,6 +176,7 @@ export interface ActivityRow {
   kind: string;
   node?: string;
   started?: number;
+  eta?: {low:number; high:number}
   protected?: boolean
   reviewed?: number
   ended?: number;
@@ -221,6 +222,7 @@ export interface SidecarWorkerStatus {
   build: string;
   intake: WorkerIntake;
   activity: {
+    secondWait?: string
     now: number;
     node: string;
     running: ActivityRow[];

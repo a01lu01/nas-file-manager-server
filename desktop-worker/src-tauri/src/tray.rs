@@ -89,9 +89,8 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    builder = builder.icon(icon);
 
     builder.build(app)?;
     Ok(())

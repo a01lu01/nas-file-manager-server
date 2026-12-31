@@ -1,4 +1,3 @@
-import { buildRevision } from "../../worker/console/src/build-label";
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -16,7 +15,7 @@ import {
   stopWorker,
 } from "./bridge";
 import { translator } from "./i18n";
-import { applyTheme, formatUiError, initialTheme } from "./model";
+import { applyTheme, formatUiError, initialTheme, workerVersion } from "./model";
 import {
   clearCpuTierOverrides,
   defaultDesktopPolicy,
@@ -379,9 +378,7 @@ export default function App() {
     await refreshRuntime();
   };
 
-  const version = status?.worker?.version ?? "0.3.1";
-  const build = status?.worker?.build ?? "4";
-  const revision = buildRevision(version, build);
+  const { version, build, revision } = workerVersion(status?.worker);
   const configured = Boolean(cfg.server_url.trim() && cfg.has_api_key);
   const running = Boolean(status?.running);
   const nodeName = status?.worker?.activity.node || cfg.node_label || "desktop";

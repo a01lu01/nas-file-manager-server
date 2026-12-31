@@ -72,14 +72,18 @@ func TestUpdateFeedBoundary(t *testing.T) {
 }
 
 func TestUpdatesValidateManifest(t *testing.T) {
+	previousBuildStatus := "latest"
+	if buildNumber == "1" {
+		previousBuildStatus = "update_invalid" // Build 0 is never a valid release.
+	}
 	for _, tc := range []struct {
 		name, want string
 		mutate     func(*releaseInfo)
 	}{
 		{"higher", "available", func(m *releaseInfo) {}},
 		{"equal", "latest", func(m *releaseInfo) { m.Build-- }},
-		{"previous", "latest", func(m *releaseInfo) { m.Version = "0.3.0"; m.Build = 99 }},
-		{"previousBuild", "latest", func(m *releaseInfo) { m.Build -= 2 }},
+		{"previous", "latest", func(m *releaseInfo) { m.Version = "0.3.1"; m.Build = 99 }},
+		{"previousBuild", previousBuildStatus, func(m *releaseInfo) { m.Build -= 2 }},
 		{"minimum", "incompatible", func(m *releaseInfo) { m.Minimum = "7.0.0"; m.Version = "8.0.0" }},
 		{"malformed", "update_invalid", func(m *releaseInfo) { m.Version = "bad" }},
 		{"digest", "update_invalid", func(m *releaseInfo) { m.Digest = "abc" }},
@@ -94,7 +98,7 @@ func TestUpdatesValidateManifest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := releaseSample()
 			tc.mutate(&m)
-			if tc.want == "latest" || tc.name == "minimum" {
+			if tc.want == "latest" || tc.name == "minimum" || tc.name == "previousBuild" {
 				m.File = fmt.Sprintf("NFM-Media-Worker-%s-b%d-darwin-arm64.dmg", m.Version, m.Build)
 			}
 			s := testFeed(t, func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(m) })

@@ -491,8 +491,17 @@ test("diagnostics separate desktop and worker counters without process identifie
   const report = m.desktopDiagnostic(cfg, { ...runningStatus, handles }, null);
   assert.deepEqual(report.handles, { desktop: good, worker: null });
   assert.equal(m.desktopDiagnostic(cfg, null, null).handles, undefined);
-  assert.equal(m.desktopDiagnostic(cfg, null, null).revision, "R1");
-  assert.equal(m.desktopDiagnostic(cfg, { ...runningStatus, worker: { ...runningStatus.worker, build: "5" } }, null).revision, "");
+});
+
+test("offline desktop version follows the bundled release and a running worker reports its own build", () => {
+  const release = JSON.parse(readFileSync(new URL("../../worker/release-notes.json", import.meta.url), "utf8"));
+  const offline = m.desktopDiagnostic(cfg, null, null);
+  assert.equal(offline.version, release.version);
+  assert.equal(offline.build, String(release.build));
+  assert.equal(offline.revision, "");
+  const worker = { ...runningStatus.worker, version: "0.3.1", build: "4" };
+  const previous = m.desktopDiagnostic(cfg, { ...runningStatus, worker }, null);
+  assert.deepEqual([previous.version, previous.build, previous.revision], ["0.3.1", "4", "R1"]);
 });
 
 function pollHarness() {

@@ -1,4 +1,3 @@
-import { buildRevision } from "../../worker/console/src/build-label";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -22,7 +21,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { inspectCache, clearCache, runProbe } from "./bridge";
-import { bytes, formatUiError, parsePairingUri, stamp } from "./model";
+import { bytes, formatUiError, parsePairingUri, stamp, workerVersion } from "./model";
 import {
   allCpuTiers,
   clearCpuTierOverrides,
@@ -141,9 +140,7 @@ export function desktopDiagnostic(
   return {
     schema: 1,
     app: "desktop-worker",
-    version: worker?.version ?? "0.3.1",
-    build: worker?.build ?? "4",
-    revision: buildRevision(worker?.version ?? "0.3.1", worker?.build ?? "4"),
+    ...workerVersion(worker),
     ...(status?.handles ? {
       handles: {
         desktop: handleTrend(status.handles.desktop),

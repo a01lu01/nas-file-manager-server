@@ -1,5 +1,13 @@
 import { matchesNumber } from '../../worker/console/src/task-number'
-import type { ActivityRow, Adapter, Theme, WorkerSystem } from "./types";
+import { buildRevision } from "../../worker/console/src/build-label";
+import { version as bundledVersion, build as bundledBuild } from "../../worker/release-notes.json";
+import type { ActivityRow, Adapter, SidecarWorkerStatus, Theme, WorkerSystem } from "./types";
+
+export function workerVersion(worker?: Pick<SidecarWorkerStatus, "version" | "build"> | null) {
+  const version = worker?.version ?? bundledVersion;
+  const build = worker?.build ?? String(bundledBuild);
+  return { version, build, revision: buildRevision(version, build) };
+}
 
 export type Group = "all" | "active" | "checked" | "attention" | "completed";
 const warningStates = new Set([

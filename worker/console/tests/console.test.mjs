@@ -894,7 +894,7 @@ test('Linux maintenance only offers installation with a verified manifest', () =
       channel:'internal',file:'linux.tar.gz',sizeBytes:512,sha256:'1'.repeat(64),notes:{[lang]:'test text'}}})
     assert.ok(html.includes(t('updateCheck')) && html.includes('test text') && html.includes('linux.tar.gz'))
     assert.ok(html.includes(t('updateLinux')) && !html.includes(t('updateDownload')))
-    const auto=m.maintenance(samplePolicy(),lang,{lang,install:()=>{},installation:{phase:'idle',busy:true},update:{status:'available',version:'0.3.1',build:5,current:'0.3.1',currentBuild:'4',auto:true,sizeBytes:64,notes:{en:'test'}}})
+    const auto=m.maintenance(samplePolicy(),lang,{lang,install:()=>{},installation:{phase:'idle',busy:true},update:{status:'available',version:'0.3.3',build:1,current:'0.3.1',currentBuild:'4',auto:true,sizeBytes:64,notes:{en:'test'}}})
     assert.ok(auto.includes(t('installLater')) && !auto.includes(t('updateLinux')))
   }
 })

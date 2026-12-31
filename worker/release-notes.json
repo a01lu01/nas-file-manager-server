@@ -3,8 +3,8 @@
   "build": 1,
   "minimumVersion": "0.3.0",
   "notes": {
-    "zh-CN": "0.3.3 构建 1 内测。用于验证从 0.3.1 构建 4 R1 升级。请在重启后核对配对状态、接单设置和处理记录。",
-    "zh-HK": "0.3.3 構建 1 內測。用於驗證從 0.3.1 構建 4 R1 升級。請於重新啟動後核對配對狀態、接單設定及處理記錄。",
-    "en": "0.3.3 build 1 internal test. Verify the upgrade from 0.3.1 build 4 R1. After restarting, check pairing, task intake settings and processing history."
+    "zh-CN": "新增处理记录清理与手动核查、宽屏详情和任务估时。桌面端支持记住窗口大小、逐单确认、供电策略及托盘让出任务。开启逐单确认时，图片暂缓接单。双任务试验默认关闭。",
+    "zh-HK": "新增處理記錄清理與手動核對、寬螢幕詳情及工作時間預計。桌面版支援記住視窗大小、逐項確認、供電設定及從系統匣交還工作。開啟逐項確認時會暫停接取圖片工作。雙工作試驗預設關閉。",
+    "en": "Manage and review local history, see wider details and check time estimates. Desktop adds window memory, per-job confirmation, power rules and tray controls. Image jobs pause when confirmation is enabled. Two-job mode stays off by default."
   }
 }

@@ -184,6 +184,12 @@ func (s *updateSource) check(ctx context.Context) (updateResult, error) {
 			return result, fault("update_invalid")
 		}
 	}
+	// A release user may also choose the manual installer. Verify that entry
+	// before exposing *either* download path, even on an older feed.
+	trusted := s.channel == "release" && s.checkSignature(ctx, raw)
+	if s.channel == "release" && !trusted {
+		return result, fault("update_signature")
+	}
 	result = updateResult{releaseInfo: m, Current: version, CurrentBuild: buildNumber, Status: "latest"}
 	current, _ := strconv.Atoi(buildNumber)
 	switch {
@@ -194,7 +200,7 @@ func (s *updateSource) check(ctx context.Context) (updateResult, error) {
 		sum := sha256.Sum256(raw)
 		result.Ticket = hex.EncodeToString(sum[:])
 		if m.Install != nil && validAsset(m) {
-			result.Auto = s.checkSignature(ctx, raw)
+			result.Auto = trusted || s.checkSignature(ctx, raw)
 		}
 	}
 	return result, nil

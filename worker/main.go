@@ -46,6 +46,9 @@ func command(ctx context.Context, args []string) (any, error) {
 	if len(args) > 0 && args[0] == "update-check" {
 		return runUpdate(ctx, args[1:])
 	}
+	if len(args) == 1 && args[0] == "update-trust" && updateChannel == "release" {
+		return map[string]string{"publicKey": releasePublicKey, "feed": officialFeed, "channel": updateChannel}, nil
+	}
 	if len(args) == 1 && args[0] == "version" {
 		return map[string]string{"version": version, "build": buildNumber, "channel": updateChannel}, nil
 	}

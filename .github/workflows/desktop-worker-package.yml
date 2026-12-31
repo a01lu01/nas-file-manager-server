@@ -23,6 +23,7 @@ env:
   NFM_CHANNEL: ${{ inputs.release_channel }}
   NFM_UPDATE_SITE: ${{ inputs.update_site }}
   NFM_UPDATE_LAN: ${{ inputs.update_lan }}
+  NFM_RELEASE_UPDATE_PUBLIC_KEY: ${{ vars.NFM_RELEASE_UPDATE_PUBLIC_KEY }}
 
 permissions:
   contents: read

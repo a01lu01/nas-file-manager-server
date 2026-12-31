@@ -1,4 +1,5 @@
 // Run from the repository root on the native runner for each target.
+import { releaseKey } from "./update-key.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,6 +26,7 @@ if (channel === "internal") {
   flags.push("-X", "main.updateSite=" + site, "-X", "main.updateLAN=" + ip);
 } else {
   assert(!site && !ip, "Do not pass LAN settings to a release build");
+  flags.push("-X", "main.releasePublicKey=" + releaseKey());
 }
 
 if (action === "build") {
@@ -40,6 +42,10 @@ if (action === "build") {
 const info = JSON.parse(execFileSync(binary, ["version"], { encoding: "utf8" }));
 const { version, minimumVersion, build, notes } = JSON.parse(readFileSync("worker/release-notes.json", "utf8"));
 assert.deepEqual(info, { version, build: String(build), channel });
+if (channel === "release") {
+  const trust = JSON.parse(execFileSync(binary, ["update-trust"], { encoding: "utf8" }));
+  assert.deepEqual(trust, { publicKey: releaseKey(), feed: "https://nfm.skyloong.cc/updates/media-worker/", channel });
+}
 assert.equal(version, JSON.parse(readFileSync("desktop-worker/src-tauri/tauri.conf.json", "utf8")).version);
 assert(Number.isSafeInteger(build) && build > 0 && build < 1e9);
 const rank = (v) => {
@@ -71,6 +77,7 @@ if (action === "collect") {
   assert(sizeBytes > 0 && sizeBytes <= 2 ** 30);
   const sha256 = await digest(target);
   const release = { channel, platform, version, build, minimumVersion, notes, file, sizeBytes, sha256 };
+  if (channel === "release") release.signingKey = releaseKey();
   release.install = {file,sizeBytes,sha256};
   if(os === "windows") {
     // Leave the per-user NSIS installer, its registry entries and uninstaller alone.

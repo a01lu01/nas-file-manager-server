@@ -9,8 +9,10 @@ import (
 	"strings"
 )
 
-// Only the internal channel has a signing identity. Release must get its own
-// key before switching on automatic installation.
+// Release builds pin their own verification key at link time. Neither a feed
+// nor the paired Server may supply it. A source build has no release key.
+var releasePublicKey string
+
 const internalPublicKey = "xfmet2I6izYoSvdX0IMzO_XDc_Hdaioi-bPycGXTjyw"
 
 func validAsset(m releaseInfo) bool {
@@ -24,7 +26,16 @@ func validAsset(m releaseInfo) bool {
 	return *a == (installAsset{m.File, m.Size, m.Digest})
 }
 func (s *updateSource) checkSignature(ctx context.Context, raw []byte) bool {
-	if s.channel != "internal" {
+	key := internalPublicKey
+	switch s.channel {
+	case "internal":
+	case "release":
+		key = releasePublicKey
+		decoded, err := base64.RawURLEncoding.Strict().DecodeString(key)
+		if err != nil || len(decoded) != ed25519.PublicKeySize || key == internalPublicKey || base64.RawURLEncoding.EncodeToString(decoded) != key {
+			return false
+		}
+	default:
 		return false
 	}
 	resp, err := s.get(ctx, "latest.json.sig")
@@ -33,7 +44,7 @@ func (s *updateSource) checkSignature(ctx context.Context, raw []byte) bool {
 	}
 	defer resp.Body.Close()
 	sig, err := io.ReadAll(io.LimitReader(resp.Body, ed25519.SignatureSize+1))
-	return err == nil && signedManifest(raw, sig, internalPublicKey)
+	return err == nil && signedManifest(raw, sig, key)
 }
 func signedManifest(raw, sig []byte, key string) bool {
 	pub, err := base64.RawURLEncoding.DecodeString(key)

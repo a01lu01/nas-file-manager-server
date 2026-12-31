@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,6 +61,10 @@ func TestOnlyConfirmedOfferCanClaim(t *testing.T) {
 	p := w.deskView().Offer
 	if p == nil || claims.Load() != 0 || w.canPollImages() {
 		t.Fatalf("unsafe offer %+v", w.deskView())
+	}
+	restored, err := newDeskGate(w.root)
+	if err != nil || !restored.quiet[id].After(time.Now()) || restored.offer != nil {
+		t.Fatal("lost quiet period or restored consent", err)
 	}
 	accept := deskAction{Action: "accept", Token: p.Token}
 	if w.desk.act(accept, time.Now()) != nil || w.desk.act(accept, time.Now()) == nil {
@@ -163,10 +168,52 @@ func TestDeskYieldFencedAndRecovery(t *testing.T) {
 	if r, e := w.returnLease(t.Context(), api, l, tr.slot); r.Status != "yielded" || e != nil {
 		t.Fatal(r, e)
 	}
+	if !w.desk.avoidReturned(time.Now()) || w.desk.avoidReturned(time.Now().Add(3*time.Minute)) {
+		t.Fatal("return cooldown")
+	}
 	tr.row.CanYield = true
 	tr.stopWork = cancel
 	sealYield(ctx)
 	if w.board.requestYield(tr.row.Key) {
 		t.Fatal("late yield allowed")
+	}
+}
+
+func TestDesktopPulseHonorsBatteryChoiceAndSlotBoundary(t *testing.T) {
+	w := gatedDesk(t)
+	send := func(payload string, expected int) {
+		t.Helper()
+		result := httptest.NewRecorder()
+		w.deskControl(result, httptest.NewRequest(http.MethodPost, "/api/desktop/control", strings.NewReader(payload)))
+		if result.Code != expected {
+			t.Fatal(result.Code, result.Body.String())
+		}
+	}
+	send(`{"action":"settings","rules":{"acOnly":true}}`, 200)
+	send(`{"action":"accept","token":"old"}`, 409)
+	begin := func(slot string) (context.Context, *attemptTrace) {
+		ctx, tr := testTrace(w.board, slot)
+		tr.start(strings.Repeat("1", 32), slot, "encoding", 17, profileReference{})
+		ctx, stop := context.WithCancelCause(ctx)
+		t.Cleanup(func() { stop(nil) })
+		tr.stopWork = stop
+		tr.row.CanYield = true
+		return ctx, tr
+	}
+	one, _ := begin("active.json")
+	two, _ := begin("active-2.json")
+	sealYield(two)
+	send(`{"action":"pulse","power":"battery"}`, 200)
+	if one.Err() != nil || two.Err() != nil || w.canPollImages() {
+		t.Fatal("new work gate interrupted running job")
+	}
+	send(`{"action":"settings","rules":{"acOnly":true,"yieldOnBattery":true}}`, 200)
+	send(`{"action":"pulse","power":"battery"}`, 200)
+	if codeOf(context.Cause(one)) != "user_paused" || two.Err() != nil {
+		t.Fatal("yield passed output fence")
+	}
+	send(`{"action":"pulse","power":"ac"}`, 200)
+	if !w.canPollImages() {
+		t.Fatal("AC did not resume intake")
 	}
 }

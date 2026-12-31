@@ -251,7 +251,8 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	if !open {
 		return lease{}, time.Time{}, 5 * time.Second, nil
 	}
-	if ask {
+	targeted := ask || g.avoidReturned(time.Now())
+	if targeted {
 		id, err := w.queueChoice(ctx, &client, budget, kinds, refs, serial)
 		if err != nil || id == "" {
 			if err != nil {
@@ -264,12 +265,12 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 			g.message("offerGone")
 			return lease{}, time.Time{}, 3 * time.Second, nil
 		}
-		if open, stillAsk, epoch := g.mode(time.Now()); !open || !stillAsk || epoch != serial+1 {
+		if ask {
+			serial++
+		}
+		if open, stillAsk, epoch := g.mode(time.Now()); !open || stillAsk != ask || epoch != serial {
 			return lease{}, time.Time{}, 3 * time.Second, nil
 		}
-	}
-	if ask {
-		serial++
 	}
 	l, deadline, retry, err := client.claim(ctx, budget, refs...)
 	if l.Check.ID != "" && g != nil {
@@ -279,7 +280,7 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 		}
 	}
 
-	if ask && (err != nil || l.Check.ID != client.preferred) {
+	if targeted && (err != nil || l.Check.ID != client.preferred) {
 		g.message("offerGone")
 		if l.Check.ID != "" {
 			return lease{}, time.Time{}, 0, w.decline(ctx, api, l, fault("task_not_allowed"))

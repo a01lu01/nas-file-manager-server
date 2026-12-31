@@ -16,6 +16,7 @@ import (
 )
 
 const deskFile = "desktop-intake.json"
+const quietFile = "desktop-offer-cooldown.json"
 
 type desktopRules struct {
 	Ask            bool  `json:"ask"`
@@ -56,20 +57,76 @@ type deskGate struct {
 	offer     *desktopOffer
 	notice    string
 	quiet     map[string]time.Time
+	returned  map[string]time.Time
 	serial    uint64
 }
 
 func newDeskGate(root *os.Root) (*deskGate, error) {
-	g := &deskGate{root: root, quiet: map[string]time.Time{}}
+	g := &deskGate{root: root, quiet: map[string]time.Time{}, returned: map[string]time.Time{}}
 	if _, err := readState(root, deskFile, &g.rules); err != nil {
 		return nil, fault("intake_invalid")
+	}
+	// Only opaque task IDs and deadlines survive restart, never a consent token.
+	var saved map[string]time.Time
+	if ok, err := readState(root, quietFile, &saved); ok && err == nil {
+		now := time.Now()
+		for key, until := range saved {
+			if hexToken(key, 32) && until.After(now) && until.Sub(now) <= 30*time.Minute {
+				g.quiet[key] = until
+			}
+		}
 	}
 	return g, nil
 }
 
+func (g *deskGate) rememberLocked(id string, now time.Time) {
+	if len(g.quiet) >= 256 {
+		var oldest string
+		for k, deadline := range g.quiet {
+			if oldest == "" || deadline.Before(g.quiet[oldest]) {
+				oldest = k
+			}
+		}
+		delete(g.quiet, oldest)
+	}
+	g.quiet[id] = now.Add(30 * time.Minute)
+	if writeState(g.root, quietFile, g.quiet) != nil {
+		g.notice = "controlFailed"
+	}
+}
+
+// A voluntary return must not immediately land back on the same idle slot.
+// During this short interval, even automatic intake only targets other jobs.
+func (g *deskGate) avoidReturned(now time.Time) bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pruneLocked(now)
+	return len(g.returned) > 0
+}
+func (g *deskGate) pruneLocked(now time.Time) {
+	for id, deadline := range g.returned {
+		if !deadline.After(now) {
+			delete(g.returned, id)
+		}
+	}
+}
+
+func (g *deskGate) afterReturn(id, notice string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	g.pruneLocked(now)
+	g.returned[id] = now.Add(2 * time.Minute)
+	g.notice = notice
+	g.rememberLocked(id, now)
+}
+
 func (g *deskGate) hideLocked(now time.Time) {
 	if g.offer != nil {
-		g.quiet[g.offer.candidate.ID] = now.Add(30 * time.Minute)
+		g.rememberLocked(g.offer.candidate.ID, now)
 		g.offer = nil
 	}
 	g.serial++
@@ -200,7 +257,19 @@ func (w *workArea) deskView() *desktopDecision {
 		return nil
 	}
 	n := w.node.state(time.Now())
-	d := g.decision(time.Now(), n.Mode != "paused" && n.State == "ready" && !w.draining())
+	g.mu.Lock()
+	p := g.offer
+	g.mu.Unlock()
+	active := n.Mode != "paused" && n.State == "ready" && !w.draining()
+	if p != nil && (!w.accepts(p.Kind) || p.second && !w.owner().slots.primaryGPU.Load()) {
+		g.mu.Lock()
+		if p == g.offer {
+			g.hideLocked(time.Now())
+			g.notice = "offerGone"
+		}
+		g.mu.Unlock()
+	}
+	d := g.decision(time.Now(), active)
 	return &d
 }
 
@@ -270,7 +339,7 @@ func (w *workArea) queueChoice(ctx context.Context, api *apiClient, budget int64
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if serial != g.serial || !g.rules.Ask || g.blockLocked(now) != "" {
+	if serial != g.serial || g.blockLocked(now) != "" {
 		return "", nil
 	}
 	for key, until := range g.quiet {
@@ -282,6 +351,14 @@ func (w *workArea) queueChoice(ctx context.Context, api *apiClient, budget int64
 	permitted := func(c queueCandidate) bool {
 		return hexToken(c.ID, 32) && c.Size > 0 && c.Size <= budget && slices.Contains(kinds, c.Kind) && w.accepts(c.Kind) &&
 			(c.Kind == "verification" || slices.Contains(refs, c.Profile))
+	}
+	if !g.rules.Ask {
+		for _, c := range data.Items {
+			if permitted(c) && !g.returned[c.ID].After(now) {
+				return c.ID, nil
+			}
+		}
+		return "", nil
 	}
 	if offer := g.offer; offer != nil {
 		if offer.second != second {
@@ -327,6 +404,7 @@ func (w *workArea) queueChoice(ctx context.Context, api *apiClient, budget int64
 		}
 		// A server-side reuse hint alone does not certify a local input.
 		g.notice = ""
+		g.rememberLocked(c.ID, now)
 		g.offer = &desktopOffer{candidate: c, second: second, Token: hex.EncodeToString(token[:]), Kind: c.Kind, Processor: processor, Size: c.Size, ETA: w.board.estimateOffer(row), Expires: now.Add(2 * time.Minute).UnixMilli()}
 		break
 	}

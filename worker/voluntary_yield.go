@@ -65,9 +65,9 @@ func (w *workArea) returnLease(ctx context.Context, api *apiClient, l lease, che
 	_ = w.root.Remove(checkpoint + ".yield")
 	if g != nil {
 		if result.Status == "yielded" {
-			g.message("yieldConfirmed")
+			g.afterReturn(l.Check.ID, "yieldConfirmed")
 		} else {
-			g.message("yieldExpired")
+			g.afterReturn(l.Check.ID, "yieldExpired")
 		}
 	}
 	return result, nil

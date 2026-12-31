@@ -163,6 +163,9 @@ func (w *workArea) pulse(ctx context.Context) nodeReport {
 		b.Warnings = append(b.Warnings, safeReason(err))
 		b.FreeSlots = 0
 	}
+	if open, _, _ := w.owner().desk.mode(time.Now()); !open {
+		b.FreeSlots = 0
+	}
 	if reason := w.newWorkBlock(time.Now(), b.Resources.CPU); reason != "" {
 		b.FreeSlots = 0
 		b.Warnings = append(b.Warnings, reason)

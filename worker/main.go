@@ -132,6 +132,10 @@ func command(ctx context.Context, args []string) (any, error) {
 		desktopPolicy = boot.Policy
 		ctx, desktopCancel = context.WithCancelCause(ctx)
 		defer desktopCancel(nil)
+		work.desk, err = newDeskGate(work.root)
+		if err != nil {
+			return nil, err
+		}
 		go watchDesktopStdin(stdinReader, desktopCancel)
 	} else {
 		pairing, err = loadStartupPairing(work.root, args[0] == "run" && consoleEnabled())

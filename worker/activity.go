@@ -45,6 +45,7 @@ func (n *taskNumber) UnmarshalJSON(raw []byte) error {
 // This view is deliberately independent of the wire protocol. No lease
 // identifiers, credentials, names, URLs or file-system paths belong in it.
 type activity struct {
+	CanYield   bool              `json:"canYield,omitempty"`
 	ETA        *timeRange        `json:"eta,omitempty"`
 	Reviewed   int64             `json:"reviewed,omitempty"`
 	Protected  bool              `json:"protected,omitempty"`
@@ -84,10 +85,11 @@ type activityBoard struct {
 	diskError  bool
 }
 type attemptTrace struct {
-	b     *activityBoard
-	slot  string
-	row   activity
-	since time.Time
+	stopWork context.CancelCauseFunc
+	b        *activityBoard
+	slot     string
+	row      activity
+	since    time.Time
 }
 type traceKey struct{}
 
@@ -276,6 +278,8 @@ func (t *attemptTrace) complete(result runResult, err error) {
 	case err != nil:
 		a.State = "interrupted"
 		a.Reason = safeReason(err)
+	case result.Status == "yielded":
+		a.State = "yielded"
 	case result.Status == "gallery_image_recorded":
 		if a.Reason != "" {
 			a.State = "failed"

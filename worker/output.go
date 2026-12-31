@@ -79,6 +79,10 @@ func (w *workArea) uploadAndReadBack(ctx context.Context, api *apiClient, task l
 		return evidence{}, slotErr
 	}
 	defer release()
+	sealYield(ctx)
+	if ctx.Err() != nil {
+		return evidence{}, context.Cause(ctx)
+	}
 	stage(ctx, "upload")
 	traceFrom(ctx).update(func(a *activity) { a.Output = size })
 	expected := uploadDraft{Size: size, SHA256: digest}

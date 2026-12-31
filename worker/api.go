@@ -117,6 +117,7 @@ type serverCred struct {
 }
 
 type apiClient struct {
+	preferred     string
 	registered    string
 	filter        bool
 	kinds         string
@@ -326,13 +327,14 @@ func leaseDeadline(start time.Time, h http.Header, expires int64, maximum, dateM
 func (c *apiClient) claim(ctx context.Context, budget int64, profiles ...profileReference) (lease, time.Time, time.Duration, error) {
 	start := time.Now()
 	body := []byte("{}")
-	if (c.outputs || c.assessments) && len(profiles) != 0 {
+	if c.preferred != "" || (c.outputs || c.assessments) && len(profiles) != 0 {
 		var err error
 		body, err = json.Marshal(struct {
-			Profiles          []profileReference `json:"profiles"`
+			Preferred         string             `json:"preferred_check_id,omitempty"`
+			Profiles          []profileReference `json:"profiles,omitempty"`
 			Assessments       bool               `json:"assessments,omitempty"`
 			AutomaticEncoding bool               `json:"automatic_encoding,omitempty"`
-		}{profiles, c.assessments, c.autoEncodes})
+		}{c.preferred, profiles, c.assessments, c.autoEncodes})
 		if err != nil {
 			return lease{}, time.Time{}, 0, err
 		}

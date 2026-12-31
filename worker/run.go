@@ -331,6 +331,12 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 			}
 		}
 		traceFrom(ctx).startLease(active.Task)
+		var yielding string
+		if pending, e := readState(w.root, checkpoint+".yield", &yielding); e != nil {
+			return runResult{}, e
+		} else if pending && yielding == historyKey(active.Task.Check.ID, active.Task.AttemptID) {
+			return w.returnLease(ctx, api, active.Task, checkpoint)
+		}
 		reportPath := path.Join(active.Task.Check.ID, active.Task.AttemptID, "report.json")
 		var report checkReport
 		saved, err := readState(w.root, reportPath, &report)
@@ -367,6 +373,9 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		ctx = context.WithValue(ctx, additionalSlot{}, true)
 	}
 	if !found && w.node != nil {
+		if open, _, _ := w.owner().desk.mode(time.Now()); !open {
+			return runResult{Status: "waiting", RetryAfter: 5}, nil
+		}
 		s := w.node.state(time.Now())
 		if s.Mode == "paused" || s.State != "ready" && s.State != "legacy" {
 			return runResult{Status: "waiting", RetryAfter: 5}, nil
@@ -421,7 +430,7 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 		if task.Check.ID == "" {
 			// Either slot may use an idle interval, but allow a single image
 			// consumer (including long-poll) per worker.
-			if !secondEncode(ctx) && budget > imageOutputReserve && (w.accepts("preview") || w.accepts("heif") && w.heifEnabled()) && w.owner().imageMu.TryLock() {
+			if !secondEncode(ctx) && w.canPollImages() && budget > imageOutputReserve && (w.accepts("preview") || w.accepts("heif") && w.heifEnabled()) && w.owner().imageMu.TryLock() {
 				completed, err := w.runGalleryImage(ctx, api, used, budget-imageOutputReserve)
 				w.owner().imageMu.Unlock()
 				if err != nil {
@@ -498,7 +507,19 @@ func (w *workArea) runSlot(ctx context.Context, api *apiClient, checkpoint strin
 	if checkpoint == "active.json" && w.dualNVENC() && active.Task.encoding() && w.gpuAllowed(ctx, "nvenc") && active.Task.Dispatch.Profile.Settings.Encoder == "libx264" {
 		ctx = context.WithValue(ctx, primaryTrial{}, &w.owner().slots)
 	}
-	report, err := w.inspectCheck(ctx, api, active, dir, expires)
+	inspect, stopWork := context.WithCancelCause(ctx)
+	trace := traceFrom(ctx)
+	if trace != nil && w.owner().desk != nil && w.node.managed() && active.Task.Dispatch != nil {
+		trace.update(func(a *activity) { trace.stopWork = stopWork; a.CanYield = true })
+	}
+	report, err := w.inspectCheck(inspect, api, active, dir, expires)
+	sealYield(inspect)
+	requested := codeOf(context.Cause(inspect)) == "user_paused"
+	stopWork(nil)
+	if requested {
+		return w.returnLease(ctx, api, active.Task, checkpoint)
+	}
+
 	if err != nil {
 		if isUnrecoverableInputError(err) {
 			if codeOf(err) != "media_check_lease_lost" {

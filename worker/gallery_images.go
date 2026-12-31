@@ -36,7 +36,7 @@ func (w *workArea) heifEnabled() bool {
 func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, maxInput int64) (bool, error) {
 	preview := w.accepts("preview")
 	heif := w.accepts("heif") && w.heifEnabled()
-	if w.draining() || !preview && (!heif || !api.filter && w.node.canStart("preview")) {
+	if !w.canPollImages() || w.draining() || !preview && (!heif || !api.filter && w.node.canStart("preview")) {
 		return false, nil
 	}
 	start := time.Now()
@@ -89,6 +89,9 @@ func (w *workArea) runGalleryImage(ctx context.Context, api *apiClient, used, ma
 	kind := "preview"
 	if task.Variant == "heif_export" {
 		kind = "heif"
+	}
+	if !w.canPollImages() {
+		return false, fault("task_not_allowed")
 	}
 	if !w.accepts(kind) || kind == "heif" && !heif || kind == "preview" && !preview {
 		return false, fault("task_not_allowed")

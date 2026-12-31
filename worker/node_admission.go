@@ -246,7 +246,46 @@ func (w *workArea) requestLease(ctx context.Context, api *apiClient, budget int6
 	if api.filter {
 		client.kinds = strings.Join(kinds, ",")
 	}
+	g := w.owner().desk
+	open, ask, serial := g.mode(time.Now())
+	if !open {
+		return lease{}, time.Time{}, 5 * time.Second, nil
+	}
+	if ask {
+		id, err := w.queueChoice(ctx, &client, budget, kinds, refs, serial)
+		if err != nil || id == "" {
+			if err != nil {
+				g.message("offerUnavailable")
+			}
+			return lease{}, time.Time{}, 8 * time.Second, err
+		}
+		client.preferred = id
+		if w.draining() || secondEncode(ctx) && !w.owner().slots.primaryGPU.Load() {
+			g.message("offerGone")
+			return lease{}, time.Time{}, 3 * time.Second, nil
+		}
+		if open, stillAsk, epoch := g.mode(time.Now()); !open || !stillAsk || epoch != serial+1 {
+			return lease{}, time.Time{}, 3 * time.Second, nil
+		}
+	}
+	if ask {
+		serial++
+	}
 	l, deadline, retry, err := client.claim(ctx, budget, refs...)
+	if l.Check.ID != "" && g != nil {
+		open, current, epoch := g.mode(time.Now())
+		if !open || current != ask || epoch != serial || w.draining() || !w.accepts(claimKind(l)) {
+			return lease{}, time.Time{}, 0, w.decline(ctx, api, l, fault("user_paused"))
+		}
+	}
+
+	if ask && (err != nil || l.Check.ID != client.preferred) {
+		g.message("offerGone")
+		if l.Check.ID != "" {
+			return lease{}, time.Time{}, 0, w.decline(ctx, api, l, fault("task_not_allowed"))
+		}
+	}
+
 	if err == nil && l.Check.ID != "" && !slices.Contains(kinds, claimKind(l)) {
 		return lease{}, time.Time{}, 0, w.decline(ctx, api, l, fault("task_not_allowed"))
 	}

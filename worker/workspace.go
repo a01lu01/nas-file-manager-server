@@ -16,6 +16,7 @@ import (
 )
 
 type workArea struct {
+	desk            *deskGate
 	policy          *policyStore
 	parent          *workArea
 	node            *nodeControl

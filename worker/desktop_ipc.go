@@ -109,6 +109,7 @@ func watchDesktopStdin(r *bufio.Reader, cancel context.CancelCauseFunc) {
 }
 
 type desktopStatusView struct {
+	Decision         *desktopDecision   `json:"decision,omitempty"`
 	Version          string             `json:"version"`
 	Build            string             `json:"build"`
 	Intake           nodeView           `json:"intake"`
@@ -218,6 +219,7 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		}
 	}
 
+	mux.HandleFunc("POST /api/desktop/control", auth(func(rw http.ResponseWriter, r *http.Request) { w.currentArea().deskControl(rw, r) }))
 	mux.HandleFunc("POST /api/desktop/history", auth(func(rw http.ResponseWriter, r *http.Request) {
 		w.currentArea().board.editHistory(rw, r)
 	}))
@@ -247,6 +249,7 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		}
 		shellConfirmed.Store(true)
 		respond(rw, http.StatusOK, desktopStatusView{
+			Decision:         area.deskView(),
 			Version:          version,
 			Build:            buildNumber,
 			Intake:           w.node.state(time.Now()),
@@ -378,6 +381,10 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		dec.DisallowUnknownFields()
 		if dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF || !validIntake(req.Mode) {
 			deny(rw, http.StatusBadRequest, "intake_invalid")
+			return
+		}
+		if err := w.owner().desk.changeMode(); err != nil {
+			deny(rw, 409, safeReason(err))
 			return
 		}
 		current := w.node.state(time.Now())

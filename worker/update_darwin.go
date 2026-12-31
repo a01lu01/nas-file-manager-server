@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 )
@@ -26,6 +27,21 @@ func platformEligible(exe string) bool {
 func stagedWorker(u *preparedUpdate) string {
 	return u.file("next.app/Contents/MacOS/nfm-media-worker")
 }
+
+var teamLine = regexp.MustCompile("(?m)^TeamIdentifier=([A-Z0-9]{10})$")
+
+// Only official updates must carry the currently installed Developer ID team.
+// Internal test installations continue to accept verified ad hoc bundles.
+func officialMacSignature(ctx context.Context, current, next string) bool {
+	info, err := exec.CommandContext(ctx, "/usr/bin/codesign", "-dv", "--verbose=4", current).CombinedOutput()
+	team := teamLine.FindSubmatch(info)
+	if err != nil || len(team) != 2 {
+		return false
+	}
+	req := `anchor apple generic and identifier "com.nfm.media.worker" and certificate leaf[subject.OU] = "` + string(team[1]) + `" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+	return exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", "-R="+req, next).Run() == nil
+}
+
 func platformPrepare(parent context.Context, u *preparedUpdate, pkg string) error {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
@@ -47,6 +63,9 @@ func platformPrepare(parent context.Context, u *preparedUpdate, pkg string) erro
 	}
 	if exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", app).Run() != nil {
 		return fault("update_integrity")
+	}
+	if updateChannel == "release" && !officialMacSignature(ctx, bundlePath(u.Exe), app) {
+		return fault("update_signature")
 	}
 	return duplicateFile(filepath.Join(filepath.Dir(u.Exe), "nfm-media-worker-desktop"), u.file("exchange"))
 }

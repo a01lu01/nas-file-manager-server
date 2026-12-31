@@ -175,27 +175,28 @@ jobs:
         working-directory: desktop-worker
         run: npx tauri build --bundles nsis
 
-      - name: Build and sign macOS preview
+      - name: Assemble macOS application
         if: matrix.bundle == 'dmg'
         working-directory: desktop-worker
-        shell: bash
-        run: |
-          set -euo pipefail
-          npx tauri build --bundles app
-          bundle_dir=src-tauri/target/release/bundle
-          app_name="NFM Media Worker.app"
-          staging=$(mktemp -d "${RUNNER_TEMP}/nfm-desktop-macos.XXXXXXXX")
-          staged_app="$staging/$app_name"
-          ditto "$bundle_dir/macos/$app_name" "$staged_app"
-          # Sign the assembled app and leave the checksummed sidecar executables intact.
-          codesign --force --sign - --timestamp=none "$staged_app"
-          codesign --verify --deep --strict "$staged_app"
-          ln -s /Applications "$staging/Applications"
-          mkdir -p "$bundle_dir/dmg"
-          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
-          dmg="$bundle_dir/dmg/NFM Media Worker_${version}_aarch64.dmg"
-          hdiutil create -srcfolder "$staging" -volname "NFM Media Worker" -fs HFS+ -format UDZO "$dmg"
-          hdiutil verify "$dmg"
+        run: npx tauri build --bundles app
+
+      - name: Package ad hoc macOS preview
+        if: matrix.bundle == 'dmg' && inputs.release_channel == 'internal-preview'
+        working-directory: desktop-worker
+        run: bash package-mac.sh
+
+      - name: Sign and notarize release DMG
+        if: matrix.bundle == 'dmg' && inputs.release_channel == 'release'
+        working-directory: desktop-worker
+        env:
+          NFM_APPLE_TEAM_ID: ${{ vars.NFM_APPLE_TEAM_ID }}
+          NFM_MAC_IDENTITY: ${{ vars.NFM_MAC_IDENTITY }}
+          NFM_CERTIFICATE_BASE64: ${{ secrets.NFM_CERTIFICATE_BASE64 }}
+          NFM_CERTIFICATE_PASSWORD: ${{ secrets.NFM_CERTIFICATE_PASSWORD }}
+          NFM_NOTARY_P8_BASE64: ${{ secrets.NFM_NOTARY_P8_BASE64 }}
+          NFM_NOTARY_KEY_ID: ${{ vars.NFM_NOTARY_KEY_ID }}
+          NFM_NOTARY_ISSUER: ${{ vars.NFM_NOTARY_ISSUER }}
+        run: bash package-mac.sh
 
       - name: Verify package metadata and generate feed
         run: >-

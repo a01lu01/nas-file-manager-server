@@ -230,6 +230,7 @@ export type DeskAction = {action: "accept" | "skip" | "yield"; token: string}
   | {action: "hour" | "resume" | "dismiss"}
 
 export interface SidecarWorkerStatus {
+  capacity?: number;
   decision?: DesktopDecision;
   version: string;
   build: string;

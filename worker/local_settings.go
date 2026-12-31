@@ -389,6 +389,8 @@ func (w *workArea) activateLocked() {
 	if w.board != nil {
 		w.board.mu.Lock()
 		w.board.node = p.next.c.local.Name
+		w.board.checkpoints = p.next.root
+		w.board.protected, _ = w.board.pendingKeys()
 		if p.live.root != p.next.root {
 			w.board.used = -1
 		}

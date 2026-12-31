@@ -18,10 +18,14 @@ type historyEdit struct {
 }
 
 func (b *activityBoard) pendingKeys() (map[string]bool, error) {
+	root := b.checkpoints
+	if root == nil {
+		root = b.root
+	}
 	keys := map[string]bool{}
 	for _, file := range []string{"active.json", "active-2.json"} {
 		var a activeCheck
-		if ok, err := readState(b.root, file, &a); err != nil {
+		if ok, err := readState(root, file, &a); err != nil {
 			return nil, err
 		} else if ok {
 			keys[historyKey(a.Task.Check.ID, a.Task.AttemptID)] = true

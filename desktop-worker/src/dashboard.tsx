@@ -272,7 +272,7 @@ export function Dashboard({
           <div className="dash-card-body">
             <div className="dash-slot-line">
               <span className="dash-kv-label">{t("usedSlots")}</span>
-              <strong className="dash-slot-num">{runningRows.length} / {worker?.activity.secondWait || runningRows.length > 1 ? 2 : 1}</strong>
+              <strong className="dash-slot-num">{runningRows.length} / {worker?.capacity ?? Math.max(1, runningRows.length)}</strong>
             </div>
             {worker?.activity.secondWait && <span className="muted">{t(worker.activity.secondWait)}</span>}
             <div className="dash-stat-row">

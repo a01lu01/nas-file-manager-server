@@ -84,7 +84,7 @@ export function Running({
   const rows = status?.worker?.activity.running ?? [];
   const mixed = mixedNumbers(rows);
   const running = Boolean(status?.running);
-  const paused = running && status?.worker?.intake.mode === "paused";
+  const paused = running && (status?.worker?.intake.mode === "paused" || Boolean(status?.worker?.decision?.block));
   const ready = running && status?.worker?.intake.state === "ready" && !paused;
 
   return (
@@ -107,7 +107,7 @@ export function Running({
             </div>
           ) : paused ? (
             <div className="idle-status is-paused">
-              <span>{t("idlePaused")}</span>
+              <span>{t(status?.worker?.decision?.block || "idlePaused")}</span>
               {openSettings && (
                 <button type="button" className="button" onClick={openSettings}>
                   {t("openIntake")}
@@ -245,10 +245,8 @@ function Details({
             <Savings row={row} t={t} />
           </Detail>
         )}
-        {row.profile && (
-          <>
-          </>
-        )}
+        {row.profile?.name && <Detail label={t("profile")}>{row.profile.name}</Detail>}
+        {row.readback && <Detail label={t("readback")}>{t("checked")}</Detail>}
           </dl>
           <dl className="tasks-detail-list">
         {exec?.encode_backend && (

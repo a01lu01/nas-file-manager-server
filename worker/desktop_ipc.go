@@ -109,6 +109,7 @@ func watchDesktopStdin(r *bufio.Reader, cancel context.CancelCauseFunc) {
 }
 
 type desktopStatusView struct {
+	Capacity         int                `json:"capacity"`
 	Decision         *desktopDecision   `json:"decision,omitempty"`
 	Version          string             `json:"version"`
 	Build            string             `json:"build"`
@@ -249,6 +250,7 @@ func (w *workArea) serveDesktopIPC(ctx context.Context, token string, cancel con
 		}
 		shellConfirmed.Store(true)
 		respond(rw, http.StatusOK, desktopStatusView{
+			Capacity:         area.capacity(),
 			Decision:         area.deskView(),
 			Version:          version,
 			Build:            buildNumber,

@@ -269,10 +269,8 @@ function Details({
             <Savings row={row} t={t} />
           </Detail>
         )}
-        {row.profile && (
-          <>
-          </>
-        )}
+        {row.profile?.name && <Detail label={t("profile")}>{row.profile.name}</Detail>}
+        {row.readback && <Detail label={t("readback")}>{t("checked")}</Detail>}
           </dl>
           <dl className="tasks-detail-list">
         {exec.encode_backend && (
@@ -384,6 +382,8 @@ export function History({
   const [pending, setPending] = useState(false)
   const [error, fail] = useState("")
   const removable = editable(view.history)
+  // The initial dashboard snapshot only carries the five most recent attempts.
+  const partial = !!view.summary && view.summary.total > view.history.length + view.summary.running
   async function erase() {
     if (!remove || pending) return
     setPending(true)
@@ -491,7 +491,7 @@ export function History({
             </button>
             <OpenNAS t={t} home={view.home} />
           </div>
-          <button type="button" className="button" disabled={!removable.length}
+          <button type="button" className="button" disabled={partial || !removable.length}
             onClick={() => { fail(""); confirmRemove({rows:removable, all:true}) }}>{t("removeAllRecords")}</button>
         </div>
       )}

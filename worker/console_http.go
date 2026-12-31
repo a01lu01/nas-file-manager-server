@@ -466,6 +466,8 @@ func (w *workArea) startRecorder() func() {
 	w.board = loadBoard(w.root, label)
 	if w.policy != nil {
 		w.policy.live.board = w.board
+		w.board.checkpoints = w.policy.live.root
+		w.board.protected, _ = w.board.pendingKeys()
 		if w.policy.next != nil {
 			w.policy.next.board = w.board
 		}

@@ -70,19 +70,20 @@ type activity struct {
 	Readback   bool              `json:"readback"`
 }
 type activityBoard struct {
-	secondWait string
-	diskMu     sync.Mutex
-	protected  map[string]bool
-	mu         sync.Mutex
-	root       *os.Root
-	node       string
-	running    map[string]*attemptTrace
-	history    []activity
-	problems   map[string]string
-	used       int64
-	lastNAS    int64
-	dirty      chan struct{}
-	diskError  bool
+	checkpoints *os.Root // Active work disk, distinct from the persistent history directory.
+	secondWait  string
+	diskMu      sync.Mutex
+	protected   map[string]bool
+	mu          sync.Mutex
+	root        *os.Root
+	node        string
+	running     map[string]*attemptTrace
+	history     []activity
+	problems    map[string]string
+	used        int64
+	lastNAS     int64
+	dirty       chan struct{}
+	diskError   bool
 }
 type attemptTrace struct {
 	stopWork context.CancelCauseFunc

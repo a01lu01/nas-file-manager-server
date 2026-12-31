@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -59,5 +60,30 @@ func TestHistoryWriteFailureRetainsEntries(t *testing.T) {
 	}
 	if b.applyEdit(historyEdit{"delete", []historyRef{{a.Key, a.Ended, 0}}}) == nil || len(b.history) != 1 {
 		t.Fatal("history lost")
+	}
+}
+
+func TestHistoryProtectsConfiguredWorkDisk(t *testing.T) {
+	w := testNodeWork(t, "managed")
+	disk, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disk.Close()
+	b := w.board
+	b.checkpoints = disk
+	l := sampleLease()
+	if err := writeState(disk, "active-2.json", activeCheck{Task: l}); err != nil {
+		t.Fatal(err)
+	}
+	_, tr := testTrace(b, "active-2.json")
+	tr.startLease(l)
+	tr.complete(runResult{}, fault("timeout"))
+	row := b.snapshot(1).History[0]
+	if !row.Protected {
+		t.Fatal("other disk checkpoint not protected")
+	}
+	if e := b.applyEdit(historyEdit{Action: "delete", Rows: []historyRef{{Key: row.Key, Ended: row.Ended}}}); codeOf(e) != "history_changed" {
+		t.Fatal(e)
 	}
 }

@@ -21,7 +21,11 @@ func (b *activityBoard) requestYield(key string) bool {
 		}
 		// Persist intent before interrupting work. If the process dies or the
 		// acknowledgement is lost, only retry the yield for this exact attempt.
-		if writeState(b.root, t.slot+".yield", key) != nil {
+		disk := b.checkpoints
+		if disk == nil {
+			disk = b.root
+		}
+		if writeState(disk, t.slot+".yield", key) != nil {
 			return false
 		}
 		t.row.CanYield = false

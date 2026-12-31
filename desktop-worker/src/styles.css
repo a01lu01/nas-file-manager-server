@@ -1005,3 +1005,13 @@ dialog:has(.policy-maintenance) {
     bottom: 12px;
   }
 }
+
+.recent-heading { display: flex; align-items: center; padding-right: 14px; }
+.recent-heading .tasks-toolbar-btn { flex: 1; width: auto; }
+.recent-heading .text-button { flex: none; white-space: nowrap; }
+@media (max-height: 720px) {
+  .recent-items tbody tr:nth-child(n+3) { display: none; }
+}
+@media (max-height: 640px) {
+  .recent-items tbody tr:nth-child(n+2) { display: none; }
+}

@@ -8,6 +8,8 @@ export type T = (key: string, params?: Record<string, string | number>) => strin
 
 export const words: Record<string, [string, string, string]> = {
   ...recordWords,
+  fitWindow: ["重新适配总览","重新調整總覽大小","Fit overview"],
+  fitError: ["窗口调整失败，可以手动调整。","視窗調整失敗，可手動調整。","Could not fit the window. Resize it manually."],
   ...updateWords,
   ...verificationWords,
   err_start_config: ["启动失败，请检查配对信息和本机配置。", "啟動失敗，請檢查配對資訊和本機設定。", "Check pairing and local settings before starting."],

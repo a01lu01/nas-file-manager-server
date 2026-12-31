@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { manageWindow } from "./window-fit";
 import { RecordWriter } from './history'
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -151,6 +152,12 @@ export default function App() {
       void subscription?.then((off) => off?.());
     };
   }, [loadCfg]);
+
+  const [fitError, setFitError] = useState(false);
+  const windowReady = status !== null;
+  useEffect(() => {
+    if (windowReady) return manageWindow(() => setFitError(true));
+  }, [windowReady]);
 
   const persistForm = async (override?: {
     cfg?: DesktopConfigView;
@@ -419,6 +426,7 @@ export default function App() {
       onStart={() => void handleStart()}
       onStop={() => void handleStop()}
     >
+      {fitError && <NoticeBar kind="err" text={t("fitError")} onClose={() => setFitError(false)} />}
       {notice && (
         <NoticeBar kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />
       )}

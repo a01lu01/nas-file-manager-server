@@ -9,6 +9,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
       export * from './src/model'
+      export { fitSize } from './src/window-fit'
       export * from './src/runtime-poll'
       export { runtimeEvents } from './src/runtime'
       export * from '../worker/console/src/task-number'
@@ -581,4 +582,11 @@ test("manually completed history is separate from readback", () => {
   assert.equal(m.matchesGroup(r,"completed"), true)
   assert.equal(m.matchesGroup(r,"checked"), false)
   assert.equal(m.rowState(r),"reviewedLocal")
+})
+
+test("window restores logical dimensions within the new display work area", () => {
+  const available = {width:1100,height:700}
+  assert.deepEqual(m.fitSize({width:1640,height:980},available),available)
+  assert.deepEqual(m.fitSize({width:960,height:650},available),{width:960,height:650})
+  assert.deepEqual(m.fitSize({width:NaN,height:0},available),{width:760,height:580})
 })

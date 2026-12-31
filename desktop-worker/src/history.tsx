@@ -404,8 +404,9 @@ export function HistoryTable({
     );
 
   return (
-    <section className="tasks-card" aria-label={t(all ? "recent" : "history")}>
+    <section className={all ? "tasks-card recent-items" : "tasks-card"} aria-label={t(all ? "recent" : "history")}>
       {all ? (
+        <div className="recent-heading">
         <button type="button" className="tasks-toolbar tasks-toolbar-btn" onClick={all}>
           <div className="tasks-type-cell">
             <HistoryIcon size={17} aria-hidden="true" />
@@ -415,6 +416,8 @@ export function HistoryTable({
           </div>
           <ChevronRight size={16} className="dash-card-chevron" aria-hidden="true" />
         </button>
+        <button type="button" className="text-button" onClick={() => window.dispatchEvent(new Event("nfm-fit"))}>{t("fitWindow")}</button>
+        </div>
       ) : (
         <div className="tasks-toolbar">
           <label className="tasks-filter-field is-search">

@@ -59,6 +59,7 @@ pub fn run() {
             updates::worker_update,
             updates::install_update,
             tray::update_menu_locale,
+            commands::edit_history,
             commands::get_config,
             commands::parse_pairing_code,
             commands::save_config,

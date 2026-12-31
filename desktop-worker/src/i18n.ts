@@ -1,3 +1,4 @@
+import { recordWords } from '../../worker/console/src/record-actions'
 import { verificationWords } from '../../worker/console/src/verification'
 import { updateWords } from '../../worker/console/src/updates'
 import type { Locale } from "./types";
@@ -6,6 +7,7 @@ export const locales: Locale[] = ["zh-CN", "zh-TW", "en"];
 export type T = (key: string, params?: Record<string, string | number>) => string;
 
 export const words: Record<string, [string, string, string]> = {
+  ...recordWords,
   ...updateWords,
   ...verificationWords,
   err_start_config: ["启动失败，请检查配对信息和本机配置。", "啟動失敗，請檢查配對資訊和本機設定。", "Check pairing and local settings before starting."],

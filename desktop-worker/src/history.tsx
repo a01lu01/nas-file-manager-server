@@ -1,6 +1,7 @@
+import { editable, type Edit } from '../../worker/console/src/record-actions'
 import { verificationText } from '../../worker/console/src/verification'
 import { mixedNumbers, taskLabel, validNumber } from '../../worker/console/src/task-number'
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronRight,
@@ -32,6 +33,8 @@ import { Copy, Empty, Modal } from "./shell";
 import type { T } from "./i18n";
 import { RuntimeEvents } from "./runtime";
 import type { ActivityRow, LogEntry, SettingsTab, SidecarStatus } from "./types";
+
+export const RecordWriter = createContext<(edit: Edit) => Promise<void>>(async () => { throw new Error('history_changed') })
 
 const recentLimit = 3;
 
@@ -202,24 +205,32 @@ function Details({
   lang: string;
   close: () => void;
 }) {
+  const save = useContext(RecordWriter)
+  const [pending, setPending] = useState(false)
+  const [error, fail] = useState("")
+  async function review() {
+    setPending(true)
+    try {
+      await save({ action: row.reviewed ? "undo" : "review", rows: editable([row]) })
+      close()
+    } catch (e) {
+      fail(String(e).includes("history_changed") ? "recordRefresh" : "recordError")
+    } finally { setPending(false) }
+  }
   const exec = row.execution;
   const segments = phaseBreakdown(row.spent);
   return (
-    <Modal title={t(row.kind)} t={t} onClose={close}>
-      <dl className="tasks-detail-list">
-        {validNumber(row) && (
-          <Detail label={t('id')}>
-            <Copy value={validNumber(row)!} t={t} />
-          </Detail>
-        )}
-        <Detail label={t('rawId')}>
-          <Copy value={row.id} t={t} />
-        </Detail>
-        {row.node && <Detail label={t("node")}>{row.node}</Detail>}
-        <Detail label={t("result")}>
-          <TaskStatus row={row} t={t} />
-        </Detail>
-        {row.reason && <Detail label={t("reason")}>{t(row.reason)}</Detail>}
+    <Modal title={t(row.kind) + " · " + (validNumber(row) || row.id.slice(0, 8))} t={t} onClose={close}>
+      <div className="record-sheet">
+        <div className="record-summary"><TaskStatus row={row} t={t} />
+          <strong>{t("elapsed")} {elapsed(Math.max(0,(row.ended ?? Date.now()) - (row.started ?? 0)))}</strong>
+          {row.node && <span>{row.node}</span>}
+        </div>
+        {row.reason && <p className="record-reason">{t(row.reason)}</p>}
+        {!!row.reviewed && <p>{t("initialResult")} · {t(row.state || "failed")} · {t("reviewedAt")} {stamp(row.reviewed,lang)}</p>}
+        {row.protected && <p>{t("waitingRecovery")}</p>}
+        <div className="record-columns">
+          <dl className="tasks-detail-list">
         {row.started ? <Detail label={t("started")}>{stamp(row.started, lang)}</Detail> : null}
         {row.ended || row.updated ? (
           <Detail label={t("ended")}>{stamp(row.ended ?? row.updated, lang)}</Detail>
@@ -234,12 +245,10 @@ function Details({
         )}
         {row.profile && (
           <>
-            <Detail label={t("profile")}>{row.profile.name}</Detail>
-            <Detail label={t("revision")}>
-              <Copy value={row.profile.revision} t={t} />
-            </Detail>
           </>
         )}
+          </dl>
+          <dl className="tasks-detail-list">
         {exec?.encode_backend && (
           <Detail label={t("backend")}>
             {[
@@ -261,12 +270,6 @@ function Details({
           </Detail>
         )}
         {!!exec?.fps && <Detail label={t("encodeSpeed")}>{exec.fps} fps</Detail>}
-        {exec?.retry && exec.first_issue && (
-          <>
-            <Detail label={t("gpuFirst")}>{t(exec.first_issue)} · {shortDuration(exec.first_ms ?? 0)}</Detail>
-            <Detail label={t("gpuRetry")}>{t("retry_" + exec.retry)} · {shortDuration(exec.retry_ms ?? 0)}</Detail>
-          </>
-        )}
         <Detail label={t("elapsedBreakdown")}>
           {!segments.length ? (
             "—"
@@ -304,8 +307,31 @@ function Details({
             </div>
           )}
         </Detail>
-      </dl>
+          </dl>
+        </div>
+        <details>
+          <summary>{t("moreRecord")}</summary>
+          <dl className="tasks-detail-list">
+        <Detail label={t('rawId')}>
+          <Copy value={row.id} t={t} />
+        </Detail>
+          {row.profile && <Detail label={t("revision")}><Copy value={row.profile.revision} t={t} /></Detail>}
+        {exec?.retry && exec.first_issue && (
+          <>
+            <Detail label={t("gpuFirst")}>{t(exec.first_issue)} · {shortDuration(exec.first_ms ?? 0)}</Detail>
+            <Detail label={t("gpuRetry")}>{t("retry_" + exec.retry)} · {shortDuration(exec.retry_ms ?? 0)}</Detail>
+          </>
+        )}
+          </dl>
+        </details>
+        {error && <p role="alert">{t(error)}</p>}
+      </div>
       <div className="modal-actions">
+        {editable([row]).length > 0 && (row.reviewed || isAttention(row)) && (
+          <button type="button" className="button" title={t("localChange")} disabled={pending} onClick={review}>
+            {t(row.reviewed ? "reviewUndo" : "reviewDone")}
+          </button>
+        )}
         <button type="button" className="button" onClick={close}>
           {t("close")}
         </button>
@@ -333,6 +359,20 @@ export function HistoryTable({
   group?: Group;
   reset?: () => void;
 }) {
+  const save = useContext(RecordWriter)
+  const [remove, confirmRemove] = useState<{rows: Edit["rows"]; all: boolean}>()
+  const [pending, setPending] = useState(false)
+  const [error, fail] = useState("")
+  const removable = editable(items)
+  async function erase() {
+    if (!remove || pending) return
+    setPending(true)
+    try {
+      await save({action:"delete",rows:remove.rows})
+      confirmRemove(undefined)
+    } catch(e) { fail(String(e).includes("history_changed") ? "recordRefresh" : "recordError") }
+    finally { setPending(false) }
+  }
   const [selected, pick] = useState<ActivityRow>();
   const [filters, set] = useState(defaultFilters);
   const [size, resize] = useState(10);
@@ -425,6 +465,8 @@ export function HistoryTable({
               {t("reset")}
             </button>
           </div>
+          <button type="button" className="button" disabled={!removable.length}
+            onClick={() => { fail(""); confirmRemove({rows:removable, all:true}) }}>{t("removeAllRecords")}</button>
         </div>
       )}
 
@@ -479,10 +521,12 @@ export function HistoryTable({
                       {stamp(row.ended ?? row.updated, lang)}
                     </td>
                     <td data-label={t("operations")} className="tasks-actions-cell tasks-col-center">
-                      <div className="tasks-row-actions is-single">
+                      <div className="tasks-row-actions">
                         <button type="button" className="button" onClick={() => pick(row)}>
                           {t("details")}
                         </button>
+                        {!all && editable([row]).length > 0 && <button type="button" className="button"
+                          onClick={() => { fail(""); confirmRemove({rows:editable([row]), all:false}) }}>{t("removeRecord")}</button>}
                       </div>
                     </td>
                   </tr>
@@ -546,6 +590,15 @@ export function HistoryTable({
         </div>
       )}
 
+      {remove && <Modal t={t} title={t(remove.all ? "removeAllRecords" : "removeRecord")} onClose={() => { if (!pending) confirmRemove(undefined) }}>
+        <p>{t(remove.all ? "removeScope" : "removeOne", {count:remove.rows.length})}</p>
+        <p className="muted">{t("localChange")}</p>
+        {error && <p role="alert">{t(error)}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" disabled={pending} onClick={() => confirmRemove(undefined)}>{t("close")}</button>
+          <button type="button" className="button danger" disabled={pending || !!error} onClick={erase}>{t(remove.all ? "removeAllRecords" : "removeRecord")}</button>
+        </div>
+      </Modal>}
       {selected && <Details row={selected} t={t} lang={lang} close={() => pick(undefined)} />}
     </section>
   );

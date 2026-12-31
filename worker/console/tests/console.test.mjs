@@ -8,6 +8,7 @@ const bundle = await build({
     loader: 'tsx',
     resolveDir: process.cwd(),
     contents: `
+ export * from './src/record-actions'
  export * from './src/model'
  export * from './src/policy-model'
  export * from './src/node-metrics'
@@ -201,14 +202,15 @@ test('authenticated requests stay same-origin, do not follow redirects or use co
   await assert.rejects(m.call('profiles', 'opaque', 'POST', settings), /profile_stale/)
 })
 
-test('the console uses the Server styles in cascade order and the same icon', () => {
+test('the console uses the Server styles in cascade order and the independent Media icon', () => {
   const main = readFileSync('src/main.tsx', 'utf8')
   const files = Array.from(main.matchAll(/import ['"]([^'"]+[.]css)['"]/g), (m) => m[1])
   assert.deepEqual(files, [
     ...['tasks/tasks.css', 'settings.css', 'styles.css', 'theme.css'].map((file) => '../../../web/src/' + file),
     './node.css',
   ])
-  assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
+  assert.deepEqual(readFileSync('public/icon.png'), readFileSync('../../desktop-worker/public/icon.png'))
+  assert.notDeepEqual(readFileSync('public/icon.png'), readFileSync('../../web/src/assets/nfm-app-icon.png'))
   const css = files.map((file) => readFileSync('src/' + file, 'utf8')).join('\n')
   for (const file of ['main', 'dashboard', 'shell', 'tasks', 'profiles', 'node', 'settings', 'policy', 'policy-fields', 'intake', 'pairing']) {
     const markup = readFileSync('src/' + file + '.tsx', 'utf8')
@@ -897,4 +899,14 @@ test('Linux maintenance only offers installation with a verified manifest', () =
     const auto=m.maintenance(samplePolicy(),lang,{lang,install:()=>{},installation:{phase:'idle',busy:true},update:{status:'available',version:'0.3.3',build:1,current:'0.3.1',currentBuild:'4',auto:true,sizeBytes:64,notes:{en:'test'}}})
     assert.ok(auto.includes(t('installLater')) && !auto.includes(t('updateLinux')))
   }
+})
+
+test('local review and deletion keep original evidence and exclude pending recovery', () => {
+  const r = { ...row, key: 'k', ended: 10, reviewed: 11, state: 'failed', taskNumber: 'M1224001-2026', readback: false }
+  assert.deepEqual(m.editable([r,{...r,protected:true},{...r,state:'running'}]),[{key:'k',ended:10,reviewed:11}])
+  assert.equal(m.matchesGroup(r,'attention'),false)
+  assert.equal(m.matchesGroup(r,'completed'),true)
+  assert.equal(m.matchesGroup(r,'checked'),false)
+  assert.equal(m.filterHistory([r],r.taskNumber,'failed','',0,12).length,0)
+  assert.equal(m.filterHistory([r],'','reviewedLocal','',0,12).length,1)
 })

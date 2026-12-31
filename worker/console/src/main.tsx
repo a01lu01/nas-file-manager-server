@@ -6,6 +6,7 @@ import { Login, Shell, Refresh } from './shell'
 import { call, createSession, type Info, type Page, type View, type Library } from './model'
 import { languageOf, translator } from './text'
 import { Dashboard } from './dashboard'
+import { RecordWriter } from './tasks'
 import { TaskPage } from './tasks'
 import { Node } from './node'
 import { SettingsPage } from './settings'
@@ -203,6 +204,9 @@ function Console() {
   if (!token)
     return <Login {...common} onSubmit={login} pending={pending} notice={notice} refresh={refresh} />
   return (
+    <RecordWriter.Provider value={async edit => {
+      try { await call('history', token, 'POST', edit) } finally { refresh() }
+    }}>
     <Shell
       info={info}
       t={t}
@@ -279,6 +283,7 @@ function Console() {
         />
       )}
     </Shell>
+    </RecordWriter.Provider>
   )
 }
 createRoot(document.getElementById('root')!).render(<Console />)

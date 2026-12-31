@@ -187,3 +187,15 @@ pub fn get_logs(manager: State<'_, Arc<SidecarManager>>) -> Vec<LogEntry> {
 pub fn clear_logs(manager: State<'_, Arc<SidecarManager>>) {
     manager.inner().clear_logs();
 }
+
+#[tauri::command]
+pub async fn edit_history(
+    manager: State<'_, Arc<SidecarManager>>,
+    edit: serde_json::Value,
+) -> Result<(), String> {
+    manager
+        .inner()
+        .post_control("history", &edit)
+        .await
+        .map(|_| ())
+}

@@ -127,6 +127,7 @@ export function stamp(ms: number | undefined, language: string): string {
 }
 
 export function rowState(row: ActivityRow): string {
+  if (row.reviewed) return "reviewedLocal";
   return row.state || row.result || "decoded";
 }
 

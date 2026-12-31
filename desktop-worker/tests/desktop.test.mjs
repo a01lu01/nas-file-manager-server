@@ -574,3 +574,11 @@ test("tray pauses UI only, resuming rereads once and disposal ignores late respo
   assert.equal(snapshots.length, 1);
   assert.equal(tick(), undefined);
 });
+
+test("manually completed history is separate from readback", () => {
+  const r = { ...runningStatus.worker.activity.history[0], reviewed: 12, state: "failed", readback: false }
+  assert.equal(m.matchesGroup(r,"attention"), false)
+  assert.equal(m.matchesGroup(r,"completed"), true)
+  assert.equal(m.matchesGroup(r,"checked"), false)
+  assert.equal(m.rowState(r),"reviewedLocal")
+})

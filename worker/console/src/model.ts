@@ -42,6 +42,8 @@ export interface Task {
   kind: string
   node: string
   started: number
+  protected?: boolean
+  reviewed?: number
   ended?: number
   state: string
   reason?: string
@@ -338,10 +340,10 @@ export function filterHistory(
   const needle = q.trim().toLowerCase()
   return items.filter(
     (r) =>
-      (!status || r.state === status) &&
+      (!status || (r.reviewed ? 'reviewedLocal' : r.state) === status) &&
       (!node || r.node === node) &&
       (!days || (r.ended ?? 0) >= now - days * 86400000) &&
-      [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)) || matchesNumber(r, needle, t),
+      (!needle || [r.id, r.profile?.name, r.profile?.revision].some((s) => s?.toLowerCase().includes(needle)) || matchesNumber(r, needle, t)),
   )
 }
 export function latest(items: Preset[], name: string) {

@@ -582,6 +582,29 @@ impl SidecarManager {
         None
     }
 
+    pub async fn post_control(
+        &self,
+        route: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let (addr, token) = self.active_ipc().await.ok_or("worker_stopped")?;
+        let response = self
+            .client
+            .post(format!("http://{addr}/api/desktop/{route}"))
+            .bearer_auth(token)
+            .json(payload)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+            .map_err(|_| "control_failed")?;
+        let ok = response.status().is_success();
+        let body: serde_json::Value = response.json().await.map_err(|_| "control_failed")?;
+        if !ok {
+            return Err(body["error"].as_str().unwrap_or("control_failed").into());
+        }
+        Ok(body)
+    }
+
     pub async fn update_action(
         &self,
         action: &str,

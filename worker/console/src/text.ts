@@ -1,3 +1,4 @@
+import { recordWords } from './record-actions'
 import { verificationWords } from './verification'
 import { updateWords } from './updates'
 import { policyWords } from './policy-text'
@@ -6,6 +7,7 @@ export type Language = (typeof locales)[number]
 export type { Translate as T } from '../../../web/src/i18n'
 import type { Translate as T } from '../../../web/src/i18n'
 export const words: Record<string, [string, string, string]> = {
+  ...recordWords,
   ...updateWords,
   ...verificationWords,
   ...policyWords,

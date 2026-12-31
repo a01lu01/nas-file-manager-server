@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { RecordWriter } from './history'
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { runtimePoll } from "./runtime-poll";
@@ -391,6 +393,9 @@ export default function App() {
   };
 
   return (
+    <RecordWriter.Provider value={async edit => {
+      try { await invoke("edit_history", { edit }) } finally { await refreshRuntime() }
+    }}>
     <Shell
       page={page}
       go={(next) => {
@@ -500,5 +505,6 @@ export default function App() {
       )}
       {updates.dialog}
     </Shell>
+    </RecordWriter.Provider>
   );
 }

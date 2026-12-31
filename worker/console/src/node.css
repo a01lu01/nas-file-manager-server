@@ -1883,3 +1883,25 @@ dialog:has(.policy-maintenance) {
     padding: 14px;
   }
 }
+
+/* Only the record sheet grows. Title and actions stay outside the scroll area. */
+dialog[open]:has(> .record-sheet) {
+  display: flex;
+  flex-direction: column;
+  width: min(900px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+}
+.record-sheet { min-height: 0; overflow: auto; padding-inline-end: 5px; }
+.record-summary { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.record-reason { margin-top: 10px; overflow-wrap: anywhere; }
+.record-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px 28px;
+  margin-block: 18px;
+  align-items: start;
+}
+.record-columns .tasks-detail-list { min-width: 0; gap: 8px; }
+.record-columns .tasks-detail-list > div { padding-bottom: 6px; border-color: var(--line); }
+.record-sheet summary { cursor: pointer; color: var(--brand); padding-block: 8px; }
+dialog:has(> .record-sheet) > .modal-actions { flex-wrap: wrap; flex-shrink: 0; }

@@ -1,6 +1,7 @@
+import { editable, type Edit } from './record-actions'
 import { verificationText } from './verification'
 import { mixedNumbers, taskLabel, validNumber } from './task-number'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
   ChevronRight,
@@ -31,10 +32,12 @@ import { OpenNAS, type Controls } from './shell'
 import { PairingCard } from './pairing'
 import type { T } from './text'
 
+export const RecordWriter = createContext<(edit: Edit) => Promise<void>>(async () => { throw new Error('history_changed') })
+
 const recentLimit = 4
 const warningStates = ['failed', 'input_failed', 'expired', 'needs_review', 'interrupted', 'local']
 type Group = 'all' | 'active' | 'checked' | 'attention' | 'completed'
-const attention = (r: Task) => warningStates.includes(r.state)
+const attention = (r: Task) => !r.reviewed && warningStates.includes(r.state)
 function kindIcon(row: Task) {
   return row.kind === 'encoding' ? Video : ['preview', 'heif'].includes(row.kind) ? Image : FileCheck2
 }
@@ -81,7 +84,7 @@ export function Copy({ value, t }: { value: string; t: T }) {
   )
 }
 function TaskStatus({ row, t, showHint = false }: { row: Task; t: T; showHint?: boolean }) {
-  const result = row.state === 'decoded' && row.readback ? 'returned' : row.state
+  const result = row.reviewed ? 'reviewedLocal' : row.state === 'decoded' && row.readback ? 'returned' : row.state
   const style = attention(row) ? 'failed' : row.state === 'running' ? 'running' : 'completed'
   return (
     <span
@@ -229,23 +232,31 @@ function Details({
   home: string
   close: () => void
 }) {
+  const save = useContext(RecordWriter)
+  const [pending, setPending] = useState(false)
+  const [error, fail] = useState("")
+  async function review() {
+    setPending(true)
+    try {
+      await save({ action: row.reviewed ? "undo" : "review", rows: editable([row]) })
+      close()
+    } catch (e) {
+      fail(String(e).includes("history_changed") ? "recordRefresh" : "recordError")
+    } finally { setPending(false) }
+  }
   const exec = row.execution
   return (
-    <Modal title={t(row.kind)} t={t} onClose={close}>
-      <dl className="tasks-detail-list">
-        {validNumber(row) && (
-          <Detail label={t('id')}>
-            <Copy value={validNumber(row)!} t={t} />
-          </Detail>
-        )}
-        <Detail label={t('rawId')}>
-          <Copy value={row.id} t={t} />
-        </Detail>
-        <Detail label={t('node')}>{row.node}</Detail>
-        <Detail label={t('result')}>
-          <TaskStatus row={row} t={t} />
-        </Detail>
-        {row.reason && <Detail label={t('reason')}>{t(row.reason)}</Detail>}
+    <Modal title={t(row.kind) + " · " + (validNumber(row) || row.id.slice(0, 8))} t={t} onClose={close}>
+      <div className="record-sheet">
+        <div className="record-summary"><TaskStatus row={row} t={t} />
+          <strong>{t("elapsed")} {elapsed(Math.max(0,(row.ended ?? Date.now()) - (row.started ?? 0)))}</strong>
+          {row.node && <span>{row.node}</span>}
+        </div>
+        {row.reason && <p className="record-reason">{t(row.reason)}</p>}
+        {!!row.reviewed && <p>{t("initialResult")} · {t(row.state || "failed")} · {t("reviewedAt")} {stamp(row.reviewed,lang)}</p>}
+        {row.protected && <p>{t("waitingRecovery")}</p>}
+        <div className="record-columns">
+          <dl className="tasks-detail-list">
         <Detail label={t('started')}>{stamp(row.started, lang)}</Detail>
         <Detail label={t('ended')}>{stamp(row.ended ?? 0, lang)}</Detail>
         <Detail label={t('input')}>{bytes(row.source)}</Detail>
@@ -258,12 +269,10 @@ function Details({
         )}
         {row.profile && (
           <>
-            <Detail label={t('profile')}>{row.profile.name}</Detail>
-            <Detail label={t('revision')}>
-              <Copy value={row.profile.revision} t={t} />
-            </Detail>
           </>
         )}
+          </dl>
+          <dl className="tasks-detail-list">
         {exec.encode_backend && (
           <Detail label={t('backend')}>
             {[
@@ -285,12 +294,6 @@ function Details({
           </Detail>
         )}
         {!!exec?.fps && <Detail label={t('encodeSpeed')}>{exec.fps} fps</Detail>}
-        {exec?.retry && exec.first_issue && (
-          <>
-            <Detail label={t('gpuFirst')}>{t(exec.first_issue)} · {shortDuration(exec.first_ms ?? 0)}</Detail>
-            <Detail label={t('gpuRetry')}>{t('retry_' + exec.retry)} · {shortDuration(exec.retry_ms ?? 0)}</Detail>
-          </>
-        )}
         <Detail label={t('elapsedBreakdown')}>
           {(() => {
             const segments = phaseBreakdown(row.spent)
@@ -329,11 +332,34 @@ function Details({
             )
           })()}
         </Detail>
-      </dl>
+          </dl>
+        </div>
+        <details>
+          <summary>{t("moreRecord")}</summary>
+          <dl className="tasks-detail-list">
+        <Detail label={t('rawId')}>
+          <Copy value={row.id} t={t} />
+        </Detail>
+          {row.profile && <Detail label={t("revision")}><Copy value={row.profile.revision} t={t} /></Detail>}
+        {exec?.retry && exec.first_issue && (
+          <>
+            <Detail label={t('gpuFirst')}>{t(exec.first_issue)} · {shortDuration(exec.first_ms ?? 0)}</Detail>
+            <Detail label={t('gpuRetry')}>{t('retry_' + exec.retry)} · {shortDuration(exec.retry_ms ?? 0)}</Detail>
+          </>
+        )}
+          </dl>
+        </details>
+        {error && <p role="alert">{t(error)}</p>}
+      </div>
       {(row.readback || row.state === 'needs_review' || row.state === 'submitted') && (
         <p className="upload-note">{t('manual')}</p>
       )}
       <div className="modal-actions">
+        {editable([row]).length > 0 && (row.reviewed || attention(row)) && (
+          <button type="button" className="button" title={t("localChange")} disabled={pending} onClick={review}>
+            {t(row.reviewed ? "reviewUndo" : "reviewDone")}
+          </button>
+        )}
         <OpenNAS t={t} home={home} />
         <button type="button" className="button" onClick={close}>
           {t('close')}
@@ -351,6 +377,20 @@ export function History({
   group = 'all',
   reset,
 }: Props & { group?: Group; reset?: () => void }) {
+  const save = useContext(RecordWriter)
+  const [remove, confirmRemove] = useState<{rows: Edit["rows"]; all: boolean}>()
+  const [pending, setPending] = useState(false)
+  const [error, fail] = useState("")
+  const removable = editable(view.history)
+  async function erase() {
+    if (!remove || pending) return
+    setPending(true)
+    try {
+      await save({action:"delete",rows:remove.rows})
+      confirmRemove(undefined)
+    } catch(e) { fail(String(e).includes("history_changed") ? "recordRefresh" : "recordError") }
+    finally { setPending(false) }
+  }
   const [selected, pick] = useState<Task>()
   const [filters, set] = useState(defaults)
   const [size, resize] = useState(10)
@@ -372,7 +412,7 @@ export function History({
   const pages = Math.max(1, Math.ceil(rows.length / size)),
     at = Math.min(pages - 1, page)
   const distinct = (key: 'node' | 'state') =>
-    Array.from(new Set([...base.map((r) => r[key]), filters[key]].filter(Boolean)))
+    Array.from(new Set([...base.map((r) => key === 'state' && r.reviewed ? 'reviewedLocal' : r[key]), filters[key]].filter(Boolean)))
   const filtered =
     group !== 'all' ||
     Object.keys(defaults).some(
@@ -449,6 +489,8 @@ export function History({
             </button>
             <OpenNAS t={t} home={view.home} />
           </div>
+          <button type="button" className="button" disabled={!removable.length}
+            onClick={() => { fail(""); confirmRemove({rows:removable, all:true}) }}>{t("removeAllRecords")}</button>
         </div>
       )}
       {rows.length ? (
@@ -520,10 +562,12 @@ export function History({
                       {stamp(row.ended ?? 0, lang)}
                     </td>
                     <td data-label={t('operations')} className="tasks-actions-cell tasks-col-center">
-                      <div className="tasks-row-actions is-single">
+                      <div className="tasks-row-actions">
                         <button className="button" onClick={() => pick(row)}>
                           {t('details')}
                         </button>
+                        {!all && editable([row]).length > 0 && <button type="button" className="button"
+                          onClick={() => { fail(""); confirmRemove({rows:editable([row]), all:false}) }}>{t("removeRecord")}</button>}
                       </div>
                     </td>
                   </tr>
@@ -580,6 +624,15 @@ export function History({
           </div>
         </div>
       )}
+      {remove && <Modal t={t} title={t(remove.all ? "removeAllRecords" : "removeRecord")} onClose={() => { if (!pending) confirmRemove(undefined) }}>
+        <p>{t(remove.all ? "removeScope" : "removeOne", {count:remove.rows.length})}</p>
+        <p className="muted">{t("localChange")}</p>
+        {error && <p role="alert">{t(error)}</p>}
+        <div className="modal-actions">
+          <button type="button" className="button" disabled={pending} onClick={() => confirmRemove(undefined)}>{t("close")}</button>
+          <button type="button" className="button danger" disabled={pending || !!error} onClick={erase}>{t(remove.all ? "removeAllRecords" : "removeRecord")}</button>
+        </div>
+      </Modal>}
       {selected && <Details row={selected} t={t} lang={lang} home={view.home} close={() => pick(undefined)} />}
     </section>
   )

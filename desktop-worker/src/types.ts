@@ -176,6 +176,8 @@ export interface ActivityRow {
   kind: string;
   node?: string;
   started?: number;
+  protected?: boolean
+  reviewed?: number
   ended?: number;
   state?: string;
   reason?: string;

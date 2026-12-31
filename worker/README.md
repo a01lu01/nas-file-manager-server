@@ -10,15 +10,28 @@ Server 的画质预设可以省略 `threads`。编码线程上限设为 0 时沿
 
 视频源含纯 QuickTime `tmcd` 时间码数据轨时可以压缩。CPU 和 NVENC 都使用 `-dn -write_tmcd 0` 生成 MP4，避免封装器从元数据重新生成时间码轨。轨道布局、时间戳和帧数仍参与核验，AAC 音轨直接复制。其他数据轨、字幕及不支持的编解码格式仍按原规则处理。
 
-## 0.3.3 构建 1 · 开发中
+## 0.3.3 构建 1 · 待实机验收
 
-本轮[共 11 项](../docs/media-worker-next-round.md#跨版本升级与验收安排)。保留升级实测、双任务试验、记录管理、宽屏详情、桌面窗口适配与记忆、Mac 签名与公证。[新增五项](../docs/media-worker-next-round.md#本轮追加五项)为独立图标、逐单确认、任务估时、电源与托盘增强、正式版更新分发。当前仅同步排期与开发版本，内测从 0.3.1 构建 4 R1 直接升级，尚未发布 0.3.3 构建 1。
+[11 项实施与验收进度](../docs/media-worker-next-round.md#本地实施与验收进度)按平台列出仍需验证的内容。当前内测版本为 0.3.1 构建 4 R1。新版未发布。
+
+- **记录**　Linux Web 和桌面端提供宽屏详情、单项删除、清空以及手动核查与撤销。清空包含筛选外的本机历史，范围固定在打开确认框时，保留活动任务、恢复检查点及随后完成的记录。手动完成保留原结果，不向 Server 补报成功。以上操作不删除媒体文件。
+- **桌面端**　首次打开总览时适配窗口，手动调整后记住正常尺寸及最大化状态。可重新适配总览。任务预计时间取自可比记录，样本不足时显示待估算。
+- **接单**　派发类型与接单前确认分开设置。逐单确认时，先从 Server 获取视频摘要，确认后只领取指定任务。系统通知不可用时可在应用内操作。当前 Server 的图片接口缺少摘要和指定领取，开启逐单确认会暂停图片接单。Linux 节点继续按原策略运行。
+- **供电与暂停**　桌面端可设置仅接通电源时接单。暂停一小时只影响新单。用户可选择在断电源后继续或让出已有任务。开始回传后不能让出，Server 未确认回队时保留检查点。
+- **图标**　在装有 Xcode、Icon Composer 和桌面端依赖的 Mac 上，从仓库根目录执行 `sh scripts/generate-media-icon.sh`。源文件为 [media.icon](../media.icon/)，同步后重建两端前端及系统安装包。
+
+### 更新渠道与签名
+
+1. 在完整 Git 历史下执行 `bash scripts/test-worker-r1-upgrade.sh` 检查 R1 的三平台清单兼容性、签名拒绝和回退。实际安装另用候选包验证，保留原配置、任务和回执。
+2. [打包工作流](../.github/workflows/desktop-worker-package.yml)的 `internal-preview` 继续使用内网地址及内测公钥。`release` 留空两个内网参数，更新目录固定为 `https://nfm.skyloong.cc/updates/media-worker/`。设置仓库变量 `NFM_RELEASE_UPDATE_PUBLIC_KEY`，值为独立的 32 字节 Ed25519 公钥，采用无填充 base64url 编码。缺失、格式不符或与内测公钥相同时停止正式构建。
+3. 正式 Mac 包使用 [package-mac.sh](../desktop-worker/package-mac.sh)。配置变量 `NFM_APPLE_TEAM_ID`、`NFM_MAC_IDENTITY`（完整 Developer ID Application 身份）、`NFM_NOTARY_KEY_ID`、`NFM_NOTARY_ISSUER`。将 P12 证书、口令和公证密钥分别放在工作流机密 `NFM_CERTIFICATE_BASE64`、`NFM_CERTIFICATE_PASSWORD`、`NFM_NOTARY_P8_BASE64` 中。签名 Mac 也可使用已安装的对应证书和钥匙串配置 `NFM_NOTARY_PROFILE`。内测临时签名不含公证，仍可能遇到系统拦截。
+4. 先完成包的签名、公证及最终摘要，再在签名机校对提交和三语说明。在签名机设置与正式构建一致的公钥，以权限 `0600` 保管 `~/.config/nfm-media-worker/keys/release-ed25519.pem`，运行 `node worker/sign-update.mjs release <产物目录...>`。清单私钥不进仓库和云构建。内测继续使用下文的独立命令。签名不会自动发布，安排分发前仍需同渠道实机更新和失败回退验收。
 
 ## 0.3.1 构建 4 的更新与验收
 
 - 桌面端合并同时到达的自动启动、手动启动及唤醒请求。在运行日志按启动尝试查看失败阶段、退出码和耗时。历史异常与当前状态分开显示。
 - 普通直连 NVIDIA 节点对兼容片源尝试 NVDEC 全片核验，分别显示原片与成品的实际解码方式、耗时和 CPU 复核原因。核验不占用未授权的 GPU。共享调度继续走原核验路径。内测可在进程启动前设置 `NFM_VERIFY_DECODER=cpu`，保留相同编码参数进行对照。
-- 构建 3 首次升到 4 请手动安装。后续内测自动更新使用独立的 Ed25519 签名。在签名 Mac 的仓库根目录运行 `node worker/sign-internal-update.mjs <三个平台的产物目录>`。签名脚本核对三语说明和文件摘要。只分发产物、校验文件、`latest.json.sig` 和 `latest.json`。Windows 同时提供手动 EXE 和原位更新 ZIP。私钥只存本机，正式渠道另配公钥后再开启。
+- 构建 3 首次升到 4 请手动安装。后续内测自动更新使用独立的 Ed25519 签名。在签名 Mac 的仓库根目录运行 `node worker/sign-internal-update.mjs <三个平台的产物目录>`。签名脚本核对三语说明和文件摘要。只分发产物、校验文件、`latest.json.sig` 和 `latest.json`。Windows 同时提供手动 EXE 和原位更新 ZIP。内测私钥只存签名机。
 - 已启动的桌面节点在设置或托盘检查更新。未保存的表单需先处理。确认后下载，验证完成才暂停接新任务，两路检查点完成后切换。切换前可以取消。在 Linux 原生用户服务的「设置 → 维护」可执行同样操作。当前支持标准名称的 `nfm-media-worker.service` 和同一用户的 `systemd-run --user`。容器、直接命令行启动和系统级服务仍由管理员部署。
 - Mac 支持用户可写的 `/Applications` 或 `~/Applications` 下的 `NFM Media Worker.app`。Windows 需要当前用户安装在 LocalAppData 的标准 NSIS 布局。上版程序和本机策略快照保留在安装位置的独立更新目录。新版本需通过本机启动检查才接单，NAS 暂时离线不会触发回退。升级结果可在更新窗口查看。应用临时签名和更新清单签名用途各自独立。
 

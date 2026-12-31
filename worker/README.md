@@ -12,7 +12,7 @@ Server 的画质预设可以省略 `threads`。编码线程上限设为 0 时沿
 
 ## 0.3.3 构建 1 · 待实机验收
 
-[11 项实施与验收进度](../docs/media-worker-next-round.md#本地实施与验收进度)按平台列出仍需验证的内容。当前内测版本为 0.3.1 构建 4 R1。新版未发布。
+[11 项实施与验收进度](../docs/media-worker-next-round.md#本地实施与验收进度)按平台列出仍需验证的内容。[三端内测包](https://github.com/a01lu01/nas-file-manager-server/actions/runs/52882290037)已加入群晖内网更新，Linux 服务已升级。R1 可从维护面板检查更新。正式渠道未发布。
 
 - **记录**　Linux Web 和桌面端提供宽屏详情、单项删除、清空以及手动核查与撤销。清空包含筛选外的本机历史，范围固定在打开确认框时，保留活动任务、恢复检查点及随后完成的记录。手动完成保留原结果，不向 Server 补报成功。以上操作不删除媒体文件。
 - **桌面端**　首次打开总览时适配窗口，手动调整后记住正常尺寸及最大化状态。可重新适配总览。任务预计时间取自可比记录，样本不足时显示待估算。
@@ -43,7 +43,7 @@ Server 的画质预设可以省略 `threads`。编码线程上限设为 0 时沿
 
 - 0.3.0 构建 1 需手动升级。桌面端在「设置 → 维护」或托盘／菜单栏检查更新，确认后下载到系统下载目录。大小、SHA-256 均匹配才保留安装包。请等任务结束，退出桌面端再安装。Linux 在「设置 → 维护」检查，运维人员核验后择时部署，保留旧程序及原配置。
 - 手动触发 [打包工作流](../.github/workflows/desktop-worker-package.yml)，勾选 `include_linux` 可同步生成 Linux 运维包。`internal-preview` 需要独立 HTTPS 目录 `update_site` 和内网 IPv4 `update_lan`。地址由构建时确定，按域名校验证书，固定连接内网 IP。`release` 仅访问 `https://nfm.skyloong.cc/updates/media-worker/`，构建时两个内网参数均须留空。更新与节点配对相互独立。
-- 每次更新 [三语摘要](release-notes.json) 和程序版本后，构建脚本检查内核实际版本与渠道。将每份产物按 `darwin-arm64/`、`windows-amd64/`、`linux-amd64/` 分目录托管，先放版本文件，最后替换各自的 `latest.json`。安装包和清单须在同一 HTTPS 目录直接返回 200，禁用重定向。内测目录限定内网。产物生成不会自动开通托管。
+- 每次更新 [三语摘要](release-notes.json) 和程序版本后，构建脚本检查内核实际版本与渠道。将每份产物按 `darwin-arm64/`、`windows-amd64/`、`linux-amd64/` 分目录托管，先放版本文件，最后替换各自的 `latest.json`。静态服务须允许各平台清单、`latest.json.sig`、安装包及 Windows 同名 ZIP 在同一 HTTPS 目录直接返回 200，禁用重定向。发布前核对版本文件，最后切换签名和清单。内测目录限定内网。产物生成不会自动开通托管。
 - 从构建 2 升级后回归快捷入口、自检、任务编号、搜索与事件日志。历史记录及旧 Server 未传编号时显示短 ID。详见[构建 3 计划与验收](../docs/media-worker-next-round.md)。
 
 ## Linux 构建与运行

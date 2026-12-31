@@ -634,6 +634,7 @@ export function SettingsPage({
   onDiscard,
   onResetDefaults,
   onSetIntake,
+  onDesk,
   onDoctor,
   onUpdate,
   initialDialog,
@@ -662,6 +663,7 @@ export function SettingsPage({
   onDiscard: () => void;
   onResetDefaults: () => Promise<void> | void;
   onSetIntake: (mode: IntakeMode) => void;
+  onDesk?: (action: import("./types").DeskAction) => void;
   onDoctor: () => Promise<void> | void;
   onUpdate?: () => void;
   initialDialog?: "maintenance" | null;
@@ -912,6 +914,12 @@ export function SettingsPage({
     </section>
   );
 
+  const choice = worker?.decision;
+  function changeRule(key: keyof import("./types").IntakeRules, value: boolean) {
+    if (!choice || !onDesk) return;
+    const { ask, acOnly, yieldOnBattery } = choice;
+    onDesk({ action: "settings", rules: { ask, acOnly, yieldOnBattery, [key]: value } });
+  }
   const intakeCard = (
     <section className="settings-card" aria-label={t("localIntake")}>
       <div className="settings-card-header">
@@ -959,6 +967,19 @@ export function SettingsPage({
       </div>
       {running && worker && (
         <div className="settings-card-body">
+          {choice && <>
+            <ToggleRow label={t("askEach")} hint={t("askHelp")} status={choice.ask ? t("imagesHeld") : undefined}
+              checked={choice.ask} disabled={busy} onChange={on => changeRule("ask", on)} />
+            <ToggleRow label={t("acOnly")} checked={choice.acOnly} disabled={busy} onChange={on => changeRule("acOnly", on)} />
+            {choice.acOnly && <ToggleRow label={t("batteryYield")} hint={t("batteryHelp")}
+              checked={choice.yieldOnBattery} disabled={busy} onChange={on => changeRule("yieldOnBattery", on)} />}
+            {currentMode !== "paused" && <div className="desktop-power-row">
+              <span>{choice.block ? t(choice.block) : t("localIntake")}{choice.until > 0 && " " + stamp(choice.until, lang)}</span>
+              <button type="button" className="button" disabled={busy} onClick={() => onDesk?.({action: choice.until ? "resume" : "hour"})}>
+                {t(choice.until ? "trayResume" : "pauseHour")}
+              </button>
+            </div>}
+          </>}
           <dl className="intake-meta-grid">
             <div className="intake-meta-item">
               <dt className="intake-meta-label">{t("dispatchMode")}</dt>

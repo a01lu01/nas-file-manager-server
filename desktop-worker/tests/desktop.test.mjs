@@ -13,6 +13,11 @@ const bundle = await build({
       export * from './src/runtime-poll'
       export { runtimeEvents } from './src/runtime'
       export * from '../worker/console/src/task-number'
+      import { OfferDialog } from './src/intake'
+      export { trayWords } from './src/intake'
+      export function renderOffer(locale) {
+        return renderToStaticMarkup(<OfferDialog t={translator(locale)} offer={{token:"private-key",kind:"verification",processor:"CPU",bytes:4096,expires:Date.now()+10000}} onDesk={()=>{}} busy={false}/>)
+      }
       export * from './src/i18n'
       export * from './src/policy-model'
       export { desktopDiagnostic } from './src/settings'
@@ -590,3 +595,19 @@ test("window restores logical dimensions within the new display work area", () =
   assert.deepEqual(m.fitSize({width:960,height:650},available),{width:960,height:650})
   assert.deepEqual(m.fitSize({width:NaN,height:0},available),{width:760,height:580})
 })
+
+test("desktop confirmation, tray and dashboard use the same three locales", () => {
+  for (const lang of m.locales) {
+    const t = m.translator(lang);
+    const labels = m.trayWords(t);
+    for (const [key, value] of Object.entries(labels)) assert.notEqual(value, key);
+    const html = m.renderOffer(lang);
+    assert.ok(html.includes(labels.acceptJob) && html.includes(labels.skipJob) && html.includes(labels.estimateUnknown));
+    assert.ok(!html.includes("private-key"));
+    const status = structuredClone(runningStatus);
+    status.worker.decision = { ask:true, acOnly:true, block:"powerBattery", until:0 };
+    const settings = m.renderPage("settings", { cfg, status, locale: lang });
+    assert.ok(settings.includes(t("imagesHeld")) && settings.includes(t("batteryYield")));
+    assert.ok(m.renderPage("dashboard", { cfg, status, locale:lang }).includes(labels.powerBattery));
+  }
+});

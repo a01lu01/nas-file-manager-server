@@ -12,6 +12,7 @@ import {
 import type { T } from "./i18n";
 import type { Locale } from "./types";
 import { bytes } from "./model";
+import { trayWords } from "./intake";
 import { Modal } from "./shell";
 
 type View = { pending?: "loading" | "updateDownloading"; error?: string; result?: Update };
@@ -187,8 +188,8 @@ export function useWorkerUpdate(locale: Locale, t: T, dirty: boolean, running: b
   );
   useEffect(() => {
     if (!isTauri()) return;
-    void invoke("update_menu_locale", { locale }).catch(() => {});
-  }, [locale]);
+    void invoke("update_menu_locale", { labels: trayWords(t) }).catch(() => {});
+  }, [locale, t]);
   useEffect(() => {
     if (!isTauri()) return;
     let mounted = true;

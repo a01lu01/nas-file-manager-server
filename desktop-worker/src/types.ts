@@ -170,6 +170,7 @@ export interface ExecutionInfo {
 }
 
 export interface ActivityRow {
+  canYield?: boolean;
   taskNumber?: string;
   key: string;
   id: string;
@@ -217,7 +218,19 @@ export interface WorkerSystem {
   adapters?: Adapter[];
 }
 
+export type IntakeRules = {ask: boolean; acOnly: boolean; yieldOnBattery: boolean}
+export type DesktopDecision = IntakeRules & {
+  block?: string
+  notice?: string
+  until: number
+  offer?: { token: string; kind: string; bytes: number; processor: string; eta?: {low: number; high: number}; expires: number }
+}
+export type DeskAction = {action: "accept" | "skip" | "yield"; token: string}
+  | {action: "settings"; rules: IntakeRules}
+  | {action: "hour" | "resume" | "dismiss"}
+
 export interface SidecarWorkerStatus {
+  decision?: DesktopDecision;
   version: string;
   build: string;
   intake: WorkerIntake;

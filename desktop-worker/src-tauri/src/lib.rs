@@ -5,6 +5,7 @@ mod config;
 mod handle_stats;
 mod host_cpu;
 mod keychain;
+mod notifications;
 mod power;
 mod runtime_log;
 mod sidecar;
@@ -60,6 +61,7 @@ pub fn run() {
             updates::install_update,
             tray::update_menu_locale,
             commands::edit_history,
+            commands::desktop_control,
             commands::get_config,
             commands::parse_pairing_code,
             commands::save_config,

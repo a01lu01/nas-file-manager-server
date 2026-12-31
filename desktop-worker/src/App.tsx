@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { OfferDialog } from "./intake";
+import type { DeskAction } from "./types";
 import { manageWindow } from "./window-fit";
 import { RecordWriter } from './history'
 import { isTauri } from "@tauri-apps/api/core";
@@ -348,6 +350,21 @@ export default function App() {
     }
   };
 
+  const handleDesk = async (action: DeskAction) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await invoke("desktop_control", { action });
+    } catch (e) {
+      const key = String(e);
+      setNotice({ kind: "err", text: t(["offerGone", "yieldClosed"].includes(key) ? key : "controlFailed") });
+    } finally {
+      await refreshRuntime();
+      setBusy(false);
+    }
+  };
+  const decision = status?.worker?.decision;
+
   const handleSetIntake = async (mode: IntakeMode) => {
     setBusy(true);
     setNotice(null);
@@ -420,12 +437,15 @@ export default function App() {
       running={running}
       runningCount={runningCount}
       configured={configured}
-      intakeMode={status?.worker?.intake.mode}
+      intakeMode={decision?.block ? "paused" : status?.worker?.intake.mode}
       lastError={status?.running ? null : status?.last_error}
       busy={busy}
       onStart={() => void handleStart()}
       onStop={() => void handleStop()}
     >
+      {decision?.offer && <OfferDialog key={decision.offer.token} offer={decision.offer} t={t} busy={busy} onDesk={handleDesk} />}
+      {decision?.notice && <NoticeBar kind={decision.notice === "yieldConfirmed" ? "ok" : "err"}
+        text={t(decision.notice)} onClose={() => void handleDesk({action:"dismiss"})} />}
       {fitError && <NoticeBar kind="err" text={t("fitError")} onClose={() => setFitError(false)} />}
       {notice && (
         <NoticeBar kind={notice.kind} text={notice.text} onClose={() => setNotice(null)} />
@@ -505,6 +525,7 @@ export default function App() {
           onSave={handleSave}
           onDiscard={() => void handleDiscard()}
           onResetDefaults={handleResetDefaults}
+          onDesk={handleDesk}
           onSetIntake={(mode) => void handleSetIntake(mode)}
           onDoctor={handleDoctor}
           onUpdate={updates.open}

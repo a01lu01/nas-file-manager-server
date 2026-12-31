@@ -199,3 +199,19 @@ pub async fn edit_history(
         .await
         .map(|_| ())
 }
+
+#[tauri::command]
+pub async fn desktop_control(
+    manager: State<'_, Arc<SidecarManager>>,
+    action: serde_json::Value,
+) -> Result<(), String> {
+    // Power observations only come from the native monitor.
+    match action["action"].as_str() {
+        Some("settings" | "hour" | "resume" | "dismiss" | "accept" | "skip" | "yield") => manager
+            .inner()
+            .post_control("control", &action)
+            .await
+            .map(|_| ()),
+        _ => Err("invalid".into()),
+    }
+}

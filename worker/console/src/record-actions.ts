@@ -7,6 +7,7 @@ export type Edit = { action: 'review' | 'undo' | 'delete'; rows: ReturnType<type
 
 
 export const recordWords: Record<string, [string,string,string]> = {
+  yielded: ['已让出','已交還','Returned to queue'],
   remainingTime: ['预计剩余','預計剩餘','Remaining'],
   estimateUnknown: ['待估算','待估算','Estimating'],
   dualPrimary: ['第二路等待首个 NVENC 编码任务','第二路等待首個 NVENC 編碼工作','Second slot waiting for an NVENC encode'],

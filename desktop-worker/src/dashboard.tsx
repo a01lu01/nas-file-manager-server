@@ -84,7 +84,10 @@ export function Dashboard({
     ? summary.completed
     : allRecords.filter((r) => matchesGroup(r, "completed")).length;
   const intakeMode = worker?.intake.mode;
-  const intakeLabel = intakeMode
+  const decision = worker?.decision;
+  const intakeLabel = decision?.block && intakeMode !== "paused"
+    ? t(decision.block) + (decision.until ? " " + new Date(decision.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "")
+    : intakeMode
     ? t(intakeMode === "paused" ? "intakePaused" : intakeMode === "manual" ? "intakeManual" : "intakeAuto")
     : null;
   const rejectedCount = worker?.intake.rejected ?? 0;
@@ -253,7 +256,7 @@ export function Dashboard({
                 <span
                   className={
                     "status " +
-                    (intakeMode === "paused"
+                    (intakeMode === "paused" || decision?.block
                       ? "status-needs_verification"
                       : intakeMode === "manual"
                         ? "status-running"
@@ -269,8 +272,9 @@ export function Dashboard({
           <div className="dash-card-body">
             <div className="dash-slot-line">
               <span className="dash-kv-label">{t("usedSlots")}</span>
-              <strong className="dash-slot-num">{runningRows.length} / 1</strong>
+              <strong className="dash-slot-num">{runningRows.length} / {worker?.activity.secondWait || runningRows.length > 1 ? 2 : 1}</strong>
             </div>
+            {worker?.activity.secondWait && <span className="muted">{t(worker.activity.secondWait)}</span>}
             <div className="dash-stat-row">
               <div className="dash-stat-box is-running">
                 <span>{t("running")}</span>
